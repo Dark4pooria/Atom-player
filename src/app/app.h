@@ -16,7 +16,7 @@ namespace atom {
 
 enum Change : uint32_t {
     kPlayback = 1, kPosition = 2, kPlaylist = 4, kCurrent = 8, kVolume = 16, kLoop = 32, kRepeat = 64,
-    kEffects = 128, kTracks = 256, kUpdates = 512, kAll = 0xFFFFFFFF,
+    kEffects = 128, kTracks = 256, kUpdates = 512, kNotice = 1024, kAll = 0xFFFFFFFF,
 };
 
 struct VideoEffects {
@@ -39,7 +39,9 @@ public:
 
     // Files
     enum class Open { PlayNow, Append };     // PlayNow: append, then play the first new item
-    void openPaths(const std::vector<std::wstring>& paths, Open);   // folders expand; subtitles attach to the current video
+    // Folders expand; subtitles attach to the current video, or to the first new one when they come together. The files go in
+    // front of the item at `before`. Whatever takes the disk longer than a moment joins the playlist later.
+    void openPaths(const std::vector<std::wstring>& paths, Open, size_t before = Playlist::npos);
     void playIndex(size_t);
     void removeItems(std::vector<size_t>);  void moveItems(std::vector<size_t>, size_t before);  void clearPlaylist();
 
@@ -64,9 +66,12 @@ public:
     const PlayerState& player() const;  const Playlist& playlist() const;  const AbLoop& loop() const;
     const AudioSettings& audio() const;  bool muted() const;  const VideoEffects& effects() const;
     double displayPosition() const;          // follows taps and drags at once
-    bool stopped() const;                    // nothing loaded: show the library
+    bool stopped() const;                    // nothing is open or about to open: show the library
     std::wstring title() const;              // current title, or "Atom Player"
+    const std::wstring& notice() const;      // the latest sentence for the user that belongs in a window of its own (kNotice)
     Settings& settings();  Updater& updater();
+    const Settings& settings() const;  const Updater& updater() const;
+    void setAutoUpdate(bool);
     bool restartForUpdate = false;           // set by "Update ready": main() relaunches through the setup
 private:
     struct Impl; std::unique_ptr<Impl> impl_;

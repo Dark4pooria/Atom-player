@@ -1,0 +1,157 @@
+// Tests of the subtitle files that belong to a film, part of player_tests.cpp.
+#include "engine/subtitle_finder.h"
+#include "engine/subtitle_gate.h"
+
+namespace {
+
+void write(const fs::path& path, const std::string& content = "1\n00:00:00,000 --> 00:00:30,000\nHello\n") { std::ofstream(path, std::ios::binary) << content; }
+
+fs::path emptyFolder(const wchar_t* name) {
+    const fs::path path = folder() / name;
+    fs::remove_all(L"\\\\?\\" + path.native());       // also what is too deep for plain paths
+    fs::create_directories(path);
+    return path;
+}
+
+// What is found for a film, one after the other.
+std::wstring found(const fs::path& film) {
+    std::wstring names;
+    for (const FoundSubtitle& file : findSubtitles(film, L"en-GB")) names += fs::relative(file.path, film.parent_path()).wstring() + L"|";
+    return names;
+}
+
+std::string cues(int count, const char* times, const char* text = "x") {
+    std::string all;
+    for (int i = 0; i < count; ++i) (all += times) += text;
+    return all;
+}
+
+SubtitleCheck check(const std::string& content) {
+    const fs::path path = folder() / "gate.srt";
+    write(path, content);
+    return checkSubtitle(path);
+}
+
+std::vector<std::wstring> externalSubtitles(const PlayerState& state, bool onlySelected = false) {
+    std::vector<std::wstring> labels;
+    for (const Track& t : state.tracks) if (t.type == TrackType::Subtitle && t.external && (t.selected || !onlySelected)) labels.push_back(t.label);
+    return labels;
+}
+
+}  // namespace
+
+TEST(subtitles_are_found_by_name) {
+    const fs::path in = emptyFolder(L"found");
+    for (const wchar_t* sub : {L"Subs", L"Subtitles"}) fs::create_directories(in / sub);
+    for (const wchar_t* name : {L"film.mkv", L"film 2.mkv", L"film.srt", L"FILM.10.srt", L"film.9.srt", L"film.en.srt", L"film (English).forced.ass", L"film 2.srt", L"film 2.de.srt", L"film2.srt", L"film3.srt", L"films.srt",
+                                L"other.srt", L"film.txt", L"film.jpg", L"film.srt.bak", L"film.idx", L"film.sub", L"film.de.sub", L"Subs/film.fr.srt", L"Subs/English.srt", L"Subs/film 2.fr.srt", L"Subtitles/film.vtt"}) write(in / name);
+    fs::create_directories(in / "film.folder.srt");
+    const std::wstring names = found(in / "film.mkv");
+    std::printf("  %s\n", toUtf8(names).c_str());
+    CHECK_EQ(names, L"film (English).forced.ass|film.9.srt|FILM.10.srt|film.de.sub|film.en.srt|film.idx|film.srt|Subs\\film.fr.srt|Subtitles\\film.vtt|");
+    CHECK_EQ(found(in / "film 2.mkv"), L"film 2.de.srt|film 2.srt|Subs\\film 2.fr.srt|");
+    CHECK_EQ(found(in / "missing.mkv"), L"");
+    CHECK_EQ(found(in / "nowhere" / "film.mkv"), L"");
+
+    const fs::path deep = in / std::wstring(120, L'a') / std::wstring(120, L'b');      // longer than old programs can take
+    fs::create_directories(longPath(deep));
+    write(longPath(deep / "film.srt"));
+    CHECK_EQ(findSubtitles(longPath(deep / "film.mkv"), L"en-GB").size(), size_t{1});
+    fs::remove_all(L"\\\\?\\" + in.native());
+}
+
+TEST(the_right_subtitle_comes_first) {
+    const std::wstring_view order[] = {L".en", L".eng.sdh", L"", L".cc", L".English.forced", L".forced", L".fr", L".fr.hi", L".fr.forced"};
+    for (size_t i = 1; i < std::size(order); ++i) CHECK(subtitleRank(order[i - 1], L"en-GB") < subtitleRank(order[i], L"en-GB"));
+    for (const wchar_t* german : {L".de", L".ger", L".deu", L"_GERMAN", L" (Deutsch)", L".de-AT", L"-de"}) CHECK_EQ(subtitleRank(german, L"de-DE"), 0);
+    CHECK_EQ(subtitleRank(L".en.hi", L"en-US"), 1);         // for the hard of hearing
+    CHECK_EQ(subtitleRank(L".hi", L"hi-IN"), 0);            // Hindi
+    CHECK(subtitleRank(L".de", L"en-GB") > subtitleRank(L"", L"en-GB"));
+}
+
+TEST(the_subtitle_gate) {
+    const auto fine = SubtitleCheck::Fine, large = SubtitleCheck::TooLarge;
+    const char *moment = "1\n00:00:01,000 --> 00:00:02,000\n", *backwards = "1\n00:00:02,000 --> 00:00:01,000\n", *frames = "{10}{20}", *seconds = "[1][2]", *subViewer = "00:00:01.00,00:00:02.00\n",
+               *ass = "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,", *old = "Dialogue: Marked=0,0:00:01.00,0:00:02.00,Default,,0,0,0,,", *web = "00:01.000 --> 00:02.000 line:0\n";
+    for (const char* times : {moment, backwards, frames, seconds, subViewer, ass, old, web}) {
+        CHECK(check(cues(5'000, times, "x\n\n")) == fine);
+        CHECK(check(cues(5'001, times, "x\n\n")) == large);
+        CHECK(check(cues(5'001, times, "x\r\r")) == large);
+    }
+    std::string wide;                                       // UTF-16
+    for (const char c : "\xFF\xFE" + cues(5'001, moment, "x\n\n")) (wide += c) += '\0';
+    CHECK(check(wide) == large);
+
+    std::string film;                                       // one after the other: any number of them
+    for (int i = 0; i < 100'000; ++i) film += std::format("{}\n{:02}:{:02}:{:02},000 --> {:02}:{:02}:{:02},900\nLine\n\n", i, i / 3600, i / 60 % 60, i % 60, i / 3600, i / 60 % 60, i % 60);
+    CHECK(check(film) == fine);
+
+    CHECK(check(moment + std::string(256 * 1024, 'x') + "\n") == fine);
+    CHECK(check(moment + std::string(256 * 1024 + 1, 'x')) == large);
+    CHECK(check(cues(1'500'000, "", "x\n")) == fine);
+    CHECK(check(cues(1'500'001, "", "x\n")) == large);
+    CHECK(check(cues(1'400'000, "", std::string(80, 'M').append("\n").c_str())) == large);       // 113 MB
+    CHECK(check("PG" + std::string(1'000'000, '\1')) == fine);                                    // pictures have no lines
+    for (const char* odd : {"", "\n", "{", "{1}{", "Dialogue:", "Dialogue: 0,", "1:", "1:2 -->", " --> ", "99999999999999999999999999999999999999999999999999:1 --> 1"}) CHECK(check(odd) == fine);
+    CHECK(checkSubtitle(folder() / "no such file.srt") == SubtitleCheck::Unreadable);
+    CHECK(checkSubtitle(folder()) == SubtitleCheck::Unreadable);
+    fs::remove(folder() / "gate.srt");
+}
+
+TEST(subtitles_beside_the_film) {
+    const fs::path in = emptyFolder(L"beside"), elsewhere = emptyFolder(L"elsewhere");
+    fs::copy_file(shortFilm(), in / "a.mp4");
+    fs::copy_file(film(), in / "b.mp4");
+    fs::copy_file(film(), in / "c.mp4");
+    const std::string nonsense = cues(20'000, "1\n00:00:00,000 --> 00:00:30,000\n", "x\n\n");
+    for (const wchar_t* name : {L"b.10.srt", L"b.9.srt", L"b.srt", L"c.srt"}) write(in / name);
+    write(in / "b.8.srt", nonsense);
+    write(elsewhere / "large.srt", nonsense);
+    write(elsewhere / "broken.srt", "no subtitles at all");
+    write(elsewhere / "good.srt");
+
+    Stage s;
+    const auto listed = [&](size_t count) { return s.wait([&] { return externalSubtitles(s.state()).size() >= count; }, 3000); };
+    const auto shown = [&](const wchar_t* name) { return s.wait([&] { return externalSubtitles(s.state(), true) == std::vector<std::wstring>{name}; }, 3000); };
+    REQUIRE(s.wait([&] { return s.state().ready; }));
+    s.player().load(in / "c.mp4");                          // left at once: its subtitle must not turn up at the next film
+    REQUIRE(s.open(in / "b.mp4"));
+    CHECK(listed(3));
+    CHECK(shown(L"b.srt"));                                 // in the middle of the list, so not just the first or the last
+    s.run(200);
+    const std::vector<std::wstring> inOrder = {L"b.9.srt", L"b.10.srt", L"b.srt"};      // and nothing about b.8.srt
+    CHECK(externalSubtitles(s.state()) == inOrder);
+
+    // The user's own choice, with a message when it cannot be.
+    s.player().setPaused(true);
+    s.player().selectTrack(TrackType::Subtitle, 0);
+    REQUIRE(s.wait([&] { return s.state().paused && externalSubtitles(s.state(), true).empty(); }, 3000));
+    s.run(200);
+    const std::vector<uint32_t> plain = s.capture().pixels;
+    for (const wchar_t* bad : {L"large.srt", L"broken.srt", L"missing.srt"}) {
+        s.player().addSubtitle(elsewhere / bad);
+        CHECK(s.wait([&] { return s.capture().pixels != plain; }, 2000));
+        CHECK(s.wait([&] { return s.capture().pixels == plain; }, 5000));
+    }
+    CHECK(externalSubtitles(s.state()) == inOrder);
+    for (const fs::path& path : {elsewhere / "good.srt", in / "b.9.srt"}) s.player().addSubtitle(path);
+    CHECK(shown(L"b.9.srt"));                               // the last one chosen, and it is not in the list twice
+    CHECK_EQ(externalSubtitles(s.state()).size(), size_t{4});
+
+    // Switched off for one film, they stay off for the next one.
+    s.player().selectTrack(TrackType::Subtitle, 0);
+    REQUIRE(s.open(in / "c.mp4"));
+    CHECK(listed(1));
+    s.run(200);
+    CHECK(externalSubtitles(s.state(), true).empty());
+
+    // Chosen before the ones beside the film were there.
+    s.player().load(in / "b.mp4");
+    s.player().addSubtitle(elsewhere / "good.srt");
+    CHECK(listed(4));
+    CHECK(shown(L"good.srt"));
+    REQUIRE(s.open(in / "a.mp4"));
+    CHECK(externalSubtitles(s.state()).empty());
+    s.shutDown();
+    for (const fs::path& path : {in, elsewhere}) fs::remove_all(path);
+}

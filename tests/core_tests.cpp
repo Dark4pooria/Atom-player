@@ -17,6 +17,7 @@
 #include "core/json.h"
 #include "core/log.h"
 #include "core/media_types.h"
+#include "core/memory_cap.h"
 #include "core/playlist.h"
 #include "core/release_feed.h"
 #include "core/seek.h"
@@ -112,8 +113,8 @@ TEST(seek_single_tap_is_exact) {
 TEST(seek_three_quick_taps_add_up) {
     auto c = at(42.5);
     CHECK(is(c.skip(10, kFile, 0).command, 52.5, true));
-    CHECK(!c.skip(10, kFile, 100).command);             // one command in flight at a time
-    CHECK(!c.skip(10, kFile, 200).command);
+    CHECK(is(c.skip(10, kFile, 100).command, 62.5, false));     // nobody waits for a picture that is out of date
+    CHECK(!c.skip(10, kFile, 200).command);             // the preview is on its way
     CHECK_EQ(c.displayPosition(), 72.5);                // right after the third tap
     CHECK(is(c.onPlaybackRestart(250), 72.5, false));   // still a burst: preview
     CHECK(!c.onPlaybackRestart(300));                   // preview shown, 100 ms of quiet so far
@@ -143,11 +144,24 @@ TEST(seek_taps_apart_are_each_exact) {
     }
 }
 
-TEST(seek_late_restart_goes_straight_to_the_newest_target) {
+TEST(seek_a_tap_overtakes_a_running_exact_seek) {
     auto c = at(100);
-    c.skip(10, kLong, 0);
-    CHECK(!c.skip(10, kLong, 250).command);
-    CHECK(is(c.onPlaybackRestart(280), 120, true));
+    CHECK(is(c.skip(10, kLong, 0).command, 110, true));
+    CHECK(is(c.skip(10, kLong, 250).command, 120, false));
+    CHECK(is(c.onPlaybackRestart(275), 120, true));     // not a burst: no need to wait for more taps
+    CHECK(is(c.skip(10, kLong, 500).command, 130, false));
+    CHECK(is(c.onPlaybackRestart(525), 130, true));
+    CHECK(!c.onPlaybackRestart(800));
+    CHECK(!c.pending());
+    CHECK_EQ(c.displayPosition(), 130.0);
+}
+
+TEST(seek_a_tap_that_changes_nothing_overtakes_nothing) {
+    auto c = at(110);
+    CHECK(is(c.skip(10, kFile, 0).command, 119.96, true));
+    CHECK(!c.skip(10, kFile, 100).command);             // already on the way to the end
+    CHECK(!c.onPlaybackRestart(200));
+    CHECK(!c.pending());
 }
 
 TEST(seek_stops_at_the_start) {
@@ -200,6 +214,7 @@ TEST(seek_nothing_to_do_at_an_edge) {
     auto start = at(0);
     CHECK(!start.skip(-10, kFile, 0).command);
     CHECK(start.skip(-10, kFile, 33).hitStart);
+    CHECK(is(at(0.033).skip(-10, kFile, 0).command, 0, true));   // the second frame is not the first
 }
 
 TEST(seek_holding_left_at_the_start_lets_the_film_play) {
@@ -235,15 +250,36 @@ TEST(seek_slow_files_preview_first) {
     auto c = at(0);
     learnExactCost(c, 100, 900);
     CHECK(is(c.skip(10, kLong, 5000).command, 110, false));
-    CHECK(!c.onPlaybackRestart(5050));                  // on screen, but not settled yet
-    CHECK(is(c.onTimer(5160), 110, true));
+    CHECK(is(c.onPlaybackRestart(5050), 110, true));
     CHECK(!c.onPlaybackRestart(6000));
     CHECK(!c.pending());
     CHECK(is(c.skip(10, kLong, 9000).command, 120, false));
-    CHECK(is(c.onPlaybackRestart(9200), 120, true));    // the preview took longer than the settle time
-    CHECK(!c.skip(10, kLong, 9600).command);            // waits for the running exact seek ...
-    CHECK(is(c.onPlaybackRestart(10100), 130, false));  // ... then previews again
-    CHECK(is(c.onPlaybackRestart(10150), 130, true));
+    CHECK(is(c.onPlaybackRestart(9040), 120, true));
+    CHECK(is(c.skip(10, kLong, 9100).command, 130, false));     // a burst: overtakes, and then waits for more taps
+    CHECK(!c.onPlaybackRestart(9140));
+    CHECK(is(c.onTimer(9260), 130, true));
+}
+
+TEST(seek_previews_always_if_told_so) {
+    auto c = at(0);
+    c.previewAlways();
+    for (int i = 0; i < 5; ++i) {                       // the exact ones are fast, but the next may not be
+        CHECK(is(c.skip(10, kLong, 1000 * i).command, 10 * (i + 1), false));
+        CHECK(is(c.onPlaybackRestart(1000 * i + 20), 10 * (i + 1), true));
+        CHECK(!c.onPlaybackRestart(1000 * i + 25));
+    }
+    c.reset();
+    c.setPosition(0);
+    CHECK(is(c.skip(10, kLong, 5000).command, 10, true));
+}
+
+TEST(seek_overtaken_exact_seeks_count_as_slow) {
+    auto c = at(100);
+    c.skip(10, kLong, 0);
+    c.skip(10, kLong, 800);                             // the first one ran for 800 ms and was not there yet
+    c.onPlaybackRestart(825);
+    c.onPlaybackRestart(900);
+    CHECK(is(c.skip(10, kLong, 2000).command, 130, false));
 }
 
 TEST(seek_fast_files_never_preview_single_taps) {
@@ -261,8 +297,7 @@ TEST(seek_one_hiccup_is_forgotten) {
         REQUIRE(command.has_value());
         if (command->exact) break;
         c.onPlaybackRestart(now + 40);
-        c.onTimer(now + 160);
-        c.onPlaybackRestart(now + 260);                 // this exact seek took 100 ms
+        c.onPlaybackRestart(now + 140);                 // this exact seek took 100 ms
     }
     CHECK(previewedTaps > 1 && previewedTaps < 10);
 }
@@ -294,7 +329,6 @@ TEST(seek_held_key) {
         int taps = 0;
         const auto send = [&](const std::optional<SeekCommand>& command) {
             if (!command) return;
-            CHECK(!restartAt);
             restartAt = now + (command->exact ? exactMs : 45);
             (taps < kTaps ? whileHeld : after).push_back(*command);
         };
@@ -314,7 +348,7 @@ TEST(seek_held_key) {
         CHECK(is(after.back(), 1000 + 10 * kTaps, true));
         CHECK_EQ(std::count_if(after.begin(), after.end(), [](const SeekCommand& s) { return s.exact; }), 1);
         CHECK(!c.pending());
-        CHECK(whileHeld.size() < 45);
+        CHECK(whileHeld.size() <= 2 + kTaps * 33 / 45);     // the first press, then one preview after the other
         std::printf("  exact %.0f ms: %zu commands while held, %zu after\n", exactMs, whileHeld.size(), after.size());
     }
 }
@@ -324,11 +358,10 @@ TEST(seek_missing_restart_does_not_block) {
     c.skip(10, kFile, 0);
     c.skip(10, kFile, 100);
     REQUIRE(c.nextDeadline().has_value());
-    CHECK_EQ(*c.nextDeadline(), 3000.0);
-    CHECK(!c.onTimer(2999));
-    CHECK(is(c.onTimer(3000), 62.5, false));            // the lost one counts as slow: preview, then exact
-    CHECK(is(c.onPlaybackRestart(3050), 62.5, true));
-    CHECK(!c.onTimer(6050));
+    CHECK_EQ(*c.nextDeadline(), 3100.0);
+    CHECK(!c.onTimer(3099));
+    CHECK(is(c.onTimer(3100), 62.5, true));             // the preview is lost: exact at once
+    CHECK(!c.onTimer(6100));
     CHECK(!c.pending());
     CHECK_EQ(c.displayPosition(), 62.5);
 
@@ -357,6 +390,13 @@ TEST(seek_drag) {
     rest.onPlaybackRestart(250);
     CHECK(!rest.seekTo(50, true, kFile, 300).command);  // no flicker back to a keyframe
     CHECK(is(rest.seekTo(51, true, kFile, 310).command, 51, false));
+    rest.onPlaybackRestart(340);
+    CHECK(is(rest.onTimer(470), 51, true));
+    CHECK(is(rest.seekTo(60, true, kFile, 480).command, 60, false));    // moves on at once
+    rest.onPlaybackRestart(510);
+    CHECK(is(rest.onTimer(640), 60, true));
+    CHECK(!rest.seekTo(61, false, kFile, 650).command); // released beside it: the picture is near, so no step back to a keyframe
+    CHECK(is(rest.onPlaybackRestart(800), 61, true));
 }
 
 TEST(seek_click_on_the_timeline) {
@@ -420,7 +460,7 @@ TEST(seek_random_against_model) {
     const auto expire = [&] { if (timedOut()) { finish(); ++timeouts; } };
     const auto take = [&](const std::optional<SeekCommand>& command) {
         if (!command) return;
-        CHECK(!inFlight);                                // never more than one
+        CHECK(!inFlight || (inFlight->exact && inFlight->target != *target && !command->exact));   // only a preview overtakes
         CHECK(target && command->target == *target);     // always the newest target
         CHECK(!command->exact || now >= settleUntil);    // never exact in the middle of a burst
         CHECK(command->exact || !shown);                 // never the same preview twice
@@ -434,7 +474,8 @@ TEST(seek_random_against_model) {
         expire();
         const double sum = display() + delta, goal = clampTo(sum);
         const bool burst = now - lastTap < SeekController::kBurstGapMs, cut = goal != sum;
-        const bool stays = cut && !target && ((burst && cutAt == goal) || std::abs(position - goal) <= 0.1);
+        const double tolerance = sum > goal ? 0.1 : 0;   // the start is reached exactly
+        const bool stays = cut && !target && ((burst && cutAt == goal) || std::abs(position - goal) <= tolerance);
         lastTap = now;
         cutAt = cut ? std::optional(goal) : std::nullopt;
         edgeStays += stays;
@@ -1220,4 +1261,69 @@ TEST(media_long_paths) {
     CHECK_EQ(longPath(L"\\\\server\\share\\" + tail), L"\\\\?\\UNC\\server\\share\\" + tail);
 }
 
-int main(int argc, char** argv) { return atom::test::run(argc, argv); }
+// ---- memory cap ----
+
+constexpr int kCapMB = 300, kLessMB = 100, kMoreMB = 400;
+
+bool canHave(int megabytes) {
+    void* memory = VirtualAlloc(nullptr, static_cast<size_t>(megabytes) << 20, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    return memory && VirtualFree(memory, 0, MEM_RELEASE);
+}
+
+// This program once more, as the updater starts a setup: with no flag that frees it from jobs. With a job, it is in there from the start.
+DWORD runMyself(const wchar_t* mode, HANDLE job = nullptr) {
+    wchar_t exe[1024];
+    GetModuleFileNameW(nullptr, exe, 1024);
+    std::wstring line = std::wstring(L"\"") + exe + L"\" " + mode;
+    STARTUPINFOW startup{.cb = sizeof startup};
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(exe, line.data(), nullptr, nullptr, FALSE, job ? CREATE_SUSPENDED : 0, nullptr, nullptr, &startup, &process)) return ~0u;
+    if (job) {
+        CHECK(AssignProcessToJobObject(job, process.hProcess));
+        ResumeThread(process.hThread);
+    }
+    WaitForSingleObject(process.hProcess, 20'000);
+    DWORD code = ~0u;
+    GetExitCodeProcess(process.hProcess, &code);
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    return code;
+}
+
+enum CapFacts : DWORD { kCapSet = 1, kLessAllowed = 2, kMoreRefused = 4, kChildIsFree = 8, kAllWell = 15 };
+
+DWORD tryCap() {
+    const bool set = capMemory(uint64_t{kCapMB} << 20);
+    return (set ? kCapSet : 0) | (canHave(kLessMB) ? kLessAllowed : 0) | (canHave(kMoreMB) ? 0 : kMoreRefused) | (runMyself(L"--try-memory") == 0 ? kChildIsFree : 0);
+}
+
+TEST(memory_cap_suits_the_pc) {
+    constexpr uint64_t kMB = 1 << 20, kGB = 1 << 30;
+    CHECK_EQ(memoryCapFor(2 * kGB), 3500 * kMB);
+    CHECK_EQ(memoryCapFor(8 * kGB), 4096 * kMB);
+    CHECK_EQ(memoryCapFor(16 * kGB), 6000 * kMB);
+    CHECK_EQ(memoryCapFor(128 * kGB), 6000 * kMB);
+}
+
+TEST(memory_cap_holds_for_this_program_only) { CHECK_EQ(runMyself(L"--try-cap"), DWORD{kAllWell}); }
+
+// As under a test tool, a store app or a launcher that keeps its programs in a job.
+TEST(memory_cap_works_inside_another_job) {
+    const HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    limits.ProcessMemoryLimit = size_t{2000} << 20;
+    CHECK(SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits));
+    CHECK_EQ(runMyself(L"--try-cap", job), DWORD{kAllWell});
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION counted{};
+    QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &counted, sizeof counted, nullptr);
+    CHECK_EQ(counted.TotalProcesses, DWORD{2});         // the other job keeps both of them
+    CloseHandle(job);
+}
+
+int main(int argc, char** argv) {
+    const std::string_view mode = argc > 1 ? argv[1] : "";
+    if (mode == "--try-memory") return canHave(kMoreMB) ? 0 : 1;
+    if (mode == "--try-cap") return static_cast<int>(tryCap());
+    return atom::test::run(argc, argv);
+}

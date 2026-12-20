@@ -100,8 +100,11 @@ void Playlist::setTitle(uint32_t id, std::wstring title) {
     if (const size_t i = indexOf(id); i != npos) items_[i].title = std::move(title);
 }
 
-void Playlist::setFailed(uint32_t id, bool failed) {
-    if (const size_t i = indexOf(id); i != npos) items_[i].failed = failed;
+void Playlist::setFailed(uint32_t id, bool failed, std::wstring reason) {
+    const size_t i = indexOf(id);
+    if (i == npos) return;
+    items_[i].failed = failed;
+    items_[i].failure = std::move(reason);
 }
 
 RepeatMode Playlist::nextMode(RepeatMode m) {

@@ -2,16 +2,18 @@
 import random
 import statistics
 import time
+from pathlib import Path
 
 import win32
 from harness import Player
 from support import FPS, Env, check, near
-from win32 import VK_LEFT, VK_RIGHT
+from win32 import VK_DOWN, VK_ESCAPE, VK_LEFT, VK_MENU, VK_RIGHT
 
 CLIP = "oracle/h264 1080p 2min.mp4"
 SHORT = "oracle/360p 60s.mp4"
 LONG = "oracle/1080p 30min.mkv"
 UHD = "oracle/hevc10 4k60 2min.mkv"
+FILMS = ((CLIP, FPS), (UHD, 60))
 TEN = 10 * FPS                  # frames
 ONE_FRAME_MS = 17
 
@@ -139,26 +141,84 @@ def stays_inside_an_ab_section(env: Env):
         landed(player, start + 2 * TEN - 1)
 
 
+def skips_both_ways(player: Player, start: int, fps: int, window: int | None = None) -> None:
+    """Right and Left again, from the still frame `start`. The keys go to `window`, by default the main window."""
+    for delta, wanted in ((10, start + 10 * fps), (-10, start)):
+        player.press(VK_RIGHT if delta > 0 else VK_LEFT, window=window)
+        near(player.wait("skip", delta=delta).number("target"), wanted / fps, 0.04, "target")
+        landed(player, wanted)
+
+
 def works_while_the_search_field_has_focus(env: Env):
-    with env.paused(CLIP) as (player, start):
-        player.press("F", ctrl=True)
-        player.wait("view", library=1)
-        player.type("red")
-        player.press(VK_RIGHT)
-        near(player.wait("skip", delta=10).number("target"), start / FPS + 10, 0.04, "target")
-        player.press(VK_LEFT)
-        player.wait("skip", delta=-10)
+    for clip, fps in FILMS:
+        with env.paused(clip) as (player, start):
+            player.press("F", ctrl=True)
+            player.wait("view", library=1)
+            player.type("red")
+            skips_both_ways(player, start, fps)
+
+
+def works_while_the_list_has_focus(env: Env):
+    for clip, fps in FILMS:
+        with env.paused(clip, SHORT) as (player, start):
+            player.press("L")
+            player.wait("view", library=1)
+            player.click(player.dips(400), player.dips(28 + 24 + 24 + 12))     # below title bar, menu bar and header: the first row
+            player.press(VK_DOWN)
+            player.never("volume", 0.2)             # it moves the selection
+            skips_both_ways(player, start, fps)
+
+
+def works_after_a_slider_was_used(env: Env):
+    for clip, fps in FILMS:
+        with env.paused(clip) as (player, start):
+            _, _, width, height = win32.client_rect(player.main)
+            player.click(width - player.dips(110), height - player.dips(18))
+            player.wait("volume")
+            skips_both_ways(player, start, fps)
+            player.click(width * 0.55, height - player.dips(18))               # the timeline
+            player.wait("seek")
+            time.sleep(0.5)
+            skips_both_ways(player, player.still_frame(), fps)
+
+
+def works_while_the_mouse_holds_a_slider(env: Env):
+    for clip, fps in FILMS:
+        with env.paused(clip) as (player, start):
+            _, _, width, height = win32.client_rect(player.main)
+            target, *at = win32.window_at(player.main, width - player.dips(110), height - player.dips(18))
+            down, up, _, held = win32.BUTTON_MESSAGES["left"]
+            win32.post(target, down, held, win32.point(*at))
+            player.wait("volume")
+            skips_both_ways(player, start, fps)
+            win32.post(target, up, 0, win32.point(*at))
 
 
 def works_while_a_panel_has_focus(env: Env):
-    with env.paused(CLIP) as (player, start):
-        for shift in (False, True):         # video effects, audio effects
-            player.press("E", ctrl=True, shift=shift)
-            panel = player.wait_window()
-            player.press(VK_RIGHT, window=panel)
-            player.wait("skip", delta=10)
-            player.press("E", ctrl=True, shift=shift)
-        landed(player, start + 2 * TEN)
+    for clip, fps in FILMS:
+        with env.paused(clip) as (player, start):
+            for shift in (False, True):             # video effects, audio effects
+                player.press("E", ctrl=True, shift=shift)
+                skips_both_ways(player, start, fps, player.wait_window())
+                player.press("E", ctrl=True, shift=shift)
+
+
+def works_while_the_menu_bar_is_active(env: Env):
+    for clip, fps in FILMS:
+        with env.paused(clip) as (player, start):
+            small = player.video_area().height
+            player.press(VK_MENU, alt=True)
+            check(win32.wait_until(lambda: player.video_area().height < small, 1), "Alt does not show the menu bar")
+            skips_both_ways(player, start, fps)
+
+
+def works_in_full_screen(env: Env):
+    for clip, fps in FILMS:
+        with env.paused(clip) as (player, start):
+            player.press("F")
+            player.wait("fullscreen", on=1)
+            skips_both_ways(player, start, fps)
+            player.press(VK_ESCAPE)
 
 
 def taps_while_the_file_loads_do_no_harm(env: Env):
@@ -194,16 +254,42 @@ def picture_follows_fast_on_1080p(env: Env):
 
 
 def picture_follows_fast_on_4k60(env: Env):
-    """A near picture first, then the exact one. The first jump may be slower: from it the player learns what a seek costs."""
+    """A near picture first, then the exact one."""
     with env.paused(UHD) as (player, start):
         first, exact = timed_jumps(player, start, 60)
-        env.note(f"first picture: median {statistics.median(first):.0f}, worst {max(first[1:]):.0f} ms; exact: worst {max(exact):.0f} ms")
-        check(max(first[1:]) <= 150, f"the first picture came after {max(first[1:]):.0f} ms, allowed 150")
+        env.note(f"first picture: median {statistics.median(first):.0f}, worst {max(first):.0f} ms; exact: worst {max(exact):.0f} ms")
+        check(max(first) <= 150, f"the first picture came after {max(first):.0f} ms, allowed 150")
+
+
+def every_tap_of_a_steady_rhythm_shows_at_once(env: Env):
+    """The next tap comes while the last jump is still on its way to the exact frame: its picture must not wait for that."""
+    with env.paused(UHD) as (player, _):
+        player.press(VK_LEFT)           # to a key frame: so short a jump must not make the player think that all are
+        landed(player, 0)
+        time.sleep(0.3)                 # else the next tap would belong to the same burst
+        for gap in (0.25, 0.4):
+            slowest = 0
+            begin, aim = time.perf_counter(), player.frame()
+            for n in range(5):
+                time.sleep(max(0, begin + n * gap - time.perf_counter()))
+                pressed = time.perf_counter()
+                player.press(VK_RIGHT)
+                player.wait_frame(lambda now: now > aim + 1)        # the key frames lie just behind the previous target
+                slowest = max(slowest, (time.perf_counter() - pressed) * 1000)
+                aim += 600
+            landed(player, aim)
+            env.note(f"a tap every {gap * 1000:.0f} ms: pictures within {slowest:.0f} ms")
+            check(slowest <= 150, f"the picture came {slowest:.0f} ms after a tap, allowed 150")
 
 
 def screen_reacts_at_once(env: Env):
     """From the key message to changed pixels in the control bar, as seen from outside. Includes the time of a screenshot."""
-    with env.paused(CLIP) as (player, _):
+    for clip, _ in FILMS:
+        position_shows_at_once(env, clip)
+
+
+def position_shows_at_once(env: Env, clip: str) -> None:
+    with env.paused(clip) as (player, _):
         times = []
         for _ in range(8):
             before = player.control_bar()
@@ -214,5 +300,5 @@ def screen_reacts_at_once(env: Env):
             times.append((time.perf_counter() - begin) * 1000)
             time.sleep(0.4)
             near(player.wait("skip").ms - player.wait("key").ms, 0, ONE_FRAME_MS, "ms from key to new target")
-        env.note(f"median {statistics.median(times):.0f}, worst {max(times):.0f} ms")
+        env.note(f"{Path(clip).stem}: median {statistics.median(times):.0f}, worst {max(times):.0f} ms")
         check(statistics.median(times) <= 50, f"the control bar changed after {statistics.median(times):.0f} ms, allowed 50")

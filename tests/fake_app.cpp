@@ -40,6 +40,7 @@ struct App::Impl {
     VideoEffects effects;
     Settings settings;
     Updater updater;
+    std::wstring notice;
     bool muted = false;
     std::vector<std::pair<int, std::function<void(uint32_t)>>> listeners;
     int lastListener = 0;
@@ -123,10 +124,10 @@ void App::unsubscribe(int id) { std::erase_if(impl_->listeners, [id](const auto&
 
 // ---- files -----------------------------------------------------------------------------------------------------
 
-void App::openPaths(const std::vector<std::wstring>& paths, Open how) {
+void App::openPaths(const std::vector<std::wstring>& paths, Open how, size_t before) {
     const ExpandedPaths files = expandPaths(paths);
     if (impl_->state.loaded) for (const std::wstring& subtitle : files.subtitles) addSubtitle(subtitle);
-    const size_t first = impl_->playlist.add(files.media);
+    const size_t first = impl_->playlist.add(files.media, before);
     if (first == Playlist::npos) return;
     if (how == Open::PlayNow) impl_->play(first);
     else impl_->notify(kPlaylist);
@@ -224,8 +225,12 @@ std::wstring App::title() const {
     const size_t i = impl_->playlist.current();
     return i == Playlist::npos ? L"Atom Player" : impl_->playlist.at(i).title;
 }
+const std::wstring& App::notice() const { return impl_->notice; }
 Settings& App::settings() { return impl_->settings; }
 Updater& App::updater() { return impl_->updater; }
+const Settings& App::settings() const { return impl_->settings; }
+const Updater& App::updater() const { return impl_->updater; }
+void App::setAutoUpdate(bool on) { impl_->settings.autoUpdate = on; impl_->notify(kUpdates); }
 
 // ---- menus and keys --------------------------------------------------------------------------------------------
 

@@ -7,6 +7,7 @@
 #include <thread>
 
 #include "core/hardening.h"
+#include "core/memory_cap.h"
 #include "engine/load_gate.h"
 
 #pragma comment(lib, "ws2_32.lib")
@@ -146,6 +147,25 @@ int loadEngineAlone() {
     return loaded ? 0 : 1;
 }
 
+// One line of 4 MB inside the film, where the subtitle gate cannot see it: the engine lays it out for seconds and takes 2.5 GB.
+fs::path hangingFilm() {
+    const fs::path subtitle = folder() / "one line of 4 MB.srt";
+    if (!fs::exists(subtitle)) write(subtitle, cues(800'000, "", "word ").insert(0, "1\n00:00:00,000 --> 00:00:29,000\n") + "\n");
+    return clip(L"hanging.mkv", L"-i \"" + film() + L"\" -i \"" + subtitle.wstring() + L"\" -map 0:v -map 1 -c copy -disposition:s:0 default");
+}
+
+// player_tests --close-hanging: closes the player while the engine hangs. Returns when it began to, 0 = there was no hang.
+int closeWhileHanging() {
+    capMemory(uint64_t{4000} << 20);
+    Stage s;
+    s.player().load(hangingFilm());
+    s.run(2000);
+    const double before = s.state().position;
+    s.run(500);
+    if (!s.state().loaded || s.state().position != before) return 0;
+    return static_cast<int>(GetTickCount64() & 0x7FFF'FFFF);
+}
+
 struct Outcome { DWORD code = 99; std::string text; };
 Outcome runCopy(const fs::path& in) {
     const fs::path output = in / "output.txt";
@@ -244,10 +264,13 @@ TEST(files_cannot_reach_anything_else) {
     const std::wstring good = film();
     Stage s;
     int films = 0;
+    size_t subtitles = 0;
     for (const Trap& trap : traps) {
         if (trap.subtitle) {
+            if (!s.state().loaded) REQUIRE(s.open(good));   // without a film the engine would not read them
             s.player().addSubtitle(in / trap.name);
             s.run(60);
+            subtitles = std::max(subtitles, externalSubtitles(s.state()).size());
         } else {
             const bool opened = s.open(in / trap.name);
             ++films;
@@ -262,8 +285,9 @@ TEST(files_cannot_reach_anything_else) {
         }
     }
     std::printf("  %zu trap files\n", traps.size());
+    CHECK(subtitles >= 2);                                  // the engine did read them
 
-    // The same subtitles, found by the engine itself because they are named like the film.
+    // The same subtitles, found by themselves because they are named like the film.
     const fs::path twins = in / "twins";
     fs::create_directories(twins);
     int number = 0;
@@ -273,6 +297,7 @@ TEST(files_cannot_reach_anything_else) {
     fs::copy_file(good, twins / "film.mp4", fs::copy_options::overwrite_existing);
     CHECK(s.open(twins / "film.mp4"));
     s.run(300);
+    CHECK(externalSubtitles(s.state()).size() >= 10);
     CHECK(!s.state().paused);
     CHECK_EQ(listener.contacts.load(), 0);
 }
@@ -293,6 +318,26 @@ TEST(a_damaged_header_does_not_hang_the_engine) {
         CHECK(s.open(folder() / "av1.mp4"));
         CHECK(s.wait([&] { return !s.state().hwdec.empty(); }, 1000));      // the graphics card still does the work
     }
+}
+
+// The whole program has to be gone, so this needs one of its own.
+TEST(closes_while_the_engine_hangs) {
+    hangingFilm();
+    wchar_t exe[1024];
+    GetModuleFileNameW(nullptr, exe, 1024);
+    std::wstring line = L"\"" + std::wstring(exe) + L"\" --close-hanging";
+    STARTUPINFOW startup{sizeof startup};
+    PROCESS_INFORMATION process{};
+    REQUIRE(CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process));
+    CHECK_EQ(WaitForSingleObject(process.hProcess, 30'000), WAIT_OBJECT_0);
+    const ULONGLONG end = GetTickCount64() & 0x7FFF'FFFF;
+    DWORD begin = 0;
+    GetExitCodeProcess(process.hProcess, &begin);
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    REQUIRE(begin != 0);
+    std::printf("  gone after %llu ms\n", end - begin);
+    CHECK(end - begin < 2000);
 }
 
 // Archives and folders are no media files: nothing in them is opened.

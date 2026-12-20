@@ -16,6 +16,7 @@ struct MediaItem {
     std::wstring title;         // file name until the engine reports a better one
     double duration = -1.0;     // seconds, -1 = unknown
     bool failed = false;        // could not be opened
+    std::wstring failure;       // why, in plain words
 };
 
 class Playlist {
@@ -47,7 +48,7 @@ public:
     bool setCurrent(size_t index);          // npos allowed
     void setDuration(uint32_t id, double seconds);
     void setTitle(uint32_t id, std::wstring title);
-    void setFailed(uint32_t id, bool failed);
+    void setFailed(uint32_t id, bool failed, std::wstring reason = {});
 
     RepeatMode repeat() const { return repeat_; }
     void setRepeat(RepeatMode m) { repeat_ = m; }

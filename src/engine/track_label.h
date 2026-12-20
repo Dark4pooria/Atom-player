@@ -14,6 +14,8 @@ struct TrackInfo {
 };
 std::wstring trackLabel(const TrackInfo&);
 
+std::string_view shortLanguageCode(std::string_view code);      // "ger" and "deu" become "de"; others stay as they are
+
 // UTF-8 from a file as one line of text: no control or text-direction characters, at most 200 characters.
 std::wstring displayText(std::string_view);
 

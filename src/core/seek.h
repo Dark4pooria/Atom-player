@@ -20,9 +20,11 @@ public:
     static constexpr double kBurstGapMs = 220;      // taps closer than this are one burst: preview, then settle
     static constexpr double kSettleMs = 160;        // quiet time after a burst before the exact seek
     static constexpr double kSlowExactMs = 300;     // exact seeks slower than this get a keyframe preview first
+                                                    // ... and so does a tap that comes while an exact one is still running
     static constexpr double kEndMargin = 0.04;      // "end" lands this far before the range end
 
     void reset();                                   // new file or stop
+    void previewAlways();                           // for this file: an exact seek may take long, whatever the last ones took
 
     // Latest engine position. Ignored for display while a seek is pending.
     void setPosition(double seconds);
@@ -37,7 +39,7 @@ public:
     // Timeline. dragging = fast previews; the final call passes dragging=false and is exact.
     Result seekTo(double seconds, bool dragging, SeekRange range, double nowMs);
 
-    // The engine shows a frame for the last command sent.
+    // The engine shows a frame for the last command sent, not for one that it has overtaken.
     std::optional<SeekCommand> onPlaybackRestart(double nowMs);
     // Call when nextDeadline() has passed.
     std::optional<SeekCommand> onTimer(double nowMs);
@@ -48,11 +50,11 @@ public:
 
 private:
     static constexpr double kRestartTimeoutMs = 3000;   // a missing restart must not block for ever
-    static constexpr double kEdgeTolerance = 0.1;       // seconds: this close to an edge a skip towards it does nothing
+    static constexpr double kEndTolerance = 0.1;        // seconds: this close to the end a skip towards it does nothing
 
     struct Landing { double seconds = 0; bool hitStart = false, hitEnd = false; };
     static Landing clampTo(SeekRange range, double seconds);
-    bool slow() const { return exactCostMs_ > kSlowExactMs; }
+    bool slow() const { return previewAlways_ || exactCostMs_ > kSlowExactMs; }
     void aim(double seconds, std::optional<double> settleAtMs);
     void expireInFlight(double nowMs);
     void finishInFlight(double nowMs);
@@ -66,6 +68,7 @@ private:
     std::optional<double> settleAtMs_;                  // no exact seek before this time
     std::optional<double> edge_;                        // where the last skip was cut
     double exactCostMs_ = 0;                            // cost of exact seeks in this file: rises at once, falls slowly
+    bool previewAlways_ = false;
     bool previewed_ = false;                            // the picture on screen is already near target_
     bool dragging_ = false;
 };

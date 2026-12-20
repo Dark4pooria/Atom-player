@@ -3,10 +3,12 @@
 #include "player_stage.h"
 
 #include <cstdio>
+#include <format>
 #include <fstream>
 #include <set>
 
 #include "check.h"
+#include "core/media_types.h"
 #include "core/settings.h"
 #include "engine/engine_file.h"
 #include "engine/engine_options.h"
@@ -159,6 +161,57 @@ TEST(exact_seeks) {
     s.run(50);
     CHECK_NEAR(s.state().position, 10, kFrame);       // a fast seek goes to a key frame
     CHECK(s.state().paused);
+}
+
+// Taps come faster than exact pictures. A picture that was already on its way must not pass for that of the newest jump:
+// the next tap would count from a wrong place.
+TEST(a_new_seek_overtakes_an_exact_one) {
+    const std::wstring path = film();
+    Stage s;
+    REQUIRE(s.open(path));
+    s.player().setPaused(true);
+    const auto start = Clock::now();
+    REQUIRE(s.seek(9.9));
+    const double cost = msSince(start);
+    int late = 0;
+    constexpr int kRounds = 80;
+    for (int i = 0; i < kRounds; ++i) {                 // from far too early to well after the exact picture
+        REQUIRE(s.seek(0));
+        s.clear();
+        s.player().seek(9.9, true);
+        const auto sent = Clock::now();
+        while (msSince(sent) < 1.5 * cost * i / kRounds) s.run(1);
+        late += s.count(PlayerEvent::PlaybackRestart);
+        s.clear();
+        s.player().seek(25, false);                     // key frame at 20
+        REQUIRE(s.waitFor(PlayerEvent::PlaybackRestart, 1000));
+        s.run(80);
+        CHECK_EQ(s.count(PlayerEvent::PlaybackRestart), 1);
+        CHECK(s.wait([&] { return std::abs(s.state().position - 20) <= kFrame; }, 1000));     // the engine may tell it a little later
+    }
+    std::printf("  an exact seek takes %.0f ms; %d of %d were on screen before the next jump\n", cost, late, kRounds);
+    CHECK(late > 0 && late < kRounds);
+}
+
+// Recordings from TV, camcorders and discs do not list their key frames. The engine lands between two and shows the next one.
+TEST(exact_seeks_in_files_without_an_index) {
+    const std::wstring remux = L"-i \"" + film() + L"\" -c copy";
+    const std::wstring tv = L"-f lavfi -i testsrc=s=320x180:r=25:d=30 -f lavfi -i sine=r=48000:d=30 -c:v mpeg2video -q:v 4 -c:a mp2 -g ";
+    for (const std::wstring& path : {clip(L"far key frames.ts", remux), clip(L"tv.ts", tv + L"25"), clip(L"camera.m2ts", tv + L"12"), clip(L"disc.vob", tv + L"15"),
+                                     clip(L"far key frames.mpg", tv + L"200")}) {
+        Stage s;
+        REQUIRE(s.open(path));
+        std::printf("  %ls\n", std::filesystem::path(path).filename().c_str());
+        s.player().setPaused(true);
+        for (const double target : {12.4, 22.4, 12.4, 2.4, 0.0, 10.0, 25.6}) {
+            s.clear();
+            REQUIRE(s.seek(target));
+            s.run(200);                     // on its way the engine reports the target, and the true place a little later
+            CHECK_EQ(s.count(PlayerEvent::PlaybackRestart), 1);
+            CHECK_NEAR(s.state().position, target, kFrame);
+            CHECK_EQ(s.count(PlayerEvent::EndReached), 0);
+        }
+    }
 }
 
 TEST(end_and_back) {
@@ -349,7 +402,7 @@ TEST(tracks_and_subtitles) {
     CHECK(s.wait([&] { for (const Track& t : s.state().tracks) if (t.type == TrackType::Audio && t.selected) return t.id == id; return false; }, 2000));
 
     const auto selected = [&] { std::wstring label; for (const Track& t : s.state().tracks) if (t.type == TrackType::Subtitle && t.selected) label = t.label; return label; };
-    CHECK(find(TrackType::Subtitle, L"tracks.de.srt"));         // same name as the film: found by itself
+    CHECK(s.wait([&] { return find(TrackType::Subtitle, L"tracks.de.srt") != nullptr; }, 2000));     // same name as the film: found by itself
     s.player().addSubtitle(subtitle);
     CHECK(s.wait([&] { return selected() == L"extra.srt"; }, 2000));
     CHECK(find(TrackType::Subtitle, L"extra.srt") && find(TrackType::Subtitle, L"extra.srt")->external);
@@ -458,6 +511,19 @@ TEST(no_flash_between_files) {
     REQUIRE(s.open(path));
     CHECK_EQ(s.corners("RGBW"), "RGBW");
     CHECK(s.state().videoWidth == 640 && s.state().videoHeight == 360);
+}
+
+// The graphics card takes over while the software decoder may have used up the only key frame: the picture once stood still.
+TEST(picture_moves_from_the_start) {
+    const std::wstring path = clip(L"one key frame.mp4", std::wstring(L"-f lavfi -i color=red:s=640x360:r=25:d=0.2 -f lavfi -i color=lime:s=640x360:r=25:d=20 -filter_complex concat")
+        + kH264 + L"-g 1000 -sc_threshold 0");
+    for (const DWORD busy : {0, 5, 10, 20, 30, 50, 80, 120}) {
+        Stage s;                                    // the first file: its picture takes longest to appear
+        REQUIRE(s.waitFor(PlayerEvent::Ready));
+        s.player().load(path);
+        Sleep(busy);                                // the window may be late to hear that the file is open
+        CHECK_EQ(s.corners("GGGG"), "GGGG");
+    }
 }
 
 TEST(messages) {
@@ -662,6 +728,7 @@ TEST(no_call_blocks_the_window) {
         timed("frameStep", [&] { p.frameStep(round & 1); });
         timed("selectTrack", [&] { p.selectTrack(TrackType::Audio, 1); });
         timed("showMessage", [&] { p.showMessage(L"Text"); });
+        timed("addSubtitle", [&] { p.addSubtitle(folder() / "extra.srt"); });
         timed("setMuted", [&] { p.setMuted(round & 1); });
         s.run(60);
         timed("stop", [&] { p.stop(); });
@@ -688,14 +755,16 @@ TEST(shuts_down_fast) {
     measure("while seeking", [&](Stage& s) { s.open(path); for (int i = 0; i < 20; ++i) s.player().seek(i, true); });
 }
 
+#include "player_subtitles.inl"
 #include "player_security.inl"
 
 int main(int argc, char** argv) {
-    if (argc > 1 && std::string_view(argv[1]) == "--load-engine") return loadEngineAlone();
+    const std::string_view mode = argc > 1 ? argv[1] : "";
+    if (mode == "--load-engine") return loadEngineAlone();
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);     // as hardenProcess() does
     SetEnvironmentVariableA("ATOM_AO", "null");
     SetCurrentDirectoryW(folder().c_str());
     setDataRoot(folder() / "data");
     fs::create_directories(folder() / "data");
-    return atom::test::run(argc, argv);
+    return mode == "--close-hanging" ? closeWhileHanging() : atom::test::run(argc, argv);
 }

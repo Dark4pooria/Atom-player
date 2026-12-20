@@ -22,7 +22,7 @@ struct Devices {
     std::vector<Gradient> gradients;
     unsigned generation = 0;
 };
-Devices* devices();                               // created on first use; nullptr when even WARP fails
+Devices* devices();                               // created on first use; nullptr when neither WARP nor the graphics card works
 void rebuildDevices();                            // after device loss; every window repaints
 void releaseUnusedMemory(bool anythingVisible);
 

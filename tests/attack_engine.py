@@ -5,7 +5,8 @@
 Run it for every new engine before it goes into a release. The files come from make_hostile.py, the options from
 src/engine/engine_options.cpp. Each batch runs in its own process, so a crash or a hang is pinned to the file that was
 open; the batch then goes on behind that file. --video shows the picture in a small window with hardware decoding, as the player does; without it only the
-demuxers and software decoders run. --unprotected leaves out what forbids references: it proves that the files do bite.
+demuxers and software decoders run. --unprotected leaves out what forbids references, and opens what the player keeps away
+from the engine (TOO_MUCH): it proves that the files do bite.
 Returns 1 if there is any finding.
 """
 import argparse
@@ -27,10 +28,14 @@ sys.path.insert(0, str(ROOT / "tests" / "e2e"))
 import watch  # noqa: E402
 
 HANG_SECONDS = 10
-MEMORY_LIMIT_MB = 8000          # nothing may push this PC into swapping
-MEMORY_FINDING_MB = 2000
+MEMORY_LIMIT_MB = 6000          # kMost in src/core/memory_cap.cpp
+MEMORY_FINDING_MB = 5000        # the largest pictures that the player allows (max_pixels) need up to 4700 on 16 threads
 PLAY_SECONDS = 0.5
 BATCH = 40
+# Subtitles that take the engine gigabytes or minutes. The player refuses the files (subtitle_gate.cpp) and ends at its
+# memory cap when such text lies inside a film. test_security.py proves both with the real player.
+TOO_MUCH = {"subtitles/200000 cues.srt", "subtitles/8000 overlapping.ass", "subtitles/nested transforms.ass", "subtitles/one line of 8 MB.srt",
+            "subtitles/one line of 3 MB.ass", "subtitles/drawing.ass", "subtitles/deep tags.srt", "linked/inside, 8000 overlapping.mkv"}
 CRASHES = {0xC0000005: "access violation", 0xC0000374: "heap corruption", 0xC0000409: "stack check or abort", 0xC00000FD: "stack overflow", 0xC000001D: "illegal instruction",
            0xC0000094: "division by zero", 0x80000003: "breakpoint", 3: "abort"}
 
@@ -63,6 +68,7 @@ class LogLine(ctypes.Structure):
 
 
 LOG_MESSAGE, END_FILE, FILE_LOADED, PLAYBACK_RESTART = 2, 7, 8, 21
+NOTHING_TO_PLAY = -16
 text = ctypes.c_char_p
 
 
@@ -125,15 +131,21 @@ class Engine:
         while ctypes.windll.user32.PeekMessageW(ctypes.byref(message), None, 0, 0, 1):
             ctypes.windll.user32.DispatchMessageW(ctypes.byref(message))
 
-    def load(self, path: str, timeout: float) -> tuple[bool, str]:
-        """Like Player::load: the graphics card may only take over once the file is open (kSoftwareOnly in player.cpp)."""
-        self.command("loadfile", path, "replace", "-1", "hwdec=no")
+    def _open(self, path: str, options: str, timeout: float) -> tuple[int, str]:
+        self.command("loadfile", path, "replace", "-1", options)
         while True:
             event, error = self.wait(FILE_LOADED, END_FILE, timeout=timeout)
-            if event == FILE_LOADED:
-                self.command("set", "hwdec", self.decoder)
             if event != END_FILE or error:          # without an error it is the end of the file before
-                return event == FILE_LOADED, error if event else "no answer"
+                return event, error
+
+    def load(self, path: str, timeout: float) -> tuple[bool, str]:
+        """Like Player::load: the picture alone with the software decoder first, then for playing (kPictureTest in player.cpp)."""
+        event, error = self._open(path, "hwdec=no,aid=no,sid=no", timeout)
+        if event == FILE_LOADED:
+            event, error = self._open(path, f"hwdec={self.decoder}", timeout)
+        elif error == self.mpv.mpv_error_string(NOTHING_TO_PLAY).decode():
+            event, error = self._open(path, "hwdec=no", timeout)
+        return event == FILE_LOADED, error if event else "no answer"
 
     def facts(self) -> dict:
         return {"width": int(self.get("width") or 0), "height": int(self.get("height") or 0), "duration": self.get("duration"), "path": self.get("path"), "entries": int(self.get("playlist-count") or 0),
@@ -307,7 +319,8 @@ def main() -> int:
     parser.add_argument("--report", type=Path, help="writes every result as JSON")
     args = parser.parse_args()
     facts = json.loads((args.folder / "hostile.json").read_text(encoding="ascii"))
-    files = [(name, use) for name, about in facts["files"].items() for use in about["use"] if args.k.lower() in name.lower()]
+    files = [(name, use) for name, about in facts["files"].items() for use in about["use"]
+             if args.k.lower() in name.lower() and (args.unprotected or name not in TOO_MUCH)]
     begin = time.perf_counter()
     with tempfile.TemporaryDirectory(prefix="atom-attack-", ignore_cleanup_errors=True) as scratch:
         run = Attack(args, facts, Path(scratch))

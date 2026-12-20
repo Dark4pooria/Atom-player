@@ -52,7 +52,7 @@ float measureText(std::wstring_view, TextStyle);                       // width 
 void drawShadow(Painter&, Rect box, float radius, float blur = 16, float opacity = 0.5f);
 
 // Creates the shared D3D11, Direct2D, DirectWrite and DirectComposition devices. Safe to call again.
-// Falls back to WARP. Windows rebuild themselves after device loss.
+// Draws in software (WARP), on the graphics card where that fails. Windows rebuild themselves after device loss.
 bool initGraphics();
 void shutdownGraphics();
 

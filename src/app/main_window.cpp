@@ -151,6 +151,7 @@ void MainWindow::Impl::changed(uint32_t changes) {
     video->refresh();
     showTitle();
     if (changes & kUpdates) showUpdate();
+    if (changes & kNotice) showNotice();
     if (stopped && !wasStopped) showLibrary(true);
     else if (!stopped && (wasStopped || ((changes & kCurrent) && picked && !ownAccord && !fewer))) showLibrary(false);
     refreshControls(changes);
@@ -180,6 +181,11 @@ void MainWindow::Impl::showUpdate() {
     if (status.stage == Stage::Ready) title->setUpdate(L"Update ready", L"Restart into " + version);
     else if (status.stage == Stage::Available && !app.settings().autoUpdate) title->setUpdate(L"Update available", L"Download " + version);
     else title->setUpdate({}, {});
+}
+
+void MainWindow::Impl::showNotice() {
+    const std::wstring& text = app.notice();
+    if (!text.empty() && (notice.hwnd() || notice.createFor(window.hwnd()))) notice.say(text);
 }
 
 void MainWindow::Impl::showLibrary(bool on) {
@@ -274,7 +280,7 @@ void MainWindow::escape() {
     Impl& d = *p_;
     if (d.menuBarShown || d.menus->focused()) return d.showMenuBar(false);
     if (d.frame.fullscreen()) return d.setFullscreen(false);
-    for (Panel* panel : std::initializer_list<Panel*>{&d.about, &d.audioEffects, &d.videoEffects})
+    for (Panel* panel : std::initializer_list<Panel*>{&d.notice, &d.about, &d.audioEffects, &d.videoEffects})
         if (panel->isShown()) return panel->hide();
 }
 
@@ -433,7 +439,7 @@ LRESULT MainWindow::Impl::close() {
     frame.store(app.settings());
     RemovePropW(hwnd, kClassTitle);
     SendMessageW(hwnd, WM_CANCELMODE, 0, 0);                // closes an open menu
-    for (Window* other : std::initializer_list<Window*>{&hud, &videoEffects, &audioEffects, &about}) other->destroy();
+    for (Window* other : std::initializer_list<Window*>{&hud, &videoEffects, &audioEffects, &about, &notice}) other->destroy();
     ShowWindow(hwnd, SW_HIDE);
     drop.detach();
     loopEnded = endForSure();

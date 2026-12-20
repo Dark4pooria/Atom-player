@@ -31,7 +31,7 @@ constexpr EngineOption kOptions[] = {
     {"terminal", "no"},
     {"input-terminal", "no"},
 
-    // No other file than the one that was opened, apart from subtitles with the same name.
+    // No other file than the one that was opened.
     {"autocreate-playlist", "no"},
     {"load-unsafe-playlists", "no"},
     {"cover-art-auto", "no"},
@@ -73,7 +73,7 @@ constexpr EngineOption kOptions[] = {
     {"audio-client-name", "Atom Player"},
     {"audio-fallback-to-null", "yes"},                  // no sound device must not stop the picture
     {"stop-screensaver", "yes"},
-    {"sub-auto", "fuzzy"},
+    {"sub-auto", "no"},                                 // the player finds them itself and checks them first
     {"sub-codepage", "auto"},
 
     // Picture. "fast" alone shimmers when a large film is shown in a small window; hermite with correct downscaling
@@ -83,7 +83,7 @@ constexpr EngineOption kOptions[] = {
     {"gpu-context", "d3d11,win"},                       // "auto" crashes this engine when it gets to OpenGL
     {"hwdec", "auto-safe"},                             // the player sets it again for every file
     {"hwdec-threads", "1"},                             // the default 4 only costs 70 MB more at 4K
-    {"vd-lavc-o", "max_pixels=134217728"},              // four times 8K; larger pictures take 10 GB of memory and more
+    {"vd-lavc-o", "max_pixels=70000000"},               // 8192 x 8192, as some 360 degree films have; larger ones take 10 GB
     {"profile", "fast"},
     {"scale", "spline36"},
     {"cscale", "bilinear"},

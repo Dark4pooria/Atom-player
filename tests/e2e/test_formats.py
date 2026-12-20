@@ -42,5 +42,16 @@ def shows_the_right_picture(player: Player, facts: dict) -> None:
             return
         moves = win32.wait_until(lambda: (now := player.reading(aspect)) and now.frame > first.frame, 2, interval=0.05)
         check(moves, "the picture stands still")
+        if facts["video_codec"] != "dirac":     # known fault: the engine's decoder delivers no pictures after a jump back
+            starts_over(player, aspect)
     elif min(facts["width"], facts["height"]) >= 16:
         check(player.picture(aspect).brightness() > 20, "the picture is black")
+
+
+def starts_over(player: Player, aspect: float) -> None:
+    """The left arrow key goes back to the first frame, from wherever the film is paused."""
+    player.press(win32.VK_SPACE)
+    player.press(win32.VK_LEFT)
+    player.wait("restart")
+    reached = win32.wait_until(lambda: (now := player.reading(aspect)) and now.frame <= 2, 1)
+    check(reached, f"the left arrow key went to frame {player.frame(aspect)} instead of the first")

@@ -99,7 +99,7 @@ bool startSetup(const update::GenuineSetup& setup, bool relaunch) {
     std::wstring command = L"\"" + setup.path + L"\" /S /UPDATE" + (relaunch ? L" /RELAUNCH" : L"");
     STARTUPINFOW startup{.cb = sizeof startup};
     PROCESS_INFORMATION process{};
-    if (!CreateProcessW(setup.path.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, systemFolder, &startup, &process)) return false;
+    if (!CreateProcessW(setup.path.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_DEFAULT_ERROR_MODE, nullptr, systemFolder, &startup, &process)) return false;
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
     return true;

@@ -8,6 +8,7 @@
 #include "app/single_instance.h"
 #include "core/hardening.h"
 #include "core/log.h"
+#include "core/memory_cap.h"
 
 using namespace atom;
 
@@ -43,6 +44,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     CommandLine start = parseCommandLine(GetCommandLineW());
     if (!start.dataDir.empty()) setDataRoot(start.dataDir);
     if (!start.logFile.empty()) log::open(start.logFile);
+    capMemory();
     int code = 0;
     if (start.newWindow || !handedToRunningInstance(start.paths)) {
         SetCurrentProcessExplicitAppUserModelID(L"AtomPlayer.AtomPlayer");

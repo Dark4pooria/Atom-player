@@ -29,6 +29,7 @@ from image import Image
 
 BAR_HEIGHT = 36         # DIPs, theme::controlBarHeight
 WINDOW_PROPERTY = "AtomPlayer.Main"
+NO_UPDATES = "--update-feed=http://127.0.0.1:9/latest"     # nobody answers there. Without it the player asks GitHub after 20 s.
 FIELD = re.compile(r'([\w-]+)=("[^"]*"|.*?)(?=\s+[\w-]+=|\s*$)')
 
 
@@ -96,9 +97,10 @@ class Player:
         self.mark = 0
         self._read_to = 0
         self._main = 0
+        self._modifiers: set[str] = set()       # that the test has pressed
         self.command = [sys.executable, str(exe)] if exe.suffix == ".py" else [str(exe)]
         self.environment = os.environ | {"ATOM_AO": "null"}
-        self.process = self._start([*map(str, files), *arguments, *(["--new-window"] if new_window else [])])
+        self.process = self._start([*map(str, files), NO_UPDATES, *arguments, *(["--new-window"] if new_window else [])])
         self._job = win32.kill_with_me(int(self.process._handle))
         self._started = win32.start_time(int(self.process._handle))
 
@@ -287,11 +289,17 @@ class Player:
         code = ord(vk.upper()) if isinstance(vk, str) else vk
         target = window or self.main
         held = [k for k, on in ((win32.VK_CONTROL, ctrl), (win32.VK_SHIFT, shift), (win32.VK_MENU, alt)) if on]
+        self._modifiers |= {name for name, on in (("ctrl", ctrl), ("shift", shift), ("alt", alt)) if on}
         with win32.modifiers_held(target, *held):
             win32.post_key(target, code, down=True, alt=alt)
             win32.post_key(target, code, down=False, alt=alt)
             if held:        # the modifiers must stay down until the player has seen the key
                 win32.wait_until(lambda: self.logged("key"), 0.5)
+
+    def foreign_modifier(self) -> Event | None:
+        """A key that came with Ctrl, Shift or Alt though the test never pressed that one. Windows tells the player about the real
+        keyboard too, so somebody typing in another window can turn Right into Shift+Right."""
+        return next((event for event in self.logged("key", since=0) if {"ctrl", "shift", "alt"} & event.fields.keys() - self._modifiers), None)
 
     def move(self, x: float, y: float) -> None:
         """Moves the mouse pointer, as far as the player can tell. The real pointer stays where it is."""

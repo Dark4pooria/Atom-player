@@ -3,7 +3,6 @@
 #include <cmath>
 #include <cwctype>
 #include <format>
-#include <numeric>
 #include <utility>
 
 #include "app/incoming_files.h"
@@ -39,13 +38,12 @@ bool MainWindow::Impl::key(const MSG& msg) {
     if ((msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN) || closing) return false;
     altAlone = vk == VK_MENU && msg.message == WM_SYSKEYDOWN;
     if (vk == VK_MENU || vk == VK_CONTROL || vk == VK_SHIFT) return false;
-    log::write("key", std::format("vk={}", vk));
-
     const bool ctrl = down(VK_CONTROL), shift = down(VK_SHIFT), alt = down(VK_MENU);
+    log::write("key", std::format("vk={}{}{}{}", vk, ctrl ? " ctrl=1" : "", shift ? " shift=1" : "", alt ? " alt=1" : ""));
     const HWND from = GetAncestor(msg.hwnd, GA_ROOT);
     if (vk != VK_LEFT && vk != VK_RIGHT) {                  // these two always skip
         if (vk == VK_ESCAPE)
-            for (Panel* panel : std::initializer_list<Panel*>{&about, &audioEffects, &videoEffects})
+            for (Panel* panel : std::initializer_list<Panel*>{&notice, &about, &audioEffects, &videoEffects})
                 if (panel->isShown() && from == panel->hwnd()) return panel->hide(), true;
         if (from == window.hwnd() && (menuBarKey(vk) || libraryKey(msg, ctrl, shift, alt))) return true;
     }
@@ -157,11 +155,7 @@ void MainWindow::Impl::playFromExplorer(const std::vector<std::wstring>& paths) 
 void MainWindow::Impl::dropFiles(POINT screen, const std::vector<std::wstring>& paths) {
     if (!libraryShown || app.stopped()) return playFiles(paths);
     ScreenToClient(window.hwnd(), &screen);
-    const size_t before = library->dropIndex({screen.x / window.scale(), screen.y / window.scale()}), count = app.playlist().size();
-    app.openPaths(paths, App::Open::Append);
-    std::vector<size_t> added(app.playlist().size() - count);
-    std::iota(added.begin(), added.end(), count);
-    if (before < count && !added.empty()) app.moveItems(std::move(added), before);
+    app.openPaths(paths, App::Open::Append, library->dropIndex({screen.x / window.scale(), screen.y / window.scale()}));
 }
 
 }  // namespace atom

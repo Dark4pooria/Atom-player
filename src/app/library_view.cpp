@@ -194,7 +194,7 @@ struct LibraryView::Impl {
 
     void playbackChanged() {
         const PlayerState& player = app.player();
-        sidebar->setPreview(player.loaded && player.hasVideo);
+        sidebar->setPreview(player.hasVideo);            // also while the next file opens: its last frame stays until then
         const size_t current = app.playlist().current();
         const Mark now{current, current == Playlist::npos ? -1 : app.playlist().at(current).duration};
         if (now == mark) return;

@@ -7,6 +7,7 @@
 #include "app/library_view.h"
 #include "app/main_window.h"
 #include "app/menu_bar.h"
+#include "app/notice_panel.h"
 #include "app/title_bar.h"
 #include "app/video_host.h"
 #include "app/video_view.h"
@@ -25,6 +26,7 @@ struct MainWindow::Impl {
     void refreshControls(uint32_t changes);
     void showTitle();
     void showUpdate();
+    void showNotice();
     void showLibrary(bool);
     void showMenuBar(bool);                                 // in the video view
     void setFullscreen(bool);
@@ -59,6 +61,7 @@ struct MainWindow::Impl {
     VideoEffectsPanel videoEffects;
     AudioEffectsPanel audioEffects;
     AboutPanel about;
+    NoticePanel notice;
 
     TitleBar* title;
     MenuBar* menus;

@@ -1,0 +1,96 @@
+#include "engine/subtitle_queue.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <atomic>
+#include <mutex>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "engine/subtitle_finder.h"
+
+namespace atom {
+
+struct SubtitleQueue::Shared {
+    struct Result { uint64_t round; bool found; std::vector<File> files; };     // not found: one that the user chose
+
+    std::function<void()> ready;
+    std::atomic<uint64_t> round{0};
+    std::mutex lock;
+    std::vector<Result> results;
+
+    void hand(Result result) {
+        {
+            const std::lock_guard guard(lock);
+            results.push_back(std::move(result));
+        }
+        ready();
+    }
+};
+
+namespace {
+
+std::wstring displayLanguage() {
+    wchar_t name[LOCALE_NAME_MAX_LENGTH];
+    return LCIDToLocaleName(MAKELCID(GetUserDefaultUILanguage(), SORT_DEFAULT), name, LOCALE_NAME_MAX_LENGTH, 0) ? name : L"en";
+}
+
+}  // namespace
+
+SubtitleQueue::SubtitleQueue(std::function<void()> ready) : shared_(std::make_shared<Shared>()) { shared_->ready = std::move(ready); }
+
+void SubtitleQueue::reset() {
+    shared_->round = ++round_;
+    entries_.clear();
+    finding_ = false;
+}
+
+void SubtitleQueue::find(const std::wstring& film) {
+    finding_ = true;
+    std::thread([shared = shared_, round = round_, film] {
+        std::vector<FoundSubtitle> found = findSubtitles(film, displayLanguage());
+        std::erase_if(found, [&](const FoundSubtitle& file) { return shared->round != round || checkSubtitle(file.path) != SubtitleCheck::Fine; });
+        const auto best = std::ranges::min_element(found, {}, &FoundSubtitle::rank);
+        std::vector<File> files;
+        for (auto file = found.begin(); file != found.end(); ++file) files.push_back({file->path, false, file == best});
+        shared->hand({round, true, std::move(files)});
+    }).detach();
+}
+
+void SubtitleQueue::choose(const std::wstring& path) {
+    entries_.push_back({File{path, true}});
+    std::thread([shared = shared_, round = round_, path] {
+        shared->hand({round, false, {File{path, true, false, checkSubtitle(path)}}});
+    }).detach();
+}
+
+std::optional<SubtitleQueue::File> SubtitleQueue::next() {
+    collect();
+    if (finding_ || entries_.empty() || !entries_.front().checked) return std::nullopt;
+    File file = std::move(entries_.front().file);
+    entries_.pop_front();
+    return file;
+}
+
+void SubtitleQueue::collect() {
+    std::vector<Shared::Result> results;
+    {
+        const std::lock_guard guard(shared_->lock);
+        results.swap(shared_->results);
+    }
+    for (Shared::Result& result : results) {
+        if (result.round != round_) continue;
+        if (result.found) {
+            finding_ = false;
+            for (auto file = result.files.rbegin(); file != result.files.rend(); ++file) entries_.push_front({std::move(*file), true});
+        } else {
+            const File& chosen = result.files.front();
+            const auto entry = std::ranges::find_if(entries_, [&](const Entry& waiting) { return !waiting.checked && waiting.file.path == chosen.path; });
+            *entry = {chosen, true};
+        }
+    }
+}
+
+}  // namespace atom

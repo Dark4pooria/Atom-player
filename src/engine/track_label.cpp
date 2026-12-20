@@ -34,9 +34,8 @@ constexpr Language kLanguages[] = {
 std::wstring languageName(std::string_view code) {
     if (code.empty() || code == "und") return {};
     const size_t end = std::min(code.find_first_of("-_"), code.size());
-    std::string tag(code);
-    for (const Language& language : kLanguages)
-        if (code.substr(0, end) == language.three) tag.replace(0, end, language.two);
+    std::string tag(shortLanguageCode(code.substr(0, end)));
+    tag += code.substr(end);
     wchar_t name[LOCALE_NAME_MAX_LENGTH];
     if (!GetLocaleInfoEx(displayText(tag).c_str(), LOCALE_SENGLISHLANGUAGENAME, name, LOCALE_NAME_MAX_LENGTH)) return {};
     const std::wstring_view found = name;
@@ -62,6 +61,11 @@ std::wstring soundFormat(const TrackInfo& track) {          // "AAC 5.1"
 }
 
 }  // namespace
+
+std::string_view shortLanguageCode(std::string_view code) {
+    const auto known = std::ranges::find(kLanguages, code, &Language::three);
+    return known == std::end(kLanguages) ? code : known->two;
+}
 
 std::wstring displayText(std::string_view utf8) {
     std::wstring text = fromUtf8(utf8.substr(0, kMaxText * 4));

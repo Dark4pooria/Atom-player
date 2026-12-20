@@ -7,6 +7,7 @@
 namespace atom {
 
 void SeekController::reset() { *this = SeekController{}; }
+void SeekController::previewAlways() { previewAlways_ = true; }
 
 void SeekController::setPosition(double seconds) {
     if (!target_) position_ = seconds;
@@ -36,8 +37,8 @@ SeekController::Result SeekController::skip(double deltaSeconds, SeekRange range
     edge_ = cut ? std::optional(to.seconds) : std::nullopt;
 
     const bool alreadyThere = target_ ? *target_ == to.seconds
-                                      : cut && (heldAtEdge || std::abs(position_ - to.seconds) <= kEdgeTolerance);
-    if (!alreadyThere) aim(to.seconds, burst || slow() ? std::optional(nowMs + kSettleMs) : std::nullopt);
+                                      : cut && (heldAtEdge || std::abs(position_ - to.seconds) <= (to.hitEnd ? kEndTolerance : 0));
+    if (!alreadyThere) aim(to.seconds, burst ? std::optional(nowMs + kSettleMs) : std::nullopt);
     return {next(nowMs), to.hitStart, to.hitEnd};
 }
 
@@ -102,10 +103,14 @@ void SeekController::finishInFlight(double nowMs) {
 }
 
 std::optional<SeekCommand> SeekController::next(double nowMs) {
-    if (!target_ || inFlight_) return std::nullopt;
+    if (!target_) return std::nullopt;
+    // The engine drops a running exact seek for a preview, so a tap need not wait for the picture of the one before.
+    const bool overtakes = inFlight_ && inFlight_->exact && inFlight_->target != *target_ && !previewed_;
+    if (inFlight_ && !overtakes) return std::nullopt;
     const bool quiet = !settleAtMs_ || nowMs >= *settleAtMs_;
     if (previewed_ && !quiet) return std::nullopt;
-    const bool exact = quiet && (previewed_ || !slow());
+    if (overtakes) exactCostMs_ = std::max(exactCostMs_, nowMs - sentAtMs_);
+    const bool exact = !overtakes && quiet && (previewed_ || !slow());
     inFlight_ = SeekCommand{*target_, exact};
     sentAtMs_ = nowMs;
     return inFlight_;

@@ -1,0 +1,848 @@
+// The real App with the real engine and real clips, without a sound. Needs the clips of tests/make_media.py:
+//   set ATOM_MEDIA=<that folder>, then app_tests [part of a name]
+// The menus and keys are in app_command_tests.cpp.
+#include <random>
+#include <set>
+
+#include "app_stage.h"
+#include "check.h"
+#include "core/settings.h"
+
+using namespace atom;
+using stage::Line;
+using stage::Stage;
+using Open = App::Open;
+
+namespace {
+
+constexpr const char *kClip = "oracle/h264 1080p 2min.mp4", *kShort = "oracle/360p 60s.mp4", *kLong = "oracle/1080p 30min.mkv", *kHeavy = "oracle/hevc10 4k60 2min.mkv";
+constexpr const char *kOne = "playlist/clip 1.mp4", *kTwo = "playlist/clip 2.mp4", *kTen = "playlist/clip 10.mp4";      // 3 s each
+constexpr const char *kZero = "broken/zero bytes.mp4", *kText = "broken/text.avi", *kNoise = "broken/noise.mkv";
+constexpr double kFrame = stage::kFrame;
+
+int timesItWentBack(const std::vector<double>& positions, double by) {
+    int count = 0;
+    for (size_t i = 1; i < positions.size(); ++i) count += positions[i] < positions[i - 1] - by;
+    return count;
+}
+
+double processSeconds() {
+    FILETIME created, ended, kernel, user;
+    GetProcessTimes(GetCurrentProcess(), &created, &ended, &kernel, &user);
+    const auto value = [](const FILETIME& t) { return static_cast<double>(static_cast<uint64_t>(t.dwHighDateTime) << 32 | t.dwLowDateTime) / 1e7; };
+    return value(kernel) + value(user);
+}
+
+}  // namespace
+
+// ---- the arrow keys ----------------------------------------------------------------------------------------------
+
+TEST(one_tap_moves_exactly_10_seconds) {
+    Stage s;
+    REQUIRE(s.playPausedAt({kClip}, 42.5));
+    s.mark();
+    s.app.skip(10);
+    CHECK_NEAR(s.app.displayPosition(), 52.5, 1e-9);            // at once
+    CHECK(s.all & kPosition);
+    CHECK_NEAR(s.last("skip").number("target"), 52.5, 0.001);
+    CHECK(s.settle());
+    CHECK_NEAR(s.app.player().position, 52.5, kFrame);
+    CHECK_EQ(s.last("seek").field("exact"), std::string("1"));
+    CHECK(s.app.player().paused);
+    s.app.skip(-10);
+    CHECK_NEAR(s.app.displayPosition(), 42.5, 1e-6);
+    CHECK(s.settle());
+    CHECK_NEAR(s.app.player().position, 42.5, kFrame);
+}
+
+TEST(three_quick_taps_make_30_seconds) {
+    Stage s;
+    REQUIRE(s.playPausedAt({kClip}, 42.5));
+    s.mark();
+    for (int i = 0; i < 3; ++i) {
+        if (i) s.run(100);
+        s.app.skip(10);
+    }
+    CHECK_NEAR(s.app.displayPosition(), 72.5, 1e-6);
+    CHECK(s.settle());
+    CHECK_NEAR(s.app.player().position, 72.5, kFrame);
+    CHECK_NEAR(s.last("seek").number("target"), 72.5, 0.001);
+    CHECK_EQ(s.last("seek").field("exact"), std::string("1"));
+}
+
+TEST(a_tap_while_playing_keeps_it_playing) {
+    Stage s;
+    REQUIRE(s.play({kClip}));
+    s.run(300);
+    const double before = s.app.displayPosition();
+    s.app.skip(10);
+    CHECK_NEAR(s.app.displayPosition(), before + 10, 1e-6);
+    s.run(1000);
+    CHECK(!s.app.player().paused);
+    CHECK(s.app.displayPosition() > before + 10.3 && s.app.displayPosition() < before + 11.2);
+}
+
+TEST(a_tap_at_the_start_stops_at_0) {
+    Stage s;
+    REQUIRE(s.playPausedAt({kClip}, 4));
+    s.mark();
+    s.app.skip(-10);
+    CHECK_NEAR(s.app.displayPosition(), 0, 1e-9);
+    CHECK_EQ(s.last("skip").field("hit"), std::string("start"));
+    CHECK(s.settle());
+    CHECK_NEAR(s.app.player().position, 0, 0.001);
+    s.mark();
+    s.app.skip(-10);
+    s.run(100);
+    CHECK_EQ(s.count("seek"), size_t{0});                       // it is there already
+    s.app.frameStep(true);
+    CHECK(s.wait([&] { return s.app.player().position > 0.03; }));
+    s.run(300);                                                 // else it would count as a held key
+    s.app.skip(-10);                                            // one frame is not nothing
+    CHECK(s.settle());
+    CHECK_NEAR(s.app.player().position, 0, 0.001);
+}
+
+TEST(a_tap_at_the_end_holds_the_last_frame) {
+    Stage s;
+    REQUIRE(s.play({kShort, kOne}));
+    s.mark();
+    for (int i = 0; i < 8; ++i) {
+        s.app.skip(10);
+        s.run(100);
+    }
+    CHECK_EQ(s.last("skip").field("hit"), std::string("end"));
+    s.run(1500);
+    CHECK_EQ(s.count("play-index"), size_t{0});
+    CHECK(s.app.player().atEnd);
+    CHECK_NEAR(s.app.displayPosition(), 60, 0.1);
+    s.app.skip(10);
+    s.run(300);
+    CHECK_EQ(s.count("play-index"), size_t{0});
+
+    s.app.skip(-10);                                            // and it goes on from there
+    CHECK_NEAR(s.app.displayPosition(), 50, 0.1);
+    s.run(1200);
+    CHECK(!s.app.player().atEnd);
+    CHECK(s.app.displayPosition() > 50.4 && s.app.displayPosition() < 52);
+
+    for (int i = 0; i < 3; ++i) s.app.skip(10);                 // Space at the end plays the next file
+    CHECK(s.wait([&] { return s.app.player().atEnd; }));
+    CHECK_EQ(s.count("play-index"), size_t{0});
+    s.app.togglePlay();
+    CHECK_EQ(s.playing(), size_t{1});
+}
+
+TEST(space_right_after_a_jump_to_the_end_plays_the_next_file) {
+    Stage s;
+    REQUIRE(s.playPausedAt({kShort, kClip}, 55));
+    s.app.skip(10);
+    s.app.togglePlay();                                         // the jump is still on its way
+    CHECK_EQ(s.app.title(), std::wstring(L"h264 1080p 2min.mp4"));
+
+    REQUIRE(s.playPausedAt({kShort, kClip}, 55));
+    s.app.skip(10);
+    CHECK(s.settle());
+    s.app.skip(-10);
+    s.app.togglePlay();                                         // on the way back it is an ordinary Space
+    CHECK_EQ(s.app.title(), std::wstring(L"360p 60s.mp4"));
+    s.run(700);
+    CHECK(s.app.displayPosition() > 49.95 && s.app.displayPosition() < 52);
+}
+
+TEST(a_tap_stays_inside_the_ab_section) {
+    Stage s;
+    REQUIRE(s.playPausedAt({kClip}, 20));
+    s.app.pressAb();
+    CHECK(s.app.loop().stage() == AbLoop::Stage::ASet);
+    CHECK(s.goTo(30));
+    s.app.pressAb();
+    CHECK(s.app.loop().active());
+    CHECK_NEAR(s.app.displayPosition(), 20, 0.001);             // the section starts over at once
+    CHECK(s.goTo(25));
+    s.app.skip(10);
+    CHECK_NEAR(s.app.displayPosition(), 29.96, 0.001);
+    CHECK(s.settle());
+    s.app.skip(-60);
+    CHECK_NEAR(s.app.displayPosition(), 20, 0.001);
+    CHECK(s.settle());
+    CHECK_NEAR(s.app.player().position, 20, kFrame);
+    s.app.pressAb();
+    CHECK(s.app.loop().stage() == AbLoop::Stage::Off);
+    s.app.skip(60);
+    CHECK_NEAR(s.app.displayPosition(), 80, 0.001);
+}
+
+TEST(fifty_taps_in_both_directions_add_up) {
+    Stage s;
+    REQUIRE(s.playPausedAt({kLong}, 600));
+    s.mark();
+    std::mt19937 random(11);
+    double wanted = 600;
+    for (int i = 0; i < 50; ++i) {
+        const double step = random() % 5 < 3 ? 10 : -10;
+        s.app.skip(step);
+        wanted += step;
+        CHECK_NEAR(s.app.displayPosition(), wanted, 1e-6);
+        s.run(15);
+    }
+    CHECK(s.settle());
+    CHECK_NEAR(s.app.player().position, wanted, kFrame);
+    CHECK_EQ(s.count("skip"), size_t{50});
+    CHECK_EQ(s.last("seek").field("exact"), std::string("1"));
+}
+
+TEST(a_held_key_runs_and_stops_exactly) {
+    Stage s;
+    REQUIRE(s.playPausedAt({kLong}, 100));
+    s.mark();
+    constexpr int kTaps = 60;                                   // 2 s at 33 ms
+    for (int i = 0; i < kTaps; ++i) {
+        s.app.skip(10);
+        s.run(33);
+    }
+    const std::vector<Line> held = s.lines("seek");
+    CHECK(held.size() > 8);                                     // pictures on the way
+    CHECK_EQ(std::count_if(held.begin() + 1, held.end(), [](const Line& l) { return l.field("exact") == "1"; }), std::ptrdiff_t{0});
+    CHECK(s.settle());
+    CHECK_NEAR(s.app.player().position, 100 + 10 * kTaps, kFrame);
+    CHECK_EQ(s.last("seek").field("exact"), std::string("1"));
+}
+
+TEST(the_shown_position_never_goes_back_after_a_tap) {
+    for (const char* clip : {kClip, kShort, kHeavy}) {
+        Stage s;
+        REQUIRE(s.play({clip}));
+        for (int i = 0; i < 4; ++i) {
+            s.run(400);
+            s.mark();
+            s.app.skip(10);
+            const double target = s.app.displayPosition();
+            s.run(700);
+            CHECK_NEAR(*std::ranges::min_element(s.shown), target, 1e-6);
+        }
+    }
+}
+
+TEST(taps_while_a_file_opens_count_for_that_file_only) {
+    Stage s;
+    s.open({kHeavy, kClip});
+    s.app.skip(10);
+    s.app.skip(10);
+    CHECK_NEAR(s.app.displayPosition(), 20, 1e-9);
+    CHECK(s.wait([&] { return s.count("skip") == 1; }));
+    CHECK_NEAR(s.last("skip").number("target"), 20, 0.1);
+    s.run(800);
+    CHECK(s.app.displayPosition() > 20 && s.app.displayPosition() < 22);
+
+    s.mark();
+    s.app.playIndex(0);
+    s.app.skip(60);                                             // changes the mind before anything is open
+    s.app.playIndex(1);
+    CHECK_NEAR(s.app.displayPosition(), 0, 1e-9);
+    CHECK(s.wait([&] { return s.count("restart") > 0; }));
+    s.run(300);
+    CHECK_EQ(s.count("skip"), size_t{0});
+    CHECK(s.app.displayPosition() < 2);
+}
+
+TEST(a_file_of_unknown_length_can_be_skipped) {
+    Stage s;
+    for (const char* name : {"audio/truehd-51.thd", "odd/no duration.h264"}) {
+        REQUIRE(s.play({name, kOne}));
+        const size_t mine = s.playing();
+        s.run(300);
+        CHECK(s.app.player().duration < 0);
+        s.mark();
+        s.app.skip(2);
+        CHECK(s.wait([&] { return s.count("restart") > 0; }));
+        s.app.skip(60);                                         // far behind the end
+        s.run(1500);
+        CHECK_EQ(s.playing(), mine);
+        CHECK(!s.app.stopped());
+    }
+}
+
+// ---- the timeline and the A-B section ----------------------------------------------------------------------------
+
+TEST(dragging_the_timeline_ends_exactly) {
+    Stage s;
+    REQUIRE(s.playPausedAt({kClip}, 5));
+    s.mark();
+    for (int i = 1; i <= 20; ++i) {
+        s.app.seekFraction(i * 0.04, true);
+        CHECK_NEAR(s.app.displayPosition(), i * 0.04 * 120, 0.001);
+        s.run(16);
+    }
+    s.app.seekFraction(0.8, false);
+    CHECK(s.settle());
+    CHECK_NEAR(s.app.player().position, 96, kFrame);
+    CHECK_EQ(s.last("seek").field("exact"), std::string("1"));
+    s.app.seekFraction(7, false);
+    CHECK_NEAR(s.app.displayPosition(), 119.96, 0.001);
+}
+
+TEST(only_the_section_repeats) {
+    Stage s;
+    REQUIRE(s.play({kClip}));
+    s.app.setRepeat(RepeatMode::One);                           // the section comes first
+    s.app.seekFraction(10 / 120.0, false);
+    CHECK(s.settle());
+    s.app.pressAb();
+    s.run(700);
+    s.app.pressAb();
+    REQUIRE(s.app.loop().active());
+    const double a = *s.app.loop().a(), b = *s.app.loop().b();
+    s.run(100);
+    s.mark();
+    s.run(3000);
+    CHECK(*std::ranges::min_element(s.shown) >= a - kFrame);
+    CHECK(*std::ranges::max_element(s.shown) <= b + kFrame);
+    CHECK(timesItWentBack(s.shown, 0.1) >= 3);
+
+    s.app.dragMarker(false, (a + 0.3) / 120);                   // B moves in front of the picture on show
+    s.run(1500);
+    s.mark();
+    s.run(800);
+    CHECK(*std::ranges::max_element(s.shown) <= *s.app.loop().b() + kFrame);
+    s.app.dragMarker(true, 60.0 / 120);                         // A cannot pass B
+    CHECK(*s.app.loop().a() < *s.app.loop().b());
+    s.app.clearAb();
+    s.run(1500);
+    CHECK(s.app.displayPosition() > a + 1);
+}
+
+TEST(a_section_up_to_the_end_repeats) {
+    Stage s;
+    REQUIRE(s.play({kOne, kTwo}));
+    s.app.seekFraction(0.5, false);
+    CHECK(s.settle());
+    s.app.pressAb();
+    s.run(900);
+    s.app.pressAb();
+    REQUIRE(s.app.loop().active());
+    s.app.dragMarker(false, 1);
+    s.mark();
+    s.run(4000);
+    CHECK_EQ(s.count("play-index"), size_t{0});
+    CHECK(timesItWentBack(s.shown, 0.5) >= 1);
+}
+
+TEST(too_short_a_section_is_refused) {
+    Stage s;
+    REQUIRE(s.playPausedAt({kClip}, 10));
+    s.app.pressAb();
+    s.app.pressAb();
+    CHECK(s.app.loop().stage() == AbLoop::Stage::ASet);
+    s.app.skip(60);                                             // A alone holds nobody back
+    CHECK_NEAR(s.app.displayPosition(), 70, 0.001);
+    s.app.playIndex(0);
+    CHECK(s.app.loop().stage() == AbLoop::Stage::Off);
+}
+
+// ---- the playlist ------------------------------------------------------------------------------------------------
+
+TEST(files_play_one_after_the_other_and_then_stop) {
+    Stage s;
+    s.mark();
+    s.open({kOne, kTwo, kTen});
+    CHECK(!s.app.stopped());
+    CHECK_EQ(s.app.title(), std::wstring(L"clip 1.mp4"));
+    CHECK(s.wait([&] { return s.app.stopped(); }, 15'000));
+    std::vector<std::string> order;
+    for (const Line& line : s.lines("load")) order.push_back(line.field("file"));
+    CHECK(order == (std::vector<std::string>{"clip 1.mp4", "clip 2.mp4", "clip 10.mp4"}));
+    CHECK_EQ(s.app.title(), std::wstring(L"Atom Player"));
+    CHECK_NEAR(s.app.playlist().at(1).duration, 3, 0.1);
+    s.app.togglePlay();
+    CHECK_EQ(s.playing(), size_t{0});
+}
+
+TEST(repeat_modes) {
+    Stage s;
+    s.app.setRepeat(RepeatMode::One);
+    REQUIRE(s.play({kOne, kTwo}));
+    s.mark();
+    s.run(4500);
+    CHECK_EQ(s.count("play-index"), size_t{0});
+    CHECK_EQ(timesItWentBack(s.shown, 1), 1);
+    s.app.next();                                               // the button still goes on
+    CHECK_EQ(s.playing(), size_t{1});
+    s.app.cycleRepeat();
+    CHECK(s.app.playlist().repeat() == RepeatMode::All);
+    CHECK(s.wait([&] { return s.playing() == 0; }, 6000));
+    s.app.cycleRepeat();
+    CHECK(s.app.playlist().repeat() == RepeatMode::Off);
+}
+
+TEST(next_and_previous) {
+    Stage s;
+    REQUIRE(s.play({kShort, kClip}));
+    s.app.previous();
+    CHECK_EQ(s.playing(), size_t{0});
+    s.mark();
+    s.app.next();
+    CHECK_EQ(s.playing(), size_t{1});
+    s.app.next();                                               // there is none
+    CHECK_EQ(s.playing(), size_t{1});
+    CHECK(s.wait([&] { return s.count("restart") > 0; }));
+    s.mark();
+    s.app.skip(10);
+    s.app.previous();                                           // more than 3 s in: to the start
+    CHECK_NEAR(s.app.displayPosition(), 0, 1e-9);
+    s.run(500);
+    CHECK_EQ(s.count("play-index"), size_t{0});
+    s.app.previous();
+    CHECK_EQ(s.playing(), size_t{0});
+}
+
+TEST(broken_files_are_marked_and_left_out) {
+    Stage s;
+    s.mark();
+    s.open({kZero, kText, kNoise, kShort});
+    CHECK(s.wait([&] { return s.app.player().loaded; }));
+    CHECK_EQ(s.playing(), size_t{3});
+    CHECK_EQ(s.count("load"), size_t{4});
+    CHECK_EQ(s.count("failed"), size_t{3});
+    for (size_t i = 0; i < 3; ++i) {
+        CHECK(s.app.playlist().at(i).failed);
+        CHECK(!s.app.playlist().at(i).failure.empty());
+    }
+    CHECK(!s.app.playlist().at(3).failed);
+}
+
+TEST(a_list_of_broken_files_comes_to_rest) {
+    Stage s;
+    s.app.setRepeat(RepeatMode::All);
+    s.mark();
+    s.open({kZero, kText, kNoise});
+    CHECK(!s.app.stopped());
+    CHECK(s.wait([&] { return s.app.stopped(); }));
+    CHECK_EQ(s.count("load"), size_t{3});
+    s.app.togglePlay();                                         // one more round for every Space
+    CHECK(!s.app.stopped());
+    CHECK(s.wait([&] { return s.app.stopped(); }));
+    CHECK_EQ(s.count("load"), size_t{6});
+    s.run(200);
+    const double before = processSeconds();
+    s.run(1000);
+    CHECK(processSeconds() - before < 0.03);
+    CHECK_EQ(s.count("load"), size_t{6});
+}
+
+TEST(files_without_anything_to_hear_do_not_spin) {
+    const stage::fs::path click = stage::scratch() / "click.wav";
+    {
+        std::ofstream file(click, std::ios::binary);            // two samples
+        file.write("RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\1\0\1\0\x40\x1F\0\0\x80\x3E\0\0\2\0\x10\0data\4\0\0\0\0\0\0\0", 48);
+    }
+    Stage s;
+    s.app.setRepeat(RepeatMode::All);
+    s.mark();
+    s.app.openPaths({click.wstring(), click.wstring()}, Open::PlayNow);
+    CHECK(s.wait([&] { return s.app.stopped(); }));
+    s.run(300);
+    std::printf("  %zu loads\n", s.count("load"));
+    CHECK(s.count("load") <= 4);
+    CHECK(s.app.stopped());
+}
+
+TEST(removing_the_current_file_plays_what_takes_its_place) {
+    Stage s;
+    REQUIRE(s.play({kShort, kClip, kOne}));
+    s.app.removeItems({0});
+    CHECK_EQ(s.app.playlist().size(), size_t{2});
+    CHECK_EQ(s.playing(), size_t{0});
+    CHECK_EQ(s.app.title(), std::wstring(L"h264 1080p 2min.mp4"));
+    CHECK(s.wait([&] { return s.app.player().loaded; }));
+    s.mark();
+    s.app.removeItems({1, 1, 99});                              // another one: the film goes on
+    s.run(300);
+    CHECK_EQ(s.count("play-index"), size_t{0});
+    CHECK_EQ(s.app.playlist().size(), size_t{1});
+    CHECK(!s.app.stopped());
+    s.app.removeItems({0});
+    CHECK(s.app.stopped());
+    CHECK(s.app.playlist().empty());
+    s.app.togglePlay();
+    CHECK(s.app.stopped());
+}
+
+TEST(clearing_the_list_stops) {
+    Stage s;
+    REQUIRE(s.play({kShort, kClip}));
+    s.app.clearPlaylist();
+    CHECK(s.app.stopped());
+    CHECK_EQ(s.app.title(), std::wstring(L"Atom Player"));
+    s.run(200);
+    CHECK(!s.app.player().loaded);
+}
+
+// ---- opening -----------------------------------------------------------------------------------------------------
+
+TEST(folders_open_in_explorer_order) {
+    Stage s;
+    s.open({"playlist"});
+    CHECK(s.wait([&] { return s.app.playlist().size() == 4; }));
+    const wchar_t* order[] = {L"clip 1.mp4", L"clip 2.mp4", L"clip 10.mp4", L"clip 3.mp4"};
+    for (size_t i = 0; i < 4; ++i) CHECK_EQ(s.app.playlist().at(i).title, std::wstring(order[i]));
+    s.open({kShort}, Open::Append);
+    s.app.openPaths({Stage::clip(kClip)}, Open::Append, 1);
+    CHECK(s.wait([&] { return s.app.playlist().size() == 6; }));
+    CHECK_EQ(s.app.playlist().at(1).title, std::wstring(L"h264 1080p 2min.mp4"));
+    CHECK_EQ(s.playing(), size_t{0});
+}
+
+TEST(a_huge_folder_does_not_hold_the_window) {
+    const stage::fs::path root = stage::scratch() / "huge";
+    constexpr int kFolders = 2500;
+    for (int i = 0; i < kFolders; ++i) {
+        const stage::fs::path folder = root / std::to_wstring(i);
+        stage::fs::create_directories(folder);
+        std::ofstream(folder / "a.mp4");
+    }
+    {
+        Stage s;
+        REQUIRE(s.play({kShort, kOne}));
+        const double begin = log::nowMs();
+        s.app.openPaths({root.wstring()}, Open::Append, 1);
+        const double held = log::nowMs() - begin;
+        const bool late = s.app.playlist().size() == 2;
+        s.open({kTwo}, Open::Append);                           // keeps its turn
+        CHECK(s.wait([&] { return s.app.playlist().size() == 3 + kFolders; }, 30'000));
+        std::printf("  %d folders: held the window for %.0f ms%s, ready after %.0f ms\n", kFolders, held, late ? "" : " (all of it)", log::nowMs() - begin);
+        CHECK(held < 120);
+        const Playlist& list = s.app.playlist();
+        REQUIRE(list.size() == 3 + kFolders);
+        CHECK_EQ(list.at(1).path, (root / "0" / "a.mp4").wstring());
+        CHECK_EQ(list.at(kFolders).path, (root / std::to_wstring(kFolders - 1) / "a.mp4").wstring());
+        CHECK_EQ(list.at(kFolders + 1).title, std::wstring(L"clip 1.mp4"));
+        CHECK_EQ(list.at(kFolders + 2).title, std::wstring(L"clip 2.mp4"));
+        CHECK_EQ(s.playing(), size_t{0});
+    }
+    stage::fs::remove_all(root);
+}
+
+TEST(a_file_to_play_does_not_wait_for_a_slow_folder) {
+    const stage::fs::path root = stage::scratch() / "slow";
+    for (int i = 0; i < 2500; ++i) stage::fs::create_directories(root / std::to_wstring(i));
+    std::ofstream(root / "late.mp4");
+    {
+        Stage s;
+        s.app.openPaths({root.wstring()}, Open::PlayNow);
+        CHECK(!s.app.stopped());                                // chosen, even if nothing is known about it yet
+        std::printf("  the folder was %s\n", s.app.playlist().empty() ? "late, as intended" : "too fast to test anything");
+        s.open({kShort});
+        CHECK(s.wait([&] { return s.app.player().loaded; }));
+        CHECK(s.wait([&] { return s.app.playlist().size() == 2; }, 30'000));
+        s.run(200);
+        CHECK_EQ(s.app.title(), std::wstring(L"360p 60s.mp4")); // what was asked for last goes on
+    }
+    stage::fs::remove_all(root);
+}
+
+TEST(a_folder_without_media_is_answered) {
+    const stage::fs::path empty = stage::scratch() / "empty";
+    stage::fs::create_directories(empty);
+    Stage s;
+    s.app.openPaths({empty.wstring()}, Open::Append);
+    CHECK(!s.wait([&] { return (s.all & kNotice) != 0; }, 300));
+    s.app.openPaths({empty.wstring()}, Open::PlayNow);
+    CHECK(s.wait([&] { return (s.all & kNotice) != 0; }));
+    CHECK(s.app.stopped());
+}
+
+TEST(hostile_paths_are_refused) {
+    Stage s;
+    s.app.openPaths({L"", L"http://127.0.0.1/a.mp4", L"\\\\.\\PhysicalDrive0", L"\\\\.\\pipe\\x", L"\\\\?\\GLOBALROOT\\Device\\x", L"file://C:/a.mp4",
+                     L"nul", L"con", std::wstring(40'000, L'a'), L"concat:C:\\a.mp4|C:\\b.mp4"}, Open::PlayNow);
+    s.run(300);
+    for (size_t i = 0; i < s.app.playlist().size(); ++i) std::printf("  accepted: %s\n", toUtf8(s.app.playlist().at(i).path).c_str());
+    CHECK(s.app.playlist().empty());
+    CHECK(s.app.stopped());
+    CHECK_EQ(s.count("load"), size_t{0});
+
+    s.app.openPaths(std::vector<std::wstring>(30'000, Stage::clip(kOne)), Open::Append);
+    CHECK(s.wait([&] { return !s.app.playlist().empty(); }));
+    CHECK(s.app.playlist().size() <= 10'000);
+}
+
+TEST(a_locked_file_is_explained_and_works_later) {
+    const stage::fs::path copy = stage::scratch() / "locked.mp4";
+    stage::fs::copy_file(Stage::clip(kOne), copy, stage::fs::copy_options::overwrite_existing);
+    const HANDLE lock = CreateFileW(copy.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    REQUIRE(lock != INVALID_HANDLE_VALUE);
+    {
+        Stage s;
+        s.app.openPaths({copy.wstring()}, Open::PlayNow);
+        CHECK(s.wait([&] { return s.app.stopped(); }));
+        CloseHandle(lock);
+        REQUIRE(s.app.playlist().size() == 1);
+        std::printf("  it says: %s\n", toUtf8(s.app.playlist().at(0).failure).c_str());
+        CHECK(!s.app.playlist().at(0).failure.empty());
+        s.app.playIndex(0);                                     // now it works, and the mark goes away
+        CHECK(s.wait([&] { return s.app.player().loaded; }));
+        CHECK(!s.app.playlist().at(0).failed);
+        CHECK(s.app.playlist().at(0).failure.empty());
+    }
+    stage::fs::remove(copy);
+}
+
+// ---- sound, picture, subtitles -----------------------------------------------------------------------------------
+
+TEST(volume_goes_in_steps_from_0_to_200) {
+    Stage s;
+    s.app.setVolume(100);
+    s.mark();
+    s.app.changeVolume(5);
+    CHECK_EQ(s.app.audio().volume, 105);
+    for (int i = 0; i < 25; ++i) s.app.changeVolume(5);
+    CHECK_EQ(s.app.audio().volume, 200);
+    CHECK_EQ(s.count("volume"), size_t{20});                    // nothing to say beyond the end
+    for (int i = 0; i < 50; ++i) s.app.changeVolume(-5);
+    CHECK_EQ(s.app.audio().volume, 0);
+    s.app.toggleMute();
+    CHECK(s.app.muted());
+    s.app.changeVolume(5);
+    CHECK(!s.app.muted());
+    CHECK_EQ(s.last("volume").text, std::string("volume value=5 muted=0"));
+    s.app.setVolume(100);
+}
+
+TEST(what_belongs_to_a_file_ends_with_it) {
+    Stage s;
+    REQUIRE(s.play({kClip, kShort}));
+    s.app.setEffects({.picture = {.brightness = 10}, .rotation = 90, .mirrorH = true, .crop = {.left = 0.1}, .aspect = "4:3", .subtitleDelay = 0.5, .subtitleScale = 1.5});
+    s.app.setSpeed(2);
+    s.app.pressAb();
+    CHECK(s.wait([&] { return s.app.player().speed == 2; }));
+    s.app.next();
+    CHECK(s.wait([&] { return s.app.player().loaded; }));
+    const VideoEffects& now = s.app.effects();
+    CHECK_EQ(now.picture.brightness, 10);                       // these two last
+    CHECK_NEAR(now.subtitleScale, 1.5, 0);
+    CHECK_EQ(now.rotation, 0);
+    CHECK(!now.mirrorH);
+    CHECK(now.crop == CropSettings{});
+    CHECK(now.aspect.empty());
+    CHECK_NEAR(now.subtitleDelay, 0, 0);
+    CHECK(s.app.loop().stage() == AbLoop::Stage::Off);
+    CHECK(s.wait([&] { return s.app.player().speed == 1 && s.app.player().videoWidth == 640; }));
+    s.app.rotateBy(-90);
+    CHECK_EQ(s.app.effects().rotation, 270);
+    CHECK(s.wait([&] { return s.app.player().videoWidth == 360; }));
+    s.app.resetGeometry();
+    s.app.resetPicture();
+    CHECK_EQ(s.app.effects().rotation, 0);
+    CHECK(s.app.effects().picture == PictureSettings{});
+    CHECK_NEAR(s.app.effects().subtitleScale, 1.5, 0);
+}
+
+TEST(quick_presses_count_before_the_engine_answers) {
+    Stage s;
+    REQUIRE(s.play({"subtitles/many tracks.mkv"}));
+    for (int i = 0; i < 4; ++i) s.app.togglePlay();
+    for (int i = 0; i < 3; ++i) s.app.changeSpeed(1);
+    s.mark();
+    for (int i = 0; i < 4; ++i) s.app.cycleSubtitle();
+    std::set<std::string> ids;
+    for (const Line& line : s.lines("subtitle")) ids.insert(line.field("id"));
+    CHECK(ids == (std::set<std::string>{"0", "1", "2", "3"}));
+    s.run(300);
+    CHECK(!s.app.player().paused);
+    CHECK_NEAR(s.app.player().speed, 1.3, 1e-6);
+    s.app.setSpeed(99);
+    for (int i = 0; i < 60; ++i) s.app.changeSpeed(-1);
+    CHECK(s.wait([&] { return s.app.player().speed == 0.25; }));
+}
+
+TEST(subtitles_join_their_video) {
+    Stage s;
+    const auto subtitles = [&s] {
+        return std::ranges::count_if(s.app.player().tracks, [](const Track& t) { return t.type == TrackType::Subtitle && t.external; });
+    };
+    s.open({"subtitles/no match.mkv", "subtitles/utf8.srt"});   // dropped together
+    CHECK(s.wait([&] { return subtitles() == 1; }));
+    CHECK_EQ(s.app.playlist().size(), size_t{1});
+    s.mark();
+    s.open({"subtitles/captions.vtt"});                         // later, on its own: nothing starts over
+    CHECK(s.wait([&] { return subtitles() == 2; }));
+    CHECK_EQ(s.count("load"), size_t{0});
+    s.app.addSubtitle(Stage::clip("subtitles/styled red.ass"));
+    CHECK(s.wait([&] { return subtitles() == 3; }));
+    for (int i = 0; i < 3; ++i) s.app.nudgeSubtitle(0.05);
+    CHECK_EQ(s.last("subtitle").field("delay"), std::string("0.150"));
+    s.app.stop();
+    s.open({"subtitles/utf16.srt"});                            // without a video there is nothing to do
+    s.run(100);
+    CHECK(s.app.stopped());
+    CHECK_EQ(s.app.playlist().size(), size_t{1});
+}
+
+// The engine once added such a subtitle to the next file and then hung for good.
+TEST(a_subtitle_on_its_way_never_reaches_the_next_file) {
+    Stage s;
+    REQUIRE(s.play({kOne, kClip, kTwo}));
+    std::mt19937 random(5);
+    for (int round = 0; round < 80; ++round) {
+        s.mark();
+        s.app.playIndex(0);
+        REQUIRE(s.wait([&] { return s.count("restart") > 0; }));
+        s.open({"subtitles/utf8.srt"});
+        s.app.seekFraction(0.75, false);
+        s.run(random() % 25);
+        s.app.playIndex(1);
+        s.run(random() % 20);
+        s.mark();
+        s.app.playIndex(2);
+        REQUIRE(s.wait([&] { return s.count("restart") > 0; }));
+        REQUIRE(std::ranges::none_of(s.app.player().tracks, &Track::external));
+    }
+}
+
+// ---- settings, start and end -------------------------------------------------------------------------------------
+
+TEST(settings_are_kept_and_say_nothing_about_files) {
+    const auto content = [] {
+        std::ifstream file(settingsFile(), std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(file), {});
+    };
+    {
+        Stage s;
+        REQUIRE(s.play({kShort}));
+        s.app.setVolume(65);
+        const std::string before = content();
+        CHECK(s.wait([&] { return content() != before; }, 5000));       // a few seconds later
+        CHECK(!s.app.nextTimerMs());
+        s.app.setVolume(170);
+        s.app.setAutoUpdate(false);
+    }
+    CHECK(content().find("360p") == std::string::npos);
+    CHECK(content().find("oracle") == std::string::npos);
+    Stage s;
+    CHECK_EQ(s.app.audio().volume, 100);                        // never loud at the start
+    CHECK(!s.app.settings().autoUpdate);
+    CHECK(s.app.playlist().empty());
+    s.app.setAutoUpdate(true);
+}
+
+TEST(it_ends_quickly_and_nothing_works_afterwards) {
+    Stage s;
+    REQUIRE(s.play({kHeavy, kShort}));
+    for (int i = 0; i < 5; ++i) s.app.skip(10);
+    const double ms = s.shutDown();
+    std::printf("  shutdown: %.0f ms\n", ms);
+    CHECK(ms < 1000);
+    s.app.skip(10);                                             // a command that was still waiting for its file dialog
+    s.app.togglePlay();
+    s.open({kShort});
+    s.app.next();
+    s.app.onTimer();
+    s.app.onPlayerMessage();
+    CHECK(!s.app.player().loaded);
+}
+
+TEST(without_an_engine_the_player_says_so) {
+    const stage::fs::path folder = stage::scratch() / "no engine", program = folder / "app_tests.exe";
+    stage::fs::create_directories(folder);
+    wchar_t exe[1024];
+    GetModuleFileNameW(nullptr, exe, 1024);
+    stage::fs::copy_file(exe, program, stage::fs::copy_options::overwrite_existing);
+    std::wstring line = L"\"" + program.wstring() + L"\" --no-engine";
+    STARTUPINFOW startup{sizeof startup};
+    PROCESS_INFORMATION process{};
+    std::fflush(stdout);
+    REQUIRE(CreateProcessW(nullptr, line.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &startup, &process));
+    if (WaitForSingleObject(process.hProcess, 20'000) == WAIT_TIMEOUT) TerminateProcess(process.hProcess, 2);
+    WaitForSingleObject(process.hProcess, 2000);
+    DWORD code = 1;
+    GetExitCodeProcess(process.hProcess, &code);
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    CHECK_EQ(code, DWORD{0});
+    stage::fs::remove_all(folder);
+}
+
+static int withoutEngine() {
+    Stage s;
+    s.open({kShort, kOne});
+    s.app.setRepeat(RepeatMode::All);
+    CHECK(s.wait([&] { return !s.app.notice().empty(); }));
+    CHECK(s.all & kNotice);
+    CHECK(s.app.stopped());
+    CHECK_EQ(s.app.playlist().size(), size_t{2});
+    CHECK_EQ(s.count("engine-failed"), size_t{1});
+    std::printf("  it says: %s\n", toUtf8(s.app.notice()).c_str());
+    s.mark();
+    s.app.togglePlay();                                         // it says so again, and stays usable
+    CHECK(s.all & kNotice);
+    CHECK(s.app.stopped());
+    CHECK_EQ(s.count("load"), size_t{0});
+    s.app.skip(10);
+    s.app.removeItems({0});
+    CHECK_EQ(s.app.playlist().size(), size_t{1});
+    return atom::test::failures;
+}
+
+// ---- everything at once ------------------------------------------------------------------------------------------
+
+TEST(three_hundred_random_actions) {
+    Stage s;
+    REQUIRE(s.play({kShort, kClip, kOne, kZero, "audio/mp3.mp3", "subtitles/many tracks.mkv"}));
+    std::mt19937 random(2026);
+    const auto upTo = [&random](int n) { return static_cast<int>(random() % n); };
+    App& app = s.app;
+    const std::function<void()> actions[] = {
+        [&] { app.skip(10); }, [&] { app.skip(-10); }, [&] { app.skip(upTo(2) ? 60 : -60); }, [&] { app.skip(10); app.skip(10); app.skip(-10); },
+        [&] { app.togglePlay(); }, [&] { app.next(); }, [&] { app.previous(); }, [&] { app.playIndex(upTo(8)); },
+        [&] { app.seekFraction(upTo(101) / 100.0, upTo(2)); }, [&] { app.frameStep(upTo(2)); }, [&] { app.changeSpeed(upTo(2) ? 1 : -1); }, [&] { app.cycleRepeat(); },
+        [&] { app.pressAb(); }, [&] { app.dragMarker(upTo(2), upTo(101) / 100.0); }, [&] { app.clearAb(); }, [&] { app.changeVolume(upTo(2) ? 5 : -5); }, [&] { app.toggleMute(); },
+        [&] { app.rotateBy(90); }, [&] { app.cycleSubtitle(); }, [&] { app.nudgeSubtitle(0.05); }, [&] { app.resetGeometry(); },
+        [&] { app.moveItems({static_cast<size_t>(upTo(6))}, upTo(7)); }, [&] { app.removeItems({static_cast<size_t>(upTo(12))}); },
+        [&] { s.open({upTo(2) ? kTwo : kTen}, upTo(3) ? Open::Append : Open::PlayNow); }, [&] { s.open({"subtitles/utf8.srt"}); }, [&] { if (!upTo(3)) app.stop(); }};
+    double slowest = 0;
+    for (int i = 0; i < 300; ++i) {
+        const size_t action = random() % std::size(actions);
+        const double begin = log::nowMs();
+        actions[action]();
+        slowest = std::max(slowest, log::nowMs() - begin);
+        s.run(upTo(4) ? upTo(40) : upTo(400));
+
+        const int before = atom::test::failures;
+        const double length = app.player().duration;
+        CHECK_EQ(app.stopped(), s.playing() == Playlist::npos);
+        CHECK(app.displayPosition() >= 0);
+        if (length > 0) CHECK(app.displayPosition() <= length + 0.1);
+        if (app.loop().active()) CHECK(*app.loop().a() < *app.loop().b());
+        CHECK(app.audio().volume >= 0 && app.audio().volume <= kMaxVolume);
+        if (atom::test::failures != before) {
+            std::printf("  after action %zu, number %d\n", action, i);
+            break;
+        }
+    }
+    std::printf("  slowest action: %.1f ms\n", slowest);
+    CHECK(slowest < 60);
+    if (app.muted()) app.toggleMute();
+    app.setVolume(100);
+    app.setRepeat(RepeatMode::Off);
+
+    REQUIRE(s.playPausedAt({kClip}, 30));                       // and everything still works
+    app.skip(10);
+    CHECK(s.settle());
+    CHECK_NEAR(app.player().position, 40, kFrame);
+}
+
+int main(int argc, char** argv) {
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);     // as hardenProcess() does
+    SetEnvironmentVariableA("ATOM_AO", "null");
+    if (!stage::fs::exists(stage::media() / "media.json")) {
+        std::printf("Set ATOM_MEDIA to the folder that tests/make_media.py has filled.\n");
+        return 77;
+    }
+    setDataRoot((stage::scratch() / "data").wstring());
+    const bool withEngine = argc < 2 || std::string_view(argv[1]) != "--no-engine";
+    const int result = withEngine ? atom::test::run(argc, argv) : withoutEngine();
+    log::open(L"");
+    stage::fs::remove_all(stage::scratch());
+    return result;
+}

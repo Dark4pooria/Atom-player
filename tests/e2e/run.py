@@ -41,6 +41,18 @@ def run(test, env: Env) -> tuple[str, str]:
         return "FAIL", str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
 
 
+def run_undisturbed(test, title: str, env_for) -> tuple[str, str, Env]:
+    """A test that failed while somebody was using the keyboard of this PC proves nothing, so it gets a second run."""
+    env = env_for(title)
+    result, reason = run(test, env)
+    key = env.last_player.foreign_modifier() if result == "FAIL" and env.last_player else None
+    if key:
+        env = env_for(title + " again")
+        result, reason = run(test, env)
+        env.note(f"second run: during the first somebody held a key on this PC ({key})")
+    return result, reason, env
+
+
 def describe(failure: tuple[str, str, Env]) -> str:
     name, reason, env = failure
     lines = [f"\n{name}\n  {reason}\n  files: {env.work}"]
@@ -54,12 +66,14 @@ def main() -> int:
     parser.add_argument("exe", type=Path)
     parser.add_argument("media", type=Path)
     parser.add_argument("-k", metavar="TEXT", default="", help="only tests whose name contains TEXT")
-    parser.add_argument("--out", type=Path, help="default: a new folder in the temp folder")
+    parser.add_argument("--out", type=Path, help="an empty folder; default: a new one in the temp folder")
     args = parser.parse_args()
     if not args.exe.exists():
         parser.error(f"no program {args.exe}")
     if not (args.media / "media.json").exists():
         parser.error(f"no media.json in {args.media}: run tests/make_media.py first")
+    if args.out and args.out.exists() and any(args.out.iterdir()):
+        parser.error(f"{args.out} is not empty")
     out = args.out or Path(tempfile.mkdtemp(prefix="atom-e2e-"))
 
     def env_for(name: str) -> Env:
@@ -67,9 +81,8 @@ def main() -> int:
 
     counts, failures = {"pass": 0, "FAIL": 0, "skip": 0}, []
     for title, test in collect(env_for(""), args.k):
-        env = env_for(title)
         begin = time.perf_counter()
-        result, reason = run(test, env)
+        result, reason, env = run_undisturbed(test, title, env_for)
         counts[result] += 1
         if result == "FAIL":
             failures.append((title, reason, env))

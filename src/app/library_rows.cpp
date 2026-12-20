@@ -45,7 +45,9 @@ std::vector<size_t> LibraryRows::sources(std::vector<size_t> rows) const {
 }
 
 std::wstring PlaylistRows::problem(size_t source) const {
-    return playlist_.at(source).failed ? L"This file could not be played. It may be damaged, missing or of an unknown kind." : L"";
+    const MediaItem& item = playlist_.at(source);
+    if (!item.failed) return {};
+    return item.failure.empty() ? L"This file could not be played. It may be damaged, missing or of an unknown kind." : item.failure;
 }
 
 std::vector<uint32_t> PlaylistRows::ids() const {

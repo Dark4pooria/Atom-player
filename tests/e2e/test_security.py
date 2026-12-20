@@ -7,6 +7,7 @@ import ctypes
 import json
 import os
 import shutil
+import subprocess
 import time
 from collections import deque
 from contextlib import contextmanager
@@ -18,11 +19,12 @@ import watch
 import win32
 from harness import Player
 from support import Env, Skip, check
-from win32 import VK_LEFT, VK_RIGHT
+from win32 import VK_DOWN, VK_LEFT, VK_RIGHT
 
 ANSWER_SECONDS = 10                 # in which a file has to open or be refused
-# The largest pictures that the player allows (max_pixels) need 3.5 GB. Windows gives it no more than the second limit.
-MEMORY_MB, MEMORY_STOP_MB = 4000, 6000
+MEMORY_STOP_MB = 8000               # protects this PC if the player's own cap (memory-cap in its log) does not hold
+SUBTITLES_MB = 2000                 # 3000 fonts take 1450, some of the files that the player refuses 3000 to 6000
+ABSURD_INSIDE = "linked/inside, 8000 overlapping.mkv"       # has a test of its own
 SUBTITLES = {".ass", ".idx", ".smi", ".srt", ".sub", ".sup", ".vtt"}
 ENGINE = Path("engine") / "libmpv-2.dll"
 ENGINE_REFUSED = "The video engine file was changed or is damaged. Please reinstall Atom Player."
@@ -33,7 +35,8 @@ OPEN_FILES = 0x41544F4D             # MainWindow::kOpenFilesCopyData
 # First what Windows programs are usually tricked with, then what the engine looks for by itself.
 PLANTED = ["version", "dwmapi", "winhttp", "d3d11", "dxgi", "propsys", "uxtheme", "dcomp", "d2d1", "dwrite", "bcrypt", "comctl32", "shcore", "winmm", "cryptbase", "profapi",
            "textshaping", "wtsapi32", "userenv", "secur32", "iphlpapi", "dbghelp", "avrt", "hid", "dxva2", "d3d9", "d3d12", "opengl32", "d3dcompiler_47", "xinput1_4", "coremessaging",
-           "dxgidebug", "vulkan-1", "libegl", "libglesv2", "egl", "glesv2", "nvcuda", "nvcuvid", "amfrt64", "libmfx64-gen", "libmfxhw64", "libvpl", "vsscript", "libbluray", "lua51"]
+           "dxgidebug", "vulkan-1", "libegl", "libglesv2", "egl", "glesv2", "nvcuda", "nvcuvid", "amfrt64", "libmfx64-gen", "libmfxhw64", "libvpl", "vsscript", "libbluray", "lua51", "microsoft.internal.warppal"]
+SETUP_PROGRAMS = ["AtomPlayerSetup.exe", "Uninstall.exe"]           # tested if they lie beside the player
 
 
 class CopyData(ctypes.Structure):
@@ -123,7 +126,19 @@ def play_good_file(player: Player, hostile: Hostile) -> None:
     check(win32.wait_until(lambda: any(e.number("pos") > 0.5 for e in player.logged("position")), 4), "the good file does not go on")
 
 
-def open_all(env: Env, hostile: Hostile, names: list[str], step) -> None:
+def check_memory(player: Player, guard: watch.Watch, most_mb: float = MEMORY_STOP_MB) -> None:
+    caps = player.logged("memory-cap", since=0)
+    check(caps and caps[0].number("mb") > 0, "the player has not capped its memory")
+    limit = min(caps[0].number("mb") * (1 << 20) / 1e6 + 1, most_mb)
+    check((peak := guard.take_peak()) <= limit, f"uses {peak:.0f} MB, more than {limit:.0f} MB")
+
+
+def exit_code(player: Player) -> str:
+    time.sleep(0.3)                     # the window goes before the process
+    return "" if player.running else f"; the player has ended with {player.process.returncode & 0xFFFFFFFF:#x}"
+
+
+def open_all(env: Env, hostile: Hostile, names: list[str], step, most_mb: float = MEMORY_STOP_MB) -> None:
     """Calls step(player, name) for every file in one running player, and ends with the good file. After a bad one a new
     player goes on with the next file, so that each is reported, and only for what it did itself."""
     waiting, problems = deque(names), []
@@ -137,15 +152,15 @@ def open_all(env: Env, hostile: Hostile, names: list[str], step) -> None:
                     step(player, name)
                     count = player.logged("playlist", since=0)[-1].number("count")
                     check(count == opened, f"the playlist has {count:g} entries instead of {opened}")
-                    check((peak := guard.take_peak()) < MEMORY_MB, f"uses {peak:.0f} MB")
-                except AssertionError as error:
-                    problems.append(f"{name} (after {previous}): {error}")
+                    check_memory(player, guard, most_mb)
+                except (AssertionError, OSError) as error:          # OSError: the window has gone
+                    problems.append(f"{name} (after {previous}): {error}{exit_code(player)}")
                     break
             else:
                 try:
                     play_good_file(player, hostile)
-                except AssertionError as error:
-                    problems.append(f"the good file after {name}: {error}")
+                except (AssertionError, OSError) as error:
+                    problems.append(f"the good file after {name}: {error}{exit_code(player)}")
     env.note(f"{len(names)} files")
     report(problems)
 
@@ -198,7 +213,9 @@ def references_in_a_playlist(env: Env):
 
 def references_one_after_the_other(env: Env):
     hostile = Hostile.beside(env.media)
-    open_all(env, hostile, hostile.names("references", "disguised", "scripts", "linked", "archives"), open_as_media(hostile, play_seconds=0.5))
+    names = hostile.names("references", "disguised", "scripts", "linked", "archives")
+    names.remove(ABSURD_INSIDE)
+    open_all(env, hostile, names, open_as_media(hostile, play_seconds=0.5))
 
 
 def has_half_characters(name: str) -> bool:
@@ -237,7 +254,33 @@ def subtitles(env: Env):
         for key in (VK_RIGHT, VK_LEFT):
             player.press(key)
             player.wait("restart", timeout=ANSWER_SECONDS)
-    open_all(env, hostile, hostile.names("subtitles", "disguised", subtitles=True), step)
+    open_all(env, hostile, hostile.names("subtitles", "disguised", subtitles=True), step, SUBTITLES_MB)
+
+
+def absurd_subtitles_inside_a_film(env: Env):
+    """Nobody checks these before the engine lays them out. The player may end at its memory cap, but then at once and
+    without a loss: the settings are there, and the next start plays."""
+    hostile, problems = Hostile.beside(env.media), []
+    settings = env.work / "player" / "data" / "settings.ini"
+    with watched(env, hostile, problems) as (player, guard):
+        player.wait("engine-ready", timeout=15, since=0)
+        player.press(VK_DOWN)
+        volume = player.wait("volume").number("value")
+        check(win32.wait_until(settings.exists, 5), "the settings were not saved")
+        player.drop([hostile.path(ABSURD_INSIDE)], 100, 100)
+        player.wait("loaded", timeout=ANSWER_SECONDS)
+        win32.wait_until(lambda: not player.running, 20)            # it needs 10 s on a fast PC
+        check_memory(player, guard)
+        if player.running:
+            player.close(timeout=2)
+            env.note("closed by hand")
+        else:
+            env.note("ended by itself")
+    with watched(env, hostile, problems, hostile.good) as (player, _):
+        player.wait("restart", timeout=15, since=0)
+        player.press(VK_DOWN)
+        check(player.wait("volume").number("value") < volume, "the settings are lost")
+    report(problems)
 
 
 # ---------------------------------------------------------------------------------------------------- everything but files
@@ -286,7 +329,7 @@ def messages_from_other_programs(env: Env):
             send(player, wide(address))
             player.never("loaded", 0.2)
         play_good_file(player, hostile)
-        check((peak := guard.take_peak()) < MEMORY_MB, f"uses {peak:.0f} MB")
+        check_memory(player, guard)
     report(problems)
 
 
@@ -295,17 +338,21 @@ def copy_player(exe: Path, home: Path) -> Path:
     return Path(shutil.copy(exe, home))
 
 
-def planted_dlls_are_not_loaded(env: Env):
-    """The planted files are Windows' own DLLs, so loading one shows in the list of modules and does nothing else."""
-    hostile, problems = Hostile.beside(env.media), []
+def plant_dlls(*folders: Path) -> None:
+    """Windows' own DLLs, so loading one shows in the list of modules and does nothing else."""
     system = Path(os.environ["SystemRoot"]) / "System32"
-    home = env.work / "copy"
-    env.exe = copy_player(env.exe, home)
-    for folder in (home, home / ENGINE.parent, env.work / "current folder"):
+    for folder in folders:
         folder.mkdir(parents=True, exist_ok=True)
         for name in PLANTED:
             original = system / f"{name}.dll"
             shutil.copy(original if original.exists() else system / "version.dll", folder / f"{name}.dll")
+
+
+def planted_dlls_are_not_loaded(env: Env):
+    hostile, problems = Hostile.beside(env.media), []
+    home = env.work / "copy"
+    env.exe = copy_player(env.exe, home)
+    plant_dlls(home, home / ENGINE.parent, env.work / "current folder")
     with watched(env, hostile, problems, hostile.good) as (player, guard):
         player.wait("restart", timeout=15, since=0)
         player.press(VK_RIGHT)
@@ -313,6 +360,34 @@ def planted_dlls_are_not_loaded(env: Env):
         check(home / ENGINE in guard.modules, "the list of modules does not even show the engine")
         env.note(f"{len(PLANTED)} names, {len(guard.modules)} modules")
     report(problems)
+
+
+def planted_dlls_are_not_loaded_by_the_setup(env: Env):
+    """A setup usually runs in the folder of downloads, where anything may lie. Only its window opens; nobody presses a button."""
+    programs = [path for name in SETUP_PROGRAMS if (path := env.exe.parent / name).exists()]
+    if not programs:
+        raise Skip(f"no {' or '.join(SETUP_PROGRAMS)} beside {env.exe.name}")
+    for original in programs:
+        home, around = env.work / original.stem, env.work / f"{original.stem} started here"
+        plant_dlls(home, around)
+        program = Path(shutil.copy(original, home))
+        show = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=4)        # without activating
+        with watch.surroundings(around):
+            process = subprocess.Popen([program], startupinfo=show)
+            guard = watch.Watch(process)
+            try:
+                check(win32.wait_until(lambda: win32.process_windows(process.pid), 10), f"{program.name} shows no window")
+                time.sleep(1)
+                guard.look()
+                started = guard.started_programs
+            finally:
+                process.kill()
+                process.wait()
+                guard.stop()
+        check(program in guard.modules, "the list of modules does not even show the program")
+        planted = sorted(str(path) for path in guard.modules if path.is_relative_to(env.work) and path != program)
+        check(not planted and not started, f"{program.name} loaded {planted} and started {started} programs")
+        env.note(f"{program.stem}: {len(guard.modules)} modules")
 
 
 def a_changed_engine_is_refused(env: Env):

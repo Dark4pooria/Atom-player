@@ -18,6 +18,7 @@ struct Track {
     std::wstring label;         // "English (AAC 5.1)", "Commentary", "Track 2", external subtitles: file name
     bool selected = false;
     bool external = false;
+    bool operator==(const Track&) const = default;
 };
 
 struct PlayerState {
@@ -27,7 +28,7 @@ struct PlayerState {
     bool atEnd = false;         // eof-reached: last frame is held
     bool hasVideo = false;      // a real video track is shown (cover art counts as false)
     double position = 0;
-    double duration = -1;
+    double duration = -1;       // -1 = unknown
     int videoWidth = 0, videoHeight = 0;   // display size after aspect, crop and rotation
     double speed = 1.0;
     std::string hwdec;          // "d3d11va", "" = software
@@ -41,7 +42,7 @@ enum class PlayerEvent {
     FileLoaded,
     FileFailed,         // text = plain reason
     EndReached,         // natural end or a seek to the end; the last frame stays. Never sent while loop-file is on.
-    PlaybackRestart,    // first frame after load or seek is on screen
+    PlaybackRestart,    // first frame after load or seek is on screen. A seek that a newer one has overtaken reports nothing.
     PositionChanged,
     StateChanged,       // anything else in PlayerState
 };
@@ -77,7 +78,7 @@ public:
     void setMuted(bool);
 
     void selectTrack(TrackType, int id);    // id 0 = off
-    void addSubtitle(const std::wstring& path);   // selects it
+    void addSubtitle(const std::wstring& path);   // checks it, then selects it or says on the picture why not
     void setSubtitleDelay(double seconds);
     void setSubtitleScale(double);          // 0.5..2.5
 
