@@ -16,7 +16,7 @@ namespace {
 
 using namespace ui;
 
-constexpr double kOneBatchMs = 500;         // Explorer starts the program once for every selected file
+constexpr double kOneBatchMs = 500;
 
 bool down(int vk) { return GetKeyState(vk) < 0; }
 
@@ -52,7 +52,6 @@ bool MainWindow::Impl::key(const MSG& msg) {
     const std::optional<Cmd> cmd = commandForKey(vk, ctrl, shift, alt);
     if (!cmd) return false;
     command(*cmd);
-    if (frame.fullscreen()) hud.show();
     return true;
 }
 
@@ -139,16 +138,24 @@ bool MainWindow::Impl::receive(const COPYDATASTRUCT& data) {
     return true;
 }
 
-void MainWindow::Impl::playFiles(std::vector<std::wstring> paths) {
+void MainWindow::Impl::playFiles(const std::vector<std::wstring>& paths) {
+    if (paths.empty()) return;
+    picked = true;
+    app.openPaths(paths, App::Open::PlayNow);
+}
+
+// Explorer starts the program once for every selected file: the first one plays, the others join the list.
+void MainWindow::Impl::playFromExplorer(const std::vector<std::wstring>& paths) {
     if (paths.empty()) return;
     const double now = log::nowMs();
     const bool sameBatch = now - std::exchange(lastBatch, now) < kOneBatchMs && !app.stopped();
-    picked = !sameBatch;
-    app.openPaths(paths, sameBatch ? App::Open::Append : App::Open::PlayNow);
+    if (!sameBatch) return playFiles(paths);
+    picked = false;
+    app.openPaths(paths, App::Open::Append);
 }
 
-void MainWindow::Impl::dropFiles(POINT screen, std::vector<std::wstring> paths) {
-    if (!libraryShown || app.stopped()) return playFiles(std::move(paths));
+void MainWindow::Impl::dropFiles(POINT screen, const std::vector<std::wstring>& paths) {
+    if (!libraryShown || app.stopped()) return playFiles(paths);
     ScreenToClient(window.hwnd(), &screen);
     const size_t before = library->dropIndex({screen.x / window.scale(), screen.y / window.scale()}), count = app.playlist().size();
     app.openPaths(paths, App::Open::Append);

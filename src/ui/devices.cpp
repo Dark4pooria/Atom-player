@@ -16,14 +16,24 @@ Graphics& graphics() {
     return g;
 }
 
+// d3d11.dll and dcomp.dll bring further DLLs (dxgi.dll). If they were imported, Windows would look for those beside the
+// program, before its first statement could forbid it: in a Downloads folder anybody's file could be there.
+template <class Function>
+Function* systemFunction(const wchar_t* dll, const char* name) {
+    const HMODULE module = LoadLibraryExW(dll, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    return module ? reinterpret_cast<Function*>(GetProcAddress(module, name)) : nullptr;
+}
+
 ComPtr<ID3D11Device> createD3D() {
+    const auto create = systemFunction<decltype(D3D11CreateDevice)>(L"d3d11.dll", "D3D11CreateDevice");
+    if (!create) return nullptr;
     constexpr UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED;
     constexpr D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_9_3};
     // Software first: it opens in 10 ms instead of 200, needs 45 MB less and repaints this kind of window faster than a
     // round trip to the graphics card. The picture is the engine's business and always drawn by the card.
     for (D3D_DRIVER_TYPE type : {D3D_DRIVER_TYPE_WARP, D3D_DRIVER_TYPE_HARDWARE}) {
         ComPtr<ID3D11Device> device;
-        if (SUCCEEDED(D3D11CreateDevice(nullptr, type, nullptr, flags, levels, ARRAYSIZE(levels), D3D11_SDK_VERSION, &device, nullptr, nullptr)))
+        if (SUCCEEDED(create(nullptr, type, nullptr, flags, levels, ARRAYSIZE(levels), D3D11_SDK_VERSION, &device, nullptr, nullptr)))
             return device;
     }
     return nullptr;
@@ -60,7 +70,9 @@ IDWriteFactory* directWrite() {
 
 IDCompositionDesktopDevice* composition() {
     auto& device = graphics().dcomp;
-    if (!device) DCompositionCreateDevice2(nullptr, IID_PPV_ARGS(&device));   // only swap chains are shown, so no rendering device
+    if (device) return device.Get();
+    if (const auto create = systemFunction<decltype(DCompositionCreateDevice2)>(L"dcomp.dll", "DCompositionCreateDevice2"))
+        create(nullptr, IID_PPV_ARGS(&device));             // only swap chains are shown, so no rendering device
     return device.Get();
 }
 

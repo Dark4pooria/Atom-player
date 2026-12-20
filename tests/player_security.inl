@@ -277,6 +277,24 @@ TEST(files_cannot_reach_anything_else) {
     CHECK_EQ(listener.contacts.load(), 0);
 }
 
+// A video whose header claims 16383 x 16383 pixels. This engine tries to open it for ever when hardware decoding is on.
+TEST(a_damaged_header_does_not_hang_the_engine) {
+    std::ifstream source(clip(L"av1.mp4", L"-f lavfi -i testsrc=s=320x180:r=25:d=2 -pix_fmt yuv420p -c:v libsvtav1"), std::ios::binary);
+    std::string data((std::istreambuf_iterator<char>(source)), {});
+    const size_t entry = data.rfind("av01");
+    REQUIRE(entry != data.npos);
+    data.replace(entry + 28, 4, "\x3f\xff\x3f\xff");
+    const fs::path damaged = folder() / "damaged av1.mp4";
+    std::ofstream(damaged, std::ios::binary) << data;
+    Stage s;
+    for (int i = 0; i < 2; ++i) {
+        CHECK(!s.open(damaged));
+        CHECK_EQ(s.count(PlayerEvent::FileFailed), 1);
+        CHECK(s.open(folder() / "av1.mp4"));
+        CHECK(s.wait([&] { return !s.state().hwdec.empty(); }, 1000));      // the graphics card still does the work
+    }
+}
+
 // Archives and folders are no media files: nothing in them is opened.
 TEST(folders_and_discs_are_not_opened) {
     const fs::path disc = folder() / "disc";

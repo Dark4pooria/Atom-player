@@ -1,5 +1,4 @@
-// The floating controls of the full screen: they come with the mouse, or for a moment with a key, and fade away when it
-// rests. The pointer hides and shows with them.
+// The floating controls of the full screen: they come with the mouse and fade away when it rests, and the pointer with them.
 #pragma once
 #include "app/control_bar.h"
 
@@ -14,7 +13,7 @@ public:
     void begin();                                   // full screen starts: nothing to see until the mouse moves
     void end();
     void pointerAt(POINT screen);                   // a mouse message over the full screen; tells by itself whether it moved
-    void show();                                    // for a moment: a key changed something that the controls show
+    void show();
     bool pointerHidden() const { return !awake_; }
     void refresh(uint32_t changes);
 protected:
@@ -29,7 +28,7 @@ private:
     ControlBar* bar_;
     bool shown_ = false, awake_ = true, pointerOn_ = false;
     POINT pointer_{};
-    ULONGLONG lastMove_ = 0;                        // or key
+    ULONGLONG lastMove_ = 0;
 };
 
 }  // namespace atom

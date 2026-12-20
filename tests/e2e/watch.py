@@ -83,7 +83,8 @@ def sockets(pid: int) -> set[tuple[str, int, int]]:
 
 
 def share_connections() -> set[int]:
-    """Ports of this PC that talk to its own file sharing service. Windows itself owns them, whoever opened the path."""
+    """Ports of this PC that talk to its own file sharing service. Windows itself owns them, whoever opened the path,
+    so a program that uses such a share at the same time looks the same."""
     own = socket.ntohl(struct.unpack("=I", socket.inet_aton("127.0.0.1"))[0])
     return {_port(local) for _, _, local, remote_address, remote, _ in _rows(iphlpapi.GetExtendedTcpTable, AF_INET, 5, "<6I")
             if _port(remote) == SMB_PORT and socket.ntohl(remote_address) == own}

@@ -83,7 +83,7 @@ class Stage {
 public:
     struct Happened { PlayerEvent type; std::wstring text; double ms; double position; };
 
-    explicit Stage(int width = kWidth, int height = kHeight) {
+    explicit Stage(int width = kWidth, int height = kHeight, const std::wstring& logFile = {}) {
         static const ATOM windowClass = [] {
             WNDCLASSW c{};
             c.lpfnWndProc = procedure;
@@ -170,10 +170,10 @@ public:
         return seen;
     }
 
-    static inline std::wstring logFile;         // for the next Stage
     HWND window = nullptr, host = nullptr;
     Clock::time_point begin;
-    double startMs = 0, longestPumpMs = 0;
+    double startMs = 0;
+    std::vector<double> pumpMs;                 // how long every pump() took
     std::vector<Happened> events;
     std::function<void(PlayerEvent)> onEvent;
     std::vector<UINT> input;                    // mouse and key messages that reached the host
@@ -200,7 +200,7 @@ private:
             if (message == kNotify) {
                 const auto start = Clock::now();
                 self->player().pump();
-                self->longestPumpMs = std::max(self->longestPumpMs, msSince(start));
+                self->pumpMs.push_back(msSince(start));
                 return 0;
             }
             if ((message >= WM_MOUSEFIRST && message <= WM_MOUSELAST) || (message >= WM_KEYFIRST && message <= WM_KEYLAST)) self->input.push_back(message);

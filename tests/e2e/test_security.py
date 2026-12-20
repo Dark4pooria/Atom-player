@@ -7,6 +7,7 @@ import ctypes
 import json
 import os
 import shutil
+import time
 from collections import deque
 from contextlib import contextmanager
 from ctypes import wintypes as w
@@ -88,7 +89,7 @@ def watched(env: Env, hostile: Hostile, problems: list[str], *files: Path, argum
             guard.stop()
             changed = [path for folder, old in zip(untouched, before) for path in watch.changed_files(old, watch.files_below(folder))]
             foreign = [path for path in guard.modules if any(path.is_relative_to(folder) for folder in untouched) and path not in (env.exe, env.exe.parent / ENGINE)]
-            for what, found in [("connected to the server", server.requests), ("opened sockets", guard.sockets), ("used a share", guard.share_used),
+            for what, found in [("connected to the server", server.requests), ("opened sockets", guard.sockets), ("or another program on this PC used a share", guard.share_used),
                                 ("started other programs", guard.started_programs), ("wrote files", changed), ("loaded DLLs", foreign),
                                 ("ran a script", list(env.work.rglob(hostile.marker)))]:
                 if found:
@@ -107,40 +108,38 @@ def wide(*paths) -> bytes:
     return "\0".join(map(str, paths)).encode("utf-16-le", "surrogatepass")
 
 
-def open_now(player: Player, *paths: Path) -> str:
-    """Opens files in the running player. Returns "loaded" or "failed"."""
-    player.set_mark()
-    send(player, wide(*paths))
-    player.wait("load", timeout=ANSWER_SECONDS)
-    player.mark = player.read_log().index(player.logged("load")[0])         # what comes before belongs to the last file
+def open_now(player: Player, path: Path, **logged) -> str:
+    """Drops a file on the running player, which plays it at once. Returns "loaded" or "failed"."""
+    player.drop([path], 100, 100)
+    begin = player.wait("load", timeout=ANSWER_SECONDS, **logged)
+    player.mark = player.read_log().index(begin)        # what comes before belongs to the last file
     return player.wait_any("loaded", "failed", timeout=ANSWER_SECONDS).tag
 
 
 def play_good_file(player: Player, hostile: Hostile) -> None:
-    check(open_now(player, hostile.good) == "loaded", "the good file was refused")
+    check(open_now(player, hostile.good, file=hostile.good.name) == "loaded", "the good file was refused")
     player.wait("restart", timeout=ANSWER_SECONDS)
-    player.wait("position", timeout=3)
+    check(win32.wait_until(lambda: any(e.number("pos") > 0.5 for e in player.logged("position")), 4), "the good file does not go on")
 
 
 def open_all(env: Env, hostile: Hostile, names: list[str], step) -> None:
-    """Calls step(player, name) for every file in one running player, and ends with the good file. After a hang or a
-    crash a new player goes on with the next file, so that every bad file is reported."""
+    """Calls step(player, name) for every file in one running player, and ends with the good file. After a bad one a new
+    player goes on with the next file, so that each is reported, and only for what it did itself."""
     waiting, problems = deque(names), []
     while waiting:
         with watched(env, hostile, problems) as (player, guard):
             player.wait("engine-ready", timeout=15, since=0)
-            opened = 0
+            opened, name = 0, "a new player"
             while waiting:
-                name, opened = waiting.popleft(), opened + 1
+                previous, name, opened = name, waiting.popleft(), opened + 1
                 try:
                     step(player, name)
                     count = player.logged("playlist", since=0)[-1].number("count")
                     check(count == opened, f"the playlist has {count:g} entries instead of {opened}")
+                    check((peak := guard.take_peak()) < MEMORY_MB, f"uses {peak:.0f} MB")
                 except AssertionError as error:
-                    problems.append(f"{name}: {error}")
+                    problems.append(f"{name} (after {previous}): {error}")
                     break
-                if (peak := guard.take_peak()) > MEMORY_MB:
-                    problems.append(f"{name}: uses {peak:.0f} MB")
             else:
                 try:
                     play_good_file(player, hostile)
@@ -156,7 +155,7 @@ def report(problems: list[str]) -> None:
 
 # ---------------------------------------------------------------------------------------------------- hostile files
 
-def open_as_media(hostile: Hostile):
+def open_as_media(hostile: Hostile, play_seconds: float = 0):
     def step(player: Player, name: str) -> None:
         wanted = hostile.files[name]["expect"]
         result = open_now(player, hostile.path(name))
@@ -164,6 +163,7 @@ def open_as_media(hostile: Hostile):
         if result == "loaded":
             check(abs(player.logged("loaded")[0].number("duration") - hostile.followed) > 0.01, "opened the file that it names")
             win32.wait_until(lambda: player.logged("restart") or player.logged("end") or player.logged("failed"), 1)      # some have nothing to show
+            time.sleep(play_seconds)
     return step
 
 
@@ -197,12 +197,17 @@ def references_in_a_playlist(env: Env):
 
 def references_one_after_the_other(env: Env):
     hostile = Hostile.beside(env.media)
-    open_all(env, hostile, hostile.names("references", "disguised", "scripts", "linked", "archives"), open_as_media(hostile))
+    open_all(env, hostile, hostile.names("references", "disguised", "scripts", "linked", "archives"), open_as_media(hostile, play_seconds=0.5))
+
+
+def has_half_characters(name: str) -> bool:
+    return any("\ud800" <= letter <= "\udfff" for letter in name)
 
 
 def odd_names(env: Env):
+    """All but the one with half a character, which the harness cannot drop: see messages_from_other_programs."""
     hostile = Hostile.beside(env.media)
-    open_all(env, hostile, hostile.names("names"), open_as_media(hostile))
+    open_all(env, hostile, [name for name in hostile.names("names") if not has_half_characters(name)], open_as_media(hostile))
 
 
 def damaged_files(env: Env):
@@ -212,15 +217,21 @@ def damaged_files(env: Env):
 
 def enormous_files(env: Env):
     hostile = Hostile.beside(env.media)
-    open_all(env, hostile, hostile.names("sizes", "bombs"), open_as_media(hostile))
+    open_all(env, hostile, hostile.names("sizes", "bombs"), open_as_media(hostile, play_seconds=0.7))
 
 
 def subtitles(env: Env):
-    """Each on top of the good file. The jump proves that the engine still answers and draws."""
-    hostile = Hostile.beside(env.media)
+    """Each beside a copy of the good file with the same name, so it is open before the film starts. The jumps prove
+    that the engine still answers and draws."""
+    hostile, films = Hostile.beside(env.media), env.work / "films"
+    films.mkdir(parents=True)
 
     def step(player: Player, name: str) -> None:
-        check(open_now(player, hostile.good, hostile.path(name)) == "loaded", "the good file was refused")
+        subtitle = films / name.replace("/", " ")
+        shutil.copy(hostile.path(name), subtitle)
+        film = Path(shutil.copy(hostile.good, f"{subtitle}.mp4"))
+        subtitle.rename(f"{film.with_suffix('')}{subtitle.suffix}")
+        check(open_now(player, film) == "loaded", "the good file was refused")
         player.wait("restart", timeout=ANSWER_SECONDS)
         for key in (VK_RIGHT, VK_LEFT):
             player.press(key)
@@ -251,12 +262,14 @@ def addresses_on_the_command_line(env: Env):
 
 def messages_from_other_programs(env: Env):
     hostile, problems = Hostile.beside(env.media), []
-    good = wide(hostile.good)
-    odd = {"empty": b"", "one byte": b"C", "only ends": b"\0" * 1001, "half a letter at the end": good + b"x", "half a letter in front": b"x" + good, "half characters": wide("C:\\\ud800\udfff\udc00.mp4"),
+    good, half = wide(hostile.good), next(filter(has_half_characters, hostile.names("names")))
+    odd = {"empty": b"", "one byte": b"C", "only ends": b"\0" * 1001, "half a letter at the end": good + b"x", "half a letter in front": b"x" + good, "half characters": wide(hostile.path(half)),
            "8 MB without an end": b"A\0" * (4 << 20), "a path of 40000 letters": wide("C:\\" + "a" * 40000 + ".mp4"), "deep path": wide("C:\\" + "a\\" * 16000), "climbing": wide("..\\" * 5000 + "x.mp4"),
            "100000 paths": wide(*[f"C:\\missing {i}.mp4" for i in range(100000)]), "noise": bytes(range(256)) * 400}
     with watched(env, hostile, problems) as (player, guard):
         player.wait("engine-ready", timeout=15, since=0)
+        send(player, good)
+        player.wait("loaded", timeout=ANSWER_SECONDS, since=0)       # this is how it is meant to be used
         for kind in (0, 1, OPEN_FILES + 1, 2 ** 64 - 1):
             player.set_mark()
             send(player, good, kind)
@@ -276,21 +289,17 @@ def messages_from_other_programs(env: Env):
     report(problems)
 
 
-def copy_of_the_player(env: Env) -> Path:
-    home = env.work / "copy"
-    (home / ENGINE.parent).mkdir(parents=True)
-    shutil.copy(env.exe, home)
-    for file in (env.exe.parent / ENGINE.parent).iterdir():
-        shutil.copy(file, home / ENGINE.parent)
-    env.exe = home / env.exe.name
-    return home
+def copy_player(exe: Path, home: Path) -> Path:
+    shutil.copytree(exe.parent / ENGINE.parent, home / ENGINE.parent)
+    return Path(shutil.copy(exe, home))
 
 
 def planted_dlls_are_not_loaded(env: Env):
     """The planted files are Windows' own DLLs, so loading one shows in the list of modules and does nothing else."""
     hostile, problems = Hostile.beside(env.media), []
     system = Path(os.environ["SystemRoot"]) / "System32"
-    home = copy_of_the_player(env)
+    home = env.work / "copy"
+    env.exe = copy_player(env.exe, home)
     for folder in (home, home / ENGINE.parent, env.work / "current folder"):
         folder.mkdir(parents=True, exist_ok=True)
         for name in PLANTED:
@@ -307,7 +316,8 @@ def planted_dlls_are_not_loaded(env: Env):
 
 def a_changed_engine_is_refused(env: Env):
     hostile, problems = Hostile.beside(env.media), []
-    engine = copy_of_the_player(env) / ENGINE
+    env.exe = copy_player(env.exe, env.work / "copy")
+    engine = env.exe.parent / ENGINE
     with open(engine, "r+b") as file:
         file.seek(engine.stat().st_size // 2)
         byte = file.read(1)[0]

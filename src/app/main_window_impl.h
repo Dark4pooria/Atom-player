@@ -46,8 +46,9 @@ struct MainWindow::Impl {
     void contextMenu(POINT screen);
     LRESULT keyMenu(LPARAM letter);                         // Alt, Alt+Space, Alt+letter
     bool receive(const COPYDATASTRUCT&);
-    void playFiles(std::vector<std::wstring>);
-    void dropFiles(POINT screen, std::vector<std::wstring>);
+    void playFiles(const std::vector<std::wstring>&);
+    void playFromExplorer(const std::vector<std::wstring>&);
+    void dropFiles(POINT screen, const std::vector<std::wstring>&);
 
     MainWindow& window;
     App& app;
@@ -67,6 +68,7 @@ struct MainWindow::Impl {
 
     int subscription = 0;
     bool closing = false;
+    HANDLE loopEnded = nullptr;                             // the last resort against a program that does not end waits for it
     bool libraryShown = true, menuBarShown = false;         // the menu bar also belongs to the library view
     bool stopped = true;
     size_t files = 0;

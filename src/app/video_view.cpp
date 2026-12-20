@@ -14,7 +14,8 @@ constexpr float kVolumeStep = 5, kNote = 112, kGap = 22, kLine = 28;
 
 void VideoView::refresh() {
     const PlayerState& player = app_.player();
-    const bool sound = player.loaded && !player.hasVideo;
+    const bool opening = !player.loaded && !app_.stopped();             // what was on show stays until the next file is open
+    const bool sound = opening ? sound_ : player.loaded && !player.hasVideo;
     std::wstring title = sound ? app_.title() : L"";
     if (sound == sound_ && title == title_) return;
     sound_ = sound;

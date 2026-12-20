@@ -2,13 +2,17 @@
 //   app_preview [--state <name>] [--scale <1.5>] [--size <960x532>]   interactive, until closed
 //   app_preview --shot <file.png> [the same]                          saves a picture and exits
 //   app_preview --test [name]                                         behaviour checks on hidden windows
-// States: empty, list, folder, search, drop, drop-empty, drop-folder, video-effects[-1|-2], audio-effects[-1] (the number is a tab).
+//   --files <folder>                                                  where to put the sample files; their sizes are right on NTFS only
+// States: empty, list, folder[-inside|-empty], search[-none], drop, drop-empty, drop-folder, video-effects[-1|-2|-off], audio-effects[-1|-off]
+// (a number is the tab; off: without a video, or with the equalizer switched off).
 #include <cstdio>
 #include <map>
 #include "app/app.h"
 #include "app/commands.h"
 #include "app/effects_panels.h"
+#include "app/folder_reader.h"
 #include "app/library_view.h"
+#include "app/name_filter.h"
 #include "app/user_folders.h"
 #include "capture.h"
 #include "check.h"
@@ -27,24 +31,28 @@ const std::vector<std::wstring> kSampleFiles{
     L"C:\\Videos\\Old VHS tape.mpg", L"C:\\Videos\\Birthday.m2ts",
 };
 
-// Sample files with a size but no content, beside the program: no real folder of the user ever shows up in a picture.
+// Sample files with a size but no content: no real folder of the user ever shows up in a picture.
 void makeFile(const std::wstring& path, uint64_t size) {
     const HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
     if (file == INVALID_HANDLE_VALUE) return;
     DWORD unused = 0;
-    DeviceIoControl(file, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &unused, nullptr);
+    const bool sparse = DeviceIoControl(file, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &unused, nullptr);
     LARGE_INTEGER end;
-    end.QuadPart = static_cast<LONGLONG>(size);
+    end.QuadPart = static_cast<LONGLONG>(sparse ? size : size >> 20);          // exFAT would really take the space
     SetFilePointerEx(file, end, nullptr, FILE_BEGIN);
     SetEndOfFile(file);
     CloseHandle(file);
 }
 
-std::wstring sampleFolders() {
-    std::wstring root(MAX_PATH, L'\0');
-    root.resize(GetModuleFileNameW(nullptr, root.data(), MAX_PATH));
-    root.resize(root.rfind(L'\\'));
-    root += L"\\preview-files";
+std::wstring sampleRoot;
+
+std::wstring sampleFolders(std::wstring root) {
+    if (root.empty()) {
+        root.resize(MAX_PATH);
+        root.resize(GetModuleFileNameW(nullptr, root.data(), MAX_PATH));
+        root.resize(root.rfind(L'\\'));
+        root += L"\\preview-files";
+    }
     for (const wchar_t* folder : {L"", L"\\Videos", L"\\Videos\\Holidays", L"\\Videos\\Holidays\\Norway", L"\\Videos\\Nothing here", L"\\Music", L"\\Downloads"})
         CreateDirectoryW((root + folder).c_str(), nullptr);
     const std::map<std::wstring, uint64_t> files{
@@ -61,6 +69,7 @@ public:
     LibraryView* library = nullptr;
     VideoEffectsPanel video{app, *this};
     AudioEffectsPanel audio{app, *this};
+    int frames = 0;
 
     ~Preview() override { app.unsubscribe(listener_); }
 
@@ -70,7 +79,6 @@ public:
         if (!create({.title = L"Atom Player preview", .style = WS_POPUP | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX, .bounds = bounds})) return false;
         SetWindowPos(hwnd(), nullptr, 0, 0, bounds.right - bounds.left, bounds.bottom - bounds.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         library = root().emplace<LibraryView>(app, *this);
-        library->onPreviewClick = [] { MessageBeep(MB_OK); };
         video.createFor(hwnd());
         audio.createFor(hwnd());
         listener_ = app.subscribe([this](uint32_t changes) {
@@ -91,6 +99,11 @@ public:
         mouse(WM_LBUTTONDOWN, p, MK_LBUTTON);
         mouse(WM_LBUTTONUP, p);
     }
+    void rightClick(ui::Point p) {
+        mouse(WM_MOUSEMOVE, p);
+        mouse(WM_RBUTTONDOWN, p, MK_RBUTTON);
+        mouse(WM_RBUTTONUP, p);
+    }
     void doubleClick(ui::Point p) {
         click(p);
         mouse(WM_LBUTTONDBLCLK, p, MK_LBUTTON);
@@ -108,6 +121,7 @@ public:
     void quit() override { destroy(); }
 
 protected:
+    void onPaint(ui::Painter&, ui::Size) override { ++frames; }
     void onLayout(ui::Size size) override { if (library) library->setBounds({0, 0, size.w, size.h}); }
     std::optional<LRESULT> onMessage(UINT msg, WPARAM w, LPARAM l) override {
         const bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
@@ -197,7 +211,7 @@ HWND enter(Preview& p, const std::wstring& state) {
 int wmain(int argc, wchar_t** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
-    std::wstring shot, state = L"list";
+    std::wstring shot, files, state = L"list";
     SIZE size{960, 532};                                                       // 960 x 620 without title, menu and control bar
     bool testing = false;
     std::string filter;
@@ -206,11 +220,13 @@ int wmain(int argc, wchar_t** argv) {
         if (arg == L"--shot") shot = value, ++i;
         else if (arg == L"--scale") ui::forceScale(static_cast<float>(_wtof(value.c_str()))), ++i;
         else if (arg == L"--state") state = value, ++i;
+        else if (arg == L"--files") files = value, ++i;
         else if (arg == L"--size") swscanf_s(value.c_str(), L"%ldx%ld", &size.cx, &size.cy), ++i;
         else if (arg == L"--test") testing = true, filter = toUtf8(value), ++i;
     }
     int result = 0;
-    setUserFoldersRoot(sampleFolders());
+    sampleRoot = sampleFolders(files);
+    setUserFoldersRoot(sampleRoot);
     if (testing) {
         std::string name = "app_preview";
         char* args[] = {name.data(), filter.data()};

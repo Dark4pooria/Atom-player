@@ -30,6 +30,11 @@ constexpr DWORD kShutdownMs = 2000;
 constexpr auto kAudioRest = std::chrono::milliseconds(300);     // a slider that rested this long has been let go
 constexpr size_t kMaxTracks = 500;                              // hostile files may claim any number
 
+// If neither the graphics card nor the software decoder can open a damaged video, the engine tries both for ever and never
+// answers again. So every file opens with the software decoder alone; the graphics card takes over before the first frame.
+constexpr const char* kSoftwareOnly = "hwdec=no";
+constexpr const char* kHardwareDecoding = "auto-safe";
+
 constexpr const wchar_t* kEngineBroken = L"The video engine could not be started. Please reinstall Atom Player.";
 constexpr const wchar_t* kNotProtected = L"The video engine cannot be run safely. Please reinstall Atom Player.";
 constexpr const wchar_t* kPathRefused = L"Only files on this PC or in shared folders can be opened";
@@ -294,7 +299,7 @@ void Player::Impl::load(const std::wstring& path) {
         return;
     }
     syncFilters();
-    send({"loadfile", toUtf8(*file), "replace"}, makeId(Tag::Load, loadSerial));
+    send({"loadfile", toUtf8(*file), "replace", "-1", kSoftwareOnly}, makeId(Tag::Load, loadSerial));
     // The old file has stopped by the time the engine gets to these.
     holdMirror = sentMirror != Mirror{};
     resetPerFile();
@@ -458,6 +463,7 @@ void Player::Impl::onLoadReply(uint64_t serial, const mpv_event& event) {
 void Player::Impl::onOpened() {
     starting = false;
     opened = loadedDue = firstPictureDue = true;
+    set("hwdec", kHardwareDecoding);
     for (const Observed& property : kObserved) {
         if (!property.snapshot) continue;
         const uint64_t id = makeId(Tag::Snapshot, loadSerial << 8 | static_cast<uint64_t>(property.id));
@@ -752,8 +758,19 @@ void Player::setAudio(const AudioSettings& audio) { impl_->setAudio(audio); }
 void Player::setMuted(bool muted) { impl_->set("mute", yesNo(muted)); }
 
 void Player::selectTrack(TrackType type, int id) {
-    if (type == TrackType::Audio) impl_->syncFilters();
-    impl_->set(type == TrackType::Audio ? "aid" : type == TrackType::Subtitle ? "sid" : "vid", id > 0 ? std::to_string(id) : "no");
+    const std::string choice = id > 0 ? std::to_string(id) : "no";
+    switch (type) {
+    case TrackType::Audio:
+        impl_->syncFilters();
+        impl_->set("aid", choice);
+        break;
+    case TrackType::Subtitle: impl_->set("sid", choice); break;
+    case TrackType::Video:
+        impl_->set("hwdec", "no");              // see kSoftwareOnly
+        impl_->set("vid", choice);
+        impl_->set("hwdec", kHardwareDecoding);
+        break;
+    }
 }
 
 void Player::addSubtitle(const std::wstring& path) { impl_->addSubtitle(path); }

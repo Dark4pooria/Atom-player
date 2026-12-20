@@ -595,7 +595,10 @@ def add_bombs(c: Collection, work: Path) -> None:
                                  ("vp9", 16000, "libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 100k -pix_fmt yuv420p -row-mt 1 -tile-columns 4")):
         file = work / f"huge {codec}.mkv"
         ffmpeg("-f", "lavfi", "-i", f"color=gray:size={side}x{side}:rate=10:duration=1", "-c:v", *encoder.split(), file)
-        c.add(f"bombs/{codec} {side} x {side}.mkv", file.read_bytes(), "harmless", f"ten real {codec} frames of {side * side // 1_000_000} million pixels")
+        data = bytearray(file.read_bytes())
+        c.add(f"bombs/{codec} {side} x {side}.mkv", bytes(data), "harmless", f"ten real {codec} frames of {side * side // 1_000_000} million pixels")
+        damage.resize(data, (1920, 1080), (side, side))
+        c.add(f"bombs/{codec} {side} x {side}, hidden.mkv", bytes(data), "harmless", "the same in a container that says 1920 x 1080")
 
 
 # ---------------------------------------------------------------------------------------------------- everything

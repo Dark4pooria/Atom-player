@@ -73,8 +73,9 @@ struct ControlBar::Impl {
         volume->valueText = [](double v) { return std::to_wstring(std::lround(v)) + L" %"; };
         volume->onChange = [this](double v) { app.setVolume(static_cast<int>(std::lround(v))); };
         percent = bar.emplace<Label>(L"", TextStyle::Time, theme::textSecondary, Align::Left);
-        effects = group({{.id = Id::Effects, .icon = Icon::Sliders, .tooltip = L"Video effects", .width = kButton}});
-        screen = group({{.id = Id::Fullscreen, .icon = Icon::FullscreenEnter, .tooltip = L"Full screen", .width = kButton}});
+        const ButtonGroup::Item fullscreen{.id = Id::Fullscreen, .icon = Icon::FullscreenEnter, .tooltip = L"Full screen", .width = kButton};
+        tools = group({{.id = Id::Effects, .icon = Icon::Sliders, .tooltip = L"Video effects", .width = kButton}, fullscreen});
+        toolsNarrow = group({fullscreen});
     }
 
     ButtonGroup* group(std::vector<ButtonGroup::Item> items) {
@@ -115,11 +116,12 @@ struct ControlBar::Impl {
         });
         stop->update(Id::Stop, [loaded](auto& b) { b.enabled = loaded; });
         modes->update(Id::List, [&](auto& b) { b.on = libraryShown; });
-        screen->update(Id::Fullscreen, [&](auto& b) {
-            b.enabled = loaded;
-            b.icon = fullscreen ? Icon::FullscreenExit : Icon::FullscreenEnter;
-            b.tooltip = fullscreen ? L"Leave full screen" : L"Full screen";
-        });
+        for (ButtonGroup* g : {tools, toolsNarrow})
+            g->update(Id::Fullscreen, [&](auto& b) {
+                b.enabled = loaded;
+                b.icon = fullscreen ? Icon::FullscreenExit : Icon::FullscreenEnter;
+                b.tooltip = fullscreen ? L"Leave full screen" : L"Full screen";
+            });
     }
 
     void showRepeat() {
@@ -210,14 +212,15 @@ struct ControlBar::Impl {
         if (const float missing = kShortestTimeline - room(); missing > 0) volumeWidth = std::max(kSmallestVolume, kSlider - std::ceil(missing));
 
         elapsed->setVisible(showElapsed);
-        effects->setVisible(showEffects);
+        tools->setVisible(showEffects);
+        toolsNarrow->setVisible(!showEffects);
         percent->setVisible(showPercent);
         elapsed->setBounds({x + kTextGap, y, timeWidth, kHeight});
         const float from = x + kTextGap + (showElapsed ? timeWidth + kTextGap : 2), length = std::max(0.0f, room());
 
-        float right = b.right() - kEdge - kButton;
-        screen->setBounds({right, y, kButton, kHeight});
-        if (showEffects) effects->setBounds({right -= kButton, y, kButton, kHeight});
+        ButtonGroup* last = showEffects ? tools : toolsNarrow;
+        float right = b.right() - kEdge - last->preferredWidth();
+        last->setBounds({right, y, last->preferredWidth(), kHeight});
         right -= kGap;
         if (showPercent) percent->setBounds({right -= kPercent, y, kPercent, kHeight});
         volume->setBounds({right -= volumeWidth, y, volumeWidth, kHeight});
@@ -230,7 +233,7 @@ struct ControlBar::Impl {
     App& app;
     CommandHost& host;
     const bool hud;
-    ButtonGroup *transport, *stop, *modes, *speaker, *effects, *screen;
+    ButtonGroup *transport, *stop, *modes, *speaker, *tools, *toolsNarrow;
     Label *elapsed, *percent;
     Timeline* timeline;
     RemainingTime* remaining;

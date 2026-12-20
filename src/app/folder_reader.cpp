@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <map>
 #include <optional>
 
 #include "core/media_types.h"
@@ -56,6 +57,7 @@ struct FolderReader::Job {
     HWND inbox = nullptr;
     std::atomic<bool> cancelled = false, done = false;
     FolderListing listing;
+    std::map<std::wstring, bool> sounds;             // per extension: asking Windows for every file takes longer than reading
 
     void read();
     void take(const WIN32_FIND_DATAW&);
@@ -71,7 +73,9 @@ void FolderReader::Job::take(const WIN32_FIND_DATAW& found) {
     }
     const wchar_t* extension = PathFindExtensionW(found.cFileName);
     if (!isMediaExtension(extension) || name.starts_with(L"._")) return;   // "._name" is what macOS leaves on USB drives
-    listing.entries.push_back({isSound(extension) ? FolderEntry::Kind::Sound : FolderEntry::Kind::Video, std::wstring(name),
+    const auto [kind, isNew] = sounds.try_emplace(extension);
+    if (isNew) kind->second = isSound(extension);
+    listing.entries.push_back({kind->second ? FolderEntry::Kind::Sound : FolderEntry::Kind::Video, std::wstring(name),
                                uint64_t{found.nFileSizeHigh} << 32 | found.nFileSizeLow});
 }
 

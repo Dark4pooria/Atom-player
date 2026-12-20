@@ -42,10 +42,9 @@ std::vector<std::wstring> unpackPaths(std::span<const std::byte> data) {
     if (data.empty() || data.size() > kMaxBytes || data.size() % sizeof(wchar_t)) return {};
     std::wstring block(data.size() / sizeof(wchar_t), L'\0');
     std::memcpy(block.data(), data.data(), data.size());
-    if (block.back() != L'\0') return {};
     std::vector<std::wstring> paths;
     for (size_t from = 0; from < block.size() && paths.size() < kMaxPaths;) {
-        const size_t to = block.find(L'\0', from);
+        const size_t to = std::min(block.find(L'\0', from), block.size());
         paths.push_back(block.substr(from, to - from));
         from = to + 1;
     }

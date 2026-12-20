@@ -177,18 +177,18 @@ struct LibraryView::Impl {
     // ---- the playlist ----
 
     void reloadPlaylist() {
-        std::vector<uint32_t> chosen;
-        for (const size_t row : list->selection()) if (row < playlistIds.size()) chosen.push_back(playlistIds[row]);
         playlist.filter(search->text());
-        std::vector<uint32_t> ids = playlist.ids();
-        if (ids == playlistIds && !ids.empty()) return list->invalidate();
-        playlistIds = std::move(ids);
-        std::ranges::sort(chosen);
-        std::vector<size_t> again;
-        for (size_t row = 0; row < playlistIds.size() && again.size() < chosen.size(); ++row)
-            if (std::ranges::binary_search(chosen, playlistIds[row])) again.push_back(row);
-        list->modelChanged();
-        list->setSelection(std::move(again));
+        if (std::vector<uint32_t> ids = playlist.ids(); ids != playlistIds) {
+            std::vector<uint32_t> chosen;
+            for (const size_t row : list->selection()) if (row < playlistIds.size()) chosen.push_back(playlistIds[row]);
+            std::ranges::sort(chosen);
+            playlistIds = std::move(ids);
+            std::vector<size_t> again;
+            for (size_t row = 0; row < playlistIds.size() && again.size() < chosen.size(); ++row)
+                if (std::ranges::binary_search(chosen, playlistIds[row])) again.push_back(row);
+            list->modelChanged();
+            list->setSelection(std::move(again));
+        }
         arrange();
     }
 
@@ -320,7 +320,7 @@ struct LibraryView::Impl {
         notice->setVisible(text.has_value());
         list->setVisible(!empty && !text);
         list->reorderable = showsPlaylist() && !playlist.filtered();
-        if (hadList != list->visible() || list->visible()) view.invalidate();   // the column headings belong to the view
+        if (hadList || list->visible()) view.invalidate();            // the column headings belong to the view
     }
 
     // ---- files dragged over the window ----
@@ -431,7 +431,8 @@ void LibraryView::paint(Painter& p) {
 }
 
 void LibraryView::paintOver(Painter& p) {
-    if (impl_->framed) p.strokeRounded(impl_->mainArea().inset(5, 5), 7, theme::dropActive, 2);
+    const Impl& d = *impl_;
+    if (d.framed) p.strokeRounded((d.list->visible() ? d.list->bounds() : d.mainArea()).inset(2, 2), 5, theme::dropActive, 2);
 }
 
 void LibraryView::onTimer() {

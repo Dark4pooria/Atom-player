@@ -20,7 +20,7 @@ using namespace ui;
 constexpr float kTitleHeight = 28, kMenuHeight = 24, kBarHeight = 36;
 constexpr wchar_t kProgram[] = L"Atom Player";
 constexpr UINT_PTR kAppTimer = 1;
-constexpr DWORD kLastResortMs = 1000;
+constexpr DWORD kLastResortMs = 1800;         // the installer waits 2 s for a closed player
 
 int showCommand(bool maximized) {
     STARTUPINFOW start{sizeof start};
@@ -30,15 +30,20 @@ int showCommand(bool maximized) {
     return maximized && normal ? SW_SHOWMAXIMIZED : wanted;
 }
 
-// A file dialog may keep its own message loop, and so this program, alive after the window is gone.
-void endForSure() {
-    const HANDLE thread = CreateThread(nullptr, 0, [](void*) -> DWORD {
-        Sleep(kLastResortMs);
-        log::write("exit", "code=0 late=1");
-        TerminateProcess(GetCurrentProcess(), 0);
+// The engine may hang while it stops, and a file dialog may keep its own message loop, and so this program, alive after the
+// window is gone. Returns an event that says that the main loop has ended.
+HANDLE endForSure() {
+    const HANDLE ended = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    const HANDLE thread = CreateThread(nullptr, 0, [](void* event) -> DWORD {
+        if (WaitForSingleObject(event, kLastResortMs) == WAIT_TIMEOUT) {
+            log::write("exit", "code=0 late=1");
+            TerminateProcess(GetCurrentProcess(), 0);
+        }
+        CloseHandle(event);
         return 0;
-    }, nullptr, 0, nullptr);
+    }, ended, 0, nullptr);
     if (thread) CloseHandle(thread);
+    return ended;
 }
 
 }  // namespace
@@ -96,7 +101,10 @@ MainWindow::Impl::Impl(MainWindow& w, App& a)
     subscription = app.subscribe([this](uint32_t changes) { changed(changes); });
 }
 
-MainWindow::Impl::~Impl() { app.unsubscribe(subscription); }
+MainWindow::Impl::~Impl() {
+    app.unsubscribe(subscription);
+    if (loopEnded) SetEvent(loopEnded);
+}
 
 MainWindow::MainWindow(App& app) : p_(std::make_unique<Impl>(*this, app)) {}
 MainWindow::~MainWindow() = default;
@@ -124,7 +132,7 @@ bool MainWindow::open(const std::wstring& testFeed) {
     d.drop.attach(hwnd());
     d.app.start(d.host.hwnd(), hwnd(), kPlayerNews, kUpdaterNews, testFeed);
     if (!d.atStart.empty()) {
-        d.playFiles(std::exchange(d.atStart, {}));
+        d.playFromExplorer(std::exchange(d.atStart, {}));
         d.showLibrary(d.app.stopped());                     // none of them can be played
     }
     d.armTimer();
@@ -233,8 +241,8 @@ void MainWindow::Impl::arrange(Size size) {
 
 void MainWindow::Impl::placeVideo() {
     if (!host.hwnd()) return;
-    const PlayerState& player = app.player();
-    const Rect r = !player.loaded || !player.hasVideo ? Rect{} : libraryShown ? library->previewSlot() : video->bounds();
+    const bool picture = app.player().hasVideo;             // also while the next file opens: its last frame stays until then
+    const Rect r = !picture ? Rect{} : libraryShown ? library->previewSlot() : video->bounds();
     if (r.w <= 0 || r.h <= 0) return host.place(std::nullopt);
     const auto px = [this](float v) { return static_cast<LONG>(std::lround(v * window.scale())); };
     host.place(RECT{px(r.x), px(r.y), px(r.right()), px(r.bottom())});
@@ -312,15 +320,15 @@ std::optional<LRESULT> MainWindow::onMessage(UINT msg, WPARAM w, LPARAM l) {
         d.armTimer();
         return 0;
     case kIncomingFiles:
-        d.playFiles(std::exchange(d.incoming, {}));
+        d.playFromExplorer(std::exchange(d.incoming, {}));
         return 0;
     case WM_COPYDATA:
         return d.receive(*reinterpret_cast<const COPYDATASTRUCT*>(l));
     case WM_DROPFILES: {
         const auto files = reinterpret_cast<HDROP>(w);
-        std::vector<std::wstring> paths = droppedPaths(files);
+        const std::vector<std::wstring> paths = droppedPaths(files);
         DragFinish(files);
-        d.playFiles(std::move(paths));
+        d.playFiles(paths);
         return 0;
     }
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_RBUTTONDOWN: {
@@ -400,6 +408,9 @@ std::optional<LRESULT> MainWindow::Impl::titleMessage(UINT msg, WPARAM w, LPARAM
         if (w != HTMAXBUTTON) break;
         title->zoomPress(false);
         return 0;
+    case WM_NCRBUTTONDOWN:                                  // by default Windows would wait for the release and show its own menu
+        if (w != HTCAPTION && w != HTMAXBUTTON) break;
+        return 0;
     case WM_NCRBUTTONUP:
         if (w != HTCAPTION) break;
         frame.systemMenu({static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l))});
@@ -425,8 +436,8 @@ LRESULT MainWindow::Impl::close() {
     for (Window* other : std::initializer_list<Window*>{&hud, &videoEffects, &audioEffects, &about}) other->destroy();
     ShowWindow(hwnd, SW_HIDE);
     drop.detach();
+    loopEnded = endForSure();
     app.shutdown();
-    endForSure();
     DestroyWindow(hwnd);
     return 0;
 }

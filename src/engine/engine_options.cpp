@@ -81,8 +81,9 @@ constexpr EngineOption kOptions[] = {
     {"vo", "gpu-next,gpu"},
     {"gpu-api", "d3d11,opengl"},                        // Direct3D falls back to software rendering by itself
     {"gpu-context", "d3d11,win"},                       // "auto" crashes this engine when it gets to OpenGL
-    {"hwdec", "auto-safe"},
+    {"hwdec", "auto-safe"},                             // the player sets it again for every file
     {"hwdec-threads", "1"},                             // the default 4 only costs 70 MB more at 4K
+    {"vd-lavc-o", "max_pixels=134217728"},              // four times 8K; larger pictures take 10 GB of memory and more
     {"profile", "fast"},
     {"scale", "spline36"},
     {"cscale", "bilinear"},
