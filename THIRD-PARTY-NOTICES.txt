@@ -1,0 +1,20 @@
+Atom Player: third-party notices
+================================
+
+Atom Player plays media with libmpv, shipped unmodified as a separate file
+(engine\libmpv-2.dll) that is loaded at run time and can be replaced.
+
+  libmpv     LGPL build (configured with -Dgpl=false), GNU Lesser General Public License 2.1 or later
+  Binary     https://github.com/zhongfly/mpv-winbuild   (build id: engine\version.txt)
+  Source     https://github.com/mpv-player/mpv
+  Recipes    https://github.com/shinchiro/mpv-winbuild-cmake
+
+That file also contains FFmpeg (LGPL, https://ffmpeg.org) and other open-source libraries, among them libplacebo,
+libass, dav1d, FreeType, HarfBuzz, FriBidi, libarchive, libbluray, uchardet, Little CMS, LuaJIT, MuJS, libcurl,
+OpenSSL, ANGLE, SPIRV-Cross, SDL and VapourSynth. Each is covered by its own licence; the full list and the exact
+sources are in the recipes above.
+
+The text of the GNU Lesser General Public License 2.1 is in LGPL-2.1.txt.
+
+FFmpeg is a trademark of Fabrice Bellard. VLC and the VLC cone are trademarks of VideoLAN. Atom Player is not
+affiliated with or endorsed by VideoLAN, the mpv project or FFmpeg.

@@ -1,0 +1,12 @@
+/build/
+/dist/
+/tools/
+/third_party/mpv/
+*.user
+# The signing key lives outside the project. These lines only guard against accidents.
+*.dpapi
+*signing-key*.json
+*key-backup*
+# Local only: progress notes, and reference pictures that belong to others.
+/notes/
+/docs/reference/

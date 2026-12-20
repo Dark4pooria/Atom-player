@@ -1,0 +1,82 @@
+// Shared by the toolkit's own source files. Applications include gfx.h, window.h, widgets.h, menu.h and panel.h only.
+#pragma once
+#include <d3d11_1.h>
+#include <dcomp.h>
+#include <dxgi1_3.h>
+#include <wrl/client.h>
+#include "ui/menu.h"
+
+namespace ui {
+
+using Microsoft::WRL::ComPtr;
+
+// Everything that dies with the graphics device. `generation` changes when it is rebuilt.
+struct Devices {
+    struct Gradient { Color top, bottom; ComPtr<ID2D1LinearGradientBrush> brush; };
+    ComPtr<ID3D11Device> d3d;
+    ComPtr<IDXGIDevice3> dxgi;
+    ComPtr<IDXGIFactory2> factory;
+    ComPtr<ID2D1Device> d2d;
+    ComPtr<ID2D1DeviceContext> context;
+    ComPtr<ID2D1SolidColorBrush> brush;
+    std::vector<Gradient> gradients;
+    unsigned generation = 0;
+};
+Devices* devices();                               // created on first use; nullptr when even WARP fails
+void rebuildDevices();                            // after device loss; every window repaints
+void releaseUnusedMemory(bool anythingVisible);
+
+ID2D1Factory1* direct2d();
+IDWriteFactory* directWrite();
+IDCompositionDesktopDevice* composition();
+
+struct Font { ComPtr<IDWriteTextFormat> line, wrapped; float capHeight = 0; };
+const Font& font(TextStyle);
+ComPtr<IDWriteTextLayout> textLayout(std::wstring_view, TextStyle, bool wrap, Size box, Align);
+void releaseFonts();
+
+void drawIcon(ID2D1DeviceContext*, ID2D1Brush*, Icon, Rect box, float scale);
+void releaseIcons();
+
+// Skips everything outside `area`, the part of the window that is being repainted.
+class Canvas final : public Painter {
+public:
+    Canvas(Devices& devices, float scale, Rect area) : devices_(devices), context_(devices.context.Get()), scale_(scale), area_(area) {}
+    void fill(Rect, Color) override;
+    void fillRounded(Rect, float radius, Color) override;
+    void gradient(Rect, float radius, Color top, Color bottom) override;
+    void strokeRounded(Rect, float radius, Color, float width, bool dashed) override;
+    void line(Point a, Point b, Color, float width) override;
+    void circle(Point center, float radius, Color) override;
+    void icon(Icon, Rect box, Color) override;
+    void text(std::wstring_view, Rect, TextStyle, Color, Align) override;
+    void textWrapped(std::wstring_view, Rect, TextStyle, Color, Align) override;
+    void pushClip(Rect) override;
+    void popClip() override;
+    ID2D1DeviceContext* raw() override { return context_; }
+    float scale() const override { return scale_; }
+private:
+    bool hidden(Rect r) const { return r.x > area_.right() || r.right() < area_.x || r.y > area_.bottom() || r.bottom() < area_.y; }
+    ID2D1Brush* solid(Color);
+    float snap(float v) const;
+    D2D1_RECT_F snap(Rect) const;
+    float hairline(float width) const;            // whole pixels, at least one, in DIPs
+    Devices& devices_; ID2D1DeviceContext* context_; float scale_; Rect area_;
+};
+
+// One dark bubble for the whole program.
+void showTooltip(const std::wstring& text, POINT anchor, bool above);   // above: centred on top of the anchor; else below the pointer
+void hideTooltip();
+bool tooltipVisible();
+void releaseTooltip();
+
+// Opens below `avoid`, or above it when there is no room.
+MenuResult trackMenuBeside(HWND owner, RECT avoid, const std::vector<MenuItem>&, std::function<int(POINT)> neighbour, int minWidthPx);
+void dismissMenus();
+unsigned menusShown();                            // how many menus have run so far
+
+float monitorScale(POINT);                        // px per DIP of the monitor at this point
+void forceScale(float);                           // gallery only: overrides the monitor's scale; 0 = off
+void repaintAllWindows();
+
+}  // namespace ui

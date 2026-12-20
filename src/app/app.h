@@ -1,0 +1,75 @@
+// The player's brain: playlist, seeking, loop, audio and effects. Knows nothing about windows or drawing.
+// UI parts call its actions and listen for changes. UI thread only.
+#pragma once
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+#include "core/ab_loop.h"
+#include "core/playlist.h"
+#include "core/seek.h"
+#include "core/settings.h"
+#include "engine/player.h"
+#include "engine/updater.h"
+
+namespace atom {
+
+enum Change : uint32_t {
+    kPlayback = 1, kPosition = 2, kPlaylist = 4, kCurrent = 8, kVolume = 16, kLoop = 32, kRepeat = 64,
+    kEffects = 128, kTracks = 256, kUpdates = 512, kAll = 0xFFFFFFFF,
+};
+
+struct VideoEffects {
+    PictureSettings picture;                 // whole session
+    int rotation = 0; bool mirrorH = false, mirrorV = false; CropSettings crop; std::string aspect;   // per file
+    double subtitleDelay = 0;                // per file
+    double subtitleScale = 1.0;              // whole session
+};
+
+class App {
+public:
+    App(); ~App();
+    void start(HWND videoHost, HWND notifyWnd, UINT playerMsg, UINT updaterMsg, const std::wstring& testFeed);
+    void onPlayerMessage();  void onUpdaterMessage();
+    void onTimer();                          // the owner calls this when nextTimerMs() passes
+    std::optional<double> nextTimerMs() const;   // absolute, log::nowMs() clock; the owner arms one WM_TIMER for it
+    void shutdown();                         // saves settings, stops the engine, starts a pending update
+
+    int subscribe(std::function<void(uint32_t changes)>);  void unsubscribe(int);
+
+    // Files
+    enum class Open { PlayNow, Append };     // PlayNow: append, then play the first new item
+    void openPaths(const std::vector<std::wstring>& paths, Open);   // folders expand; subtitles attach to the current video
+    void playIndex(size_t);
+    void removeItems(std::vector<size_t>);  void moveItems(std::vector<size_t>, size_t before);  void clearPlaylist();
+
+    // Playback
+    void togglePlay();                       // stopped: starts the playlist; held at the end: goes on to the next file
+    void stop();  void next();  void previous();
+    void skip(double seconds);               // the arrow keys
+    void seekFraction(double fraction, bool dragging);
+    void frameStep(bool forward);  void changeSpeed(int direction);  void setSpeed(double);
+    void cycleRepeat();  void setRepeat(RepeatMode);
+    void pressAb();  void clearAb();  void dragMarker(bool isA, double fraction);
+
+    // Sound
+    void setVolume(int percent);  void changeVolume(int delta);  void toggleMute();
+    void setAudio(const AudioSettings&);
+
+    // Picture and subtitles
+    void setEffects(const VideoEffects&);  void rotateBy(int degrees);  void resetPicture();  void resetGeometry();
+    void addSubtitle(const std::wstring& path);  void selectTrack(TrackType, int id);  void cycleSubtitle();  void nudgeSubtitle(double seconds);
+
+    // Read side
+    const PlayerState& player() const;  const Playlist& playlist() const;  const AbLoop& loop() const;
+    const AudioSettings& audio() const;  bool muted() const;  const VideoEffects& effects() const;
+    double displayPosition() const;          // follows taps and drags at once
+    bool stopped() const;                    // nothing loaded: show the library
+    std::wstring title() const;              // current title, or "Atom Player"
+    Settings& settings();  Updater& updater();
+    bool restartForUpdate = false;           // set by "Update ready": main() relaunches through the setup
+private:
+    struct Impl; std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace atom

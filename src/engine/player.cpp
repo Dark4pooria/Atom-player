@@ -1,0 +1,802 @@
+#include "engine/player.h"
+
+#include <algorithm>
+#include <atomic>
+#include <charconv>
+#include <chrono>
+#include <deque>
+#include <span>
+#include <thread>
+#include <utility>
+
+#include "core/format.h"
+#include "core/settings.h"
+#include "engine/engine_file.h"
+#include "engine/engine_options.h"
+#include "engine/load_gate.h"
+#include "engine/media_path.h"
+#include "engine/mpv_api.h"
+#include "engine/picture_geometry.h"
+#include "engine/track_label.h"
+
+namespace atom {
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+using Command = std::vector<std::string>;
+
+constexpr DWORD kShutdownMs = 2000;
+constexpr auto kAudioRest = std::chrono::milliseconds(300);     // a slider that rested this long has been let go
+constexpr size_t kMaxTracks = 500;                              // hostile files may claim any number
+
+constexpr const wchar_t* kEngineBroken = L"The video engine could not be started. Please reinstall Atom Player.";
+constexpr const wchar_t* kNotProtected = L"The video engine cannot be run safely. Please reinstall Atom Player.";
+constexpr const wchar_t* kPathRefused = L"Only files on this PC or in shared folders can be opened";
+
+// Replies and property changes carry one of these in the top byte of their id; LoadGate has its own.
+enum class Tag : uint64_t { None, Property, Snapshot, FirstPicture, Load, Subtitle };
+constexpr uint64_t makeId(Tag tag, uint64_t value) { return static_cast<uint64_t>(tag) << 56 | value; }
+constexpr Tag tagOf(uint64_t id) { return static_cast<Tag>(id >> 56); }
+constexpr uint64_t valueOf(uint64_t id) { return id & 0x00FF'FFFF'FFFF'FFFF; }
+
+enum class Property : uint64_t { Position, Duration, Paused, AtEnd, Tracks, Picture, Speed, Hwdec, Title, Window, SoundOutput, SoundDevices };
+struct Observed {
+    Property id;
+    const char* name;
+    mpv_format format;
+    bool snapshot = false;      // asked for once more when a file has opened, so that FileLoaded comes with a full state
+};
+constexpr Observed kObserved[] = {
+    {Property::Position, "time-pos", MPV_FORMAT_DOUBLE},
+    {Property::Duration, "duration", MPV_FORMAT_DOUBLE, true},
+    {Property::Paused, "pause", MPV_FORMAT_FLAG},
+    {Property::AtEnd, "eof-reached", MPV_FORMAT_FLAG},
+    {Property::Tracks, "track-list", MPV_FORMAT_NODE, true},
+    {Property::Picture, "video-params", MPV_FORMAT_NODE},
+    {Property::Speed, "speed", MPV_FORMAT_DOUBLE},
+    {Property::Hwdec, "hwdec-current", MPV_FORMAT_STRING},
+    {Property::Title, "media-title", MPV_FORMAT_STRING, true},
+    {Property::Window, "window-id", MPV_FORMAT_INT64},
+    {Property::SoundOutput, "current-ao", MPV_FORMAT_STRING},
+};
+constexpr Observed kSoundDevices{Property::SoundDevices, "audio-device-list", MPV_FORMAT_NODE};
+
+constexpr const char* kMirrorShader = "//!HOOK MAIN\n//!BIND HOOKED\n//!DESC Atom Player mirror\nvec4 hook() { return HOOKED_tex(";
+struct MirrorFile { Mirror mirror; const wchar_t* name; const char* position; };
+constexpr MirrorFile kMirrorFiles[] = {
+    {{true, false}, L"mirror-h.glsl", "vec2(1.0 - HOOKED_pos.x, HOOKED_pos.y)); }\n"},
+    {{false, true}, L"mirror-v.glsl", "vec2(HOOKED_pos.x, 1.0 - HOOKED_pos.y)); }\n"},
+    {{true, true}, L"mirror-hv.glsl", "vec2(1.0) - HOOKED_pos); }\n"},
+};
+
+std::wstring cacheFolder() { return localDataFolder() + L"\\cache"; }
+
+// Always with a point, whatever the locale.
+std::string decimal(double value) {
+    char buffer[400];
+    const auto end = std::to_chars(buffer, buffer + sizeof buffer, value, std::chars_format::fixed, 6).ptr;
+    return {buffer, end};
+}
+
+std::string yesNo(bool on) { return on ? "yes" : "no"; }
+
+bool fileHas(const std::wstring& path, std::string_view content) {
+    const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    std::string found(content.size() + 1, '\0');
+    DWORD read = 0;
+    const bool ok = ReadFile(file, found.data(), static_cast<DWORD>(found.size()), &read, nullptr);
+    CloseHandle(file);
+    return ok && std::string_view(found.data(), read) == content;
+}
+
+// The engine takes shaders only from files.
+void writeMirrorFiles(const std::wstring& folder) {
+    CreateDirectoryW(folder.c_str(), nullptr);
+    for (const MirrorFile& shader : kMirrorFiles) {
+        const std::wstring path = folder + L"\\" + shader.name;
+        const std::string content = std::string(kMirrorShader) + shader.position;
+        if (fileHas(path, content)) continue;
+        const HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) continue;
+        DWORD written;
+        WriteFile(file, content.data(), static_cast<DWORD>(content.size()), &written, nullptr);
+        CloseHandle(file);
+    }
+}
+
+std::string forcedSoundOutput() {       // tests run with ATOM_AO=null
+    char value[16];
+    const DWORD length = GetEnvironmentVariableA("ATOM_AO", value, sizeof value);
+    return length < sizeof value ? std::string(value, length) : std::string();
+}
+
+// Lives as long as the player or the threads that start and stop the engine, whichever ends last.
+struct Engine {
+    HWND notifyWindow = nullptr;
+    UINT notifyMessage = 0;
+    std::atomic<bool> notified{false};      // a message is on its way to the window
+    std::atomic<bool> started{false};       // the start-up thread is done with the fields below
+    MpvApi api;
+    mpv_handle* mpv = nullptr;
+    LoadGate gate;
+    std::wstring error;
+
+    void notify() {
+        if (!notified.exchange(true) && !PostMessageW(notifyWindow, notifyMessage, 0, 0)) notified = false;
+    }
+    void observe(const Observed& property) const {
+        api.observe_property(mpv, makeId(Tag::Property, static_cast<uint64_t>(property.id)), property.name, property.format);
+    }
+    void start(HWND videoHost, const std::wstring& logFile);
+
+private:
+    bool configure(HWND videoHost, const std::wstring& logFile);
+    bool allowOnlyPlainFormats();
+};
+
+void Engine::start(HWND videoHost, const std::wstring& logFile) {
+    const HMODULE library = loadTrustedEngine(error);
+    if (!library) return;
+    error = kEngineBroken;
+    if (!api.resolve(library) || !(mpv = api.create())) return;
+    if (!configure(videoHost, logFile)) {
+        error = kNotProtected;
+    } else if (api.initialize(mpv) >= 0) {
+        if (allowOnlyPlainFormats() && gate.install(api, mpv)) {
+            for (const Observed& property : kObserved) observe(property);
+            writeMirrorFiles(cacheFolder());
+            return;
+        }
+        error = kNotProtected;
+    }
+    api.terminate_destroy(std::exchange(mpv, nullptr));
+}
+
+// False: a protection could not be switched on.
+bool Engine::configure(HWND videoHost, const std::wstring& logFile) {
+    const auto set = [this](const char* name, const std::string& value) { return api.set_option_string(mpv, name, value.c_str()) >= 0; };
+    for (const EngineOption& option : requiredOptions())
+        if (!set(option.name, option.value)) return false;
+    for (const EngineOption& option : engineOptions()) set(option.name, option.value);
+
+    set("wid", std::to_string(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(videoHost))));
+    set("gpu-shader-cache-dir", toUtf8(cacheFolder()));
+    if (const std::string output = forcedSoundOutput(); !output.empty()) set("ao", output);
+    if (!logFile.empty()) set("log-file", toUtf8(logFile));
+    api.request_log_messages(mpv, "error");     // tells why a file could not be opened
+    return true;
+}
+
+bool Engine::allowOnlyPlainFormats() {
+    char* formats = api.get_property_string(mpv, "demuxer-lavf-list");
+    if (!formats) return false;
+    const std::string strict = strictFormats(formats);
+    api.free(formats);
+    return api.set_property_string(mpv, "demuxer-lavf-o", strict.c_str()) >= 0;
+}
+
+std::wstring failureText(int code, const std::wstring& fileError) {
+    switch (code) {
+    case MPV_ERROR_LOADING_FAILED: return fileError.empty() ? L"The file cannot be opened" : fileError;
+    case MPV_ERROR_UNKNOWN_FORMAT: return L"The file is damaged or not a media file";
+    case MPV_ERROR_NOTHING_TO_PLAY: return L"The file has no video or sound that can be played";
+    case MPV_ERROR_VO_INIT_FAILED: return L"The picture cannot be shown. A new graphics driver may help.";
+    default: return L"The file cannot be played";
+    }
+}
+
+}  // namespace
+
+struct Player::Impl {
+    std::shared_ptr<Engine> engine = std::make_shared<Engine>();
+    std::thread starter;
+    mpv_handle* mpv = nullptr;                          // set once the engine is ready
+    HWND host = nullptr;
+    Handler handler;
+    PlayerState state;
+
+    struct Queued { uint64_t id; Command command; };
+    std::vector<Queued> waiting;                        // called before the engine was ready
+    struct Event { PlayerEvent type; std::wstring text; };
+    std::deque<Event> events;                           // delivered once the engine's own queue is empty
+
+    // The file of the last load(). What the engine reports before it has opened belongs to an older one.
+    uint64_t loadSerial = 0;
+    int64_t entry = -1;                                 // the engine's number for it, -1 = not known yet
+    bool starting = false, opened = false;
+    bool loadedDue = false;                             // FileLoaded waits for the snapshot
+    bool firstPictureDue = false;                       // the first PlaybackRestart waits for the size of the picture
+    int snapshotsDue = 0;
+    std::wstring fileError;                             // why the engine could not open it
+    std::optional<Command> seekWhenOpened;
+
+    // The picture as set by the user, and what the engine has been told.
+    int userRotation = 0, fileRotation = 0;
+    Mirror mirror, sentMirror;
+    CropSettings crop;
+    std::string aspect, sentCrop, sentAspect = sourceAspect("", 0);
+    PictureSettings picture;
+    bool holdMirror = false;                            // the old file's last frame is still on screen
+    SourcePicture shown;
+    std::string hwdec;
+
+    // Sound. Values set live on the filters are lost at every seek and file change, see syncFilters().
+    bool filtersInstalled = false;
+    AudioSettings filtersLive, filtersOption;
+    Clock::time_point filtersChanged;
+    bool loopFile = false, loopSection = false;
+    std::string soundOutput;
+    const std::string forcedOutput = forcedSoundOutput();
+    bool watchingDevices = false;
+
+    ~Impl() { shutDown(); }
+
+    void send(Command command, uint64_t id = 0);
+    void set(const char* property, std::string value) { send({"set", property, std::move(value)}); }
+    void load(const std::wstring& path);
+    void resetPerFile();
+    void applyGeometry();
+    void sendMirror(Mirror source);
+    void setAudio(const AudioSettings& audio);
+    void syncFilters();
+    void addSubtitle(const std::wstring& path);
+
+    void pump();
+    void adoptEngine();
+    void handle(const mpv_event& event);
+    void onReply(const mpv_event& event);
+    void onLoadReply(uint64_t serial, const mpv_event& event);
+    void onOpened();
+    void onRestarted();
+    void onEnded(const mpv_event_end_file& end);
+    void onProperty(Property property, const mpv_event_property& change);
+    void onTracks(const mpv_node& list);
+    void onPicture(const mpv_node& parameters);
+    void onEngineMessage(const mpv_event_log_message& message);
+    void onSoundOutput(std::string_view name);
+    void releaseMirror();
+    void reportLoaded();
+    void updatePictureState();
+    void refuseInput() const;
+    void forgetFile();
+    void closeFile();
+    void fail(std::wstring text);
+    void emit(PlayerEvent type, std::wstring text = {});
+    void deliver();
+    void shutDown();
+};
+
+// ---------------------------------------------------------------------------------------------------- commands
+
+void Player::Impl::send(Command command, uint64_t id) {
+    if (!mpv) {
+        const bool failed = engine->started && !engine->mpv;
+        if (!failed) waiting.push_back({id, std::move(command)});
+        return;
+    }
+    std::vector<const char*> arguments;
+    arguments.reserve(command.size() + 1);
+    for (const std::string& argument : command) arguments.push_back(argument.c_str());
+    arguments.push_back(nullptr);
+    engine->api.command_async(mpv, id, arguments.data());
+}
+
+void Player::Impl::load(const std::wstring& path) {
+    ++loadSerial;
+    forgetFile();
+    const std::optional<std::wstring> file = localMediaPath(path);
+    if (!file) {
+        send({"stop"});
+        fail(kPathRefused);
+        engine->notify();
+        return;
+    }
+    syncFilters();
+    send({"loadfile", toUtf8(*file), "replace"}, makeId(Tag::Load, loadSerial));
+    // The old file has stopped by the time the engine gets to these.
+    holdMirror = sentMirror != Mirror{};
+    resetPerFile();
+    set("pause", "no");
+}
+
+void Player::Impl::resetPerFile() {
+    userRotation = 0;
+    mirror = {};
+    crop = {};
+    aspect.clear();
+    loopSection = false;
+    set("video-rotate", "0");
+    set("ab-loop-a", "no");
+    set("ab-loop-b", "no");
+    set("sub-delay", "0");
+    set("speed", "1");
+    applyGeometry();
+}
+
+// Mirror, crop and aspect are meant as seen on screen, so they change with the rotation.
+void Player::Impl::applyGeometry() {
+    const int rotation = normalRotation(userRotation + fileRotation);
+    if (!holdMirror) sendMirror(sourceMirror(mirror, rotation));
+    if (std::string rect = cropRect(sourceCrop(crop, mirror, rotation), shown); rect != sentCrop)
+        set("video-crop", sentCrop = std::move(rect));
+    if (std::string ratio = sourceAspect(aspect, rotation); ratio != sentAspect)
+        set("video-aspect-override", sentAspect = std::move(ratio));
+}
+
+void Player::Impl::sendMirror(Mirror source) {
+    if (source == sentMirror) return;
+    sentMirror = source;
+    send({"change-list", "glsl-shaders", "clr", ""});
+    for (const MirrorFile& shader : kMirrorFiles)
+        if (shader.mirror == source) send({"change-list", "glsl-shaders", "append", toUtf8(cacheFolder() + L"\\" + shader.name)});
+}
+
+void Player::Impl::setAudio(const AudioSettings& audio) {
+    set("volume", std::to_string(engineVolume(audio)));
+    if (!filtersInstalled) {
+        if (!needsChain(audio)) return;
+        send({"af", "set", buildChain(audio)});
+        filtersInstalled = true;
+        filtersLive = filtersOption = audio;
+        return;
+    }
+    for (const FilterCommand& update : chainUpdates(filtersLive, audio))
+        send({"af-command", "atom", update.command, update.argument, update.target});
+    filtersLive = audio;
+    filtersChanged = Clock::now();
+}
+
+// The engine builds the filters anew from its "af" option at every seek, file and sound track. Bringing the option up to
+// date costs 5 ms of silence, so it is done where the sound is cut anyway and not on every step of a slider.
+void Player::Impl::syncFilters() {
+    if (!filtersInstalled || chainUpdates(filtersOption, filtersLive).empty()) return;
+    send({"af", "set", buildChain(filtersLive)});
+    filtersOption = filtersLive;
+}
+
+void Player::Impl::addSubtitle(const std::wstring& path) {
+    if (const std::optional<std::wstring> file = localMediaPath(path))
+        send({"sub-add", toUtf8(*file), "cached"}, makeId(Tag::Subtitle, 0));      // selects it if it is in the list already
+    else
+        send({"show-text", toUtf8(kPathRefused), "2500"});
+}
+
+// ------------------------------------------------------------------------------------------------------ events
+
+void Player::Impl::pump() {
+    engine->notified = false;       // first, so that anything new posts another message
+    if (!mpv && engine->started) adoptEngine();
+    while (mpv) {
+        const mpv_event& event = *engine->api.wait_event(mpv, 0);
+        if (event.event_id == MPV_EVENT_NONE || event.event_id == MPV_EVENT_SHUTDOWN) break;
+        handle(event);
+    }
+    // A loop jumps back by itself, without a seek() that could bring the filters up to date first.
+    if ((loopFile || loopSection) && Clock::now() - filtersChanged > kAudioRest) syncFilters();
+    deliver();
+}
+
+void Player::Impl::adoptEngine() {
+    if (!starter.joinable()) return;        // it failed, and that has been reported
+    starter.join();
+    if (!engine->mpv) {
+        waiting.clear();
+        emit(PlayerEvent::StartFailed, engine->error);
+        return;
+    }
+    mpv = engine->mpv;
+    engine->api.request_event(mpv, MPV_EVENT_SEEK, 0);
+    engine->api.set_wakeup_callback(mpv, [](void* context) { static_cast<Engine*>(context)->notify(); }, engine.get());
+    for (Queued& queued : std::exchange(waiting, {})) send(std::move(queued.command), queued.id);
+    state.ready = true;
+    emit(PlayerEvent::Ready);
+}
+
+void Player::Impl::handle(const mpv_event& event) {
+    if (engine->gate.handle(event, engine->api, mpv)) {
+        fail(L"The file tried to open something else and was stopped");
+        return;
+    }
+    switch (event.event_id) {
+    case MPV_EVENT_COMMAND_REPLY:
+    case MPV_EVENT_GET_PROPERTY_REPLY: onReply(event); break;
+    case MPV_EVENT_PROPERTY_CHANGE:
+        onProperty(static_cast<Property>(valueOf(event.reply_userdata)), *static_cast<const mpv_event_property*>(event.data));
+        break;
+    case MPV_EVENT_START_FILE:
+        starting = static_cast<const mpv_event_start_file*>(event.data)->playlist_entry_id == entry;
+        fileError.clear();
+        break;
+    case MPV_EVENT_FILE_LOADED:
+        if (starting) onOpened();
+        break;
+    case MPV_EVENT_END_FILE: onEnded(*static_cast<const mpv_event_end_file*>(event.data)); break;
+    case MPV_EVENT_PLAYBACK_RESTART:
+        if (opened) onRestarted();
+        break;
+    case MPV_EVENT_VIDEO_RECONFIG:
+        refuseInput();
+        if (opened) releaseMirror();
+        break;
+    case MPV_EVENT_AUDIO_RECONFIG: syncFilters(); break;
+    case MPV_EVENT_LOG_MESSAGE: onEngineMessage(*static_cast<const mpv_event_log_message*>(event.data)); break;
+    default: break;
+    }
+}
+
+void Player::Impl::onReply(const mpv_event& event) {
+    const uint64_t value = valueOf(event.reply_userdata);
+    switch (tagOf(event.reply_userdata)) {
+    case Tag::Load: onLoadReply(value, event); break;
+    case Tag::Snapshot:
+        if (value >> 8 != loadSerial || !loadedDue) break;
+        onProperty(static_cast<Property>(value & 0xFF), *static_cast<const mpv_event_property*>(event.data));
+        if (--snapshotsDue == 0) reportLoaded();
+        break;
+    case Tag::FirstPicture:
+        if (value != loadSerial || !opened) break;
+        onProperty(Property::Picture, *static_cast<const mpv_event_property*>(event.data));
+        emit(PlayerEvent::PlaybackRestart);
+        break;
+    case Tag::Subtitle:
+        if (event.error < 0) send({"show-text", "This subtitle file cannot be read", "2500"});
+        break;
+    default: break;
+    }
+}
+
+void Player::Impl::onLoadReply(uint64_t serial, const mpv_event& event) {
+    const int64_t id = static_cast<int64_t>(number(static_cast<const mpv_event_command*>(event.data)->result, "playlist_entry_id", -1));
+    if (id >= 0) engine->gate.expect(id);
+    if (serial != loadSerial) return;
+    entry = id;
+    if (id < 0) fail(failureText(event.error, {}));
+}
+
+void Player::Impl::onOpened() {
+    starting = false;
+    opened = loadedDue = firstPictureDue = true;
+    for (const Observed& property : kObserved) {
+        if (!property.snapshot) continue;
+        const uint64_t id = makeId(Tag::Snapshot, loadSerial << 8 | static_cast<uint64_t>(property.id));
+        engine->api.get_property_async(mpv, id, property.name, property.format);
+        ++snapshotsDue;
+    }
+    if (seekWhenOpened) send(*std::exchange(seekWhenOpened, std::nullopt));
+}
+
+void Player::Impl::reportLoaded() {
+    if (!std::exchange(loadedDue, false)) return;
+    state.loaded = true;
+    updatePictureState();
+    if (!state.hasVideo) releaseMirror();
+    emit(PlayerEvent::FileLoaded);
+    emit(PlayerEvent::StateChanged);
+    if (state.atEnd && !loopFile) emit(PlayerEvent::EndReached);
+}
+
+// Property changes arrive behind all other events, so the size of a new picture has to be fetched.
+void Player::Impl::onRestarted() {
+    reportLoaded();
+    if (std::exchange(firstPictureDue, false) && state.hasVideo)
+        engine->api.get_property_async(mpv, makeId(Tag::FirstPicture, loadSerial), "video-params", MPV_FORMAT_NODE);
+    else
+        emit(PlayerEvent::PlaybackRestart);
+}
+
+void Player::Impl::onEnded(const mpv_event_end_file& end) {
+    if (entry < 0 || end.playlist_entry_id != entry) return;
+    switch (end.reason) {
+    case MPV_END_FILE_REASON_ERROR: fail(failureText(end.error, fileError)); break;
+    case MPV_END_FILE_REASON_REDIRECT:
+        send({"stop"});
+        fail(L"Playlist files cannot be opened. Open the media files themselves.");
+        break;
+    case MPV_END_FILE_REASON_EOF:       // keep-open prevents this for ordinary files
+        reportLoaded();
+        state.atEnd = true;
+        emit(PlayerEvent::EndReached);
+        break;
+    default: break;                     // stop() and load() have dealt with it
+    }
+}
+
+void Player::Impl::onProperty(Property property, const mpv_event_property& change) {
+    const bool known = change.format != MPV_FORMAT_NONE;
+    const auto real = [&change] { return *static_cast<const double*>(change.data); };
+    const bool yes = change.format == MPV_FORMAT_FLAG && *static_cast<const int*>(change.data);
+    const std::string_view string = change.format == MPV_FORMAT_STRING ? *static_cast<const char* const*>(change.data) : "";
+    const mpv_node* node = change.format == MPV_FORMAT_NODE ? static_cast<const mpv_node*>(change.data) : nullptr;
+
+    switch (property) {
+    // These outlive a file.
+    case Property::Paused: state.paused = yes; break;
+    case Property::Speed: state.speed = known ? real() : 1.0; break;
+    case Property::Hwdec:
+        hwdec = string == "no" ? "" : string;
+        updatePictureState();
+        break;
+    case Property::Picture:
+        if (!node) return;                  // between two files
+        onPicture(*node);
+        break;
+    case Property::Window: refuseInput(); return;
+    case Property::SoundOutput: onSoundOutput(string); return;
+    case Property::SoundDevices:
+        if (soundOutput == "null") send({"ao-reload"});
+        return;
+
+    // These belong to the current file.
+    case Property::Position:
+        if (!opened || !known) return;
+        state.position = std::max(0.0, real());
+        if (state.loaded) emit(PlayerEvent::PositionChanged);
+        return;
+    case Property::Duration:
+        if (!opened) return;
+        state.duration = known ? real() : -1;
+        break;
+    case Property::AtEnd:
+        if (!opened || state.atEnd == yes) return;
+        state.atEnd = yes;
+        if (yes && state.loaded && !loopFile) emit(PlayerEvent::EndReached);
+        break;
+    case Property::Tracks:
+        if (!opened || !node) return;
+        onTracks(*node);
+        break;
+    case Property::Title:
+        if (!opened) return;
+        state.mediaTitle = displayText(string);
+        break;
+    }
+    emit(PlayerEvent::StateChanged);
+}
+
+void Player::Impl::onTracks(const mpv_node& list) {
+    state.tracks.clear();
+    state.hasVideo = false;
+    if (list.format != MPV_FORMAT_NODE_ARRAY) return;
+    const size_t count = std::min(static_cast<size_t>(std::max(list.u.list->num, 0)), kMaxTracks);
+    for (const mpv_node& node : std::span(list.u.list->values, count)) {
+        const std::string_view kind = text(node, "type");
+        TrackInfo info;
+        info.type = kind == "audio" ? TrackType::Audio : kind == "sub" ? TrackType::Subtitle : TrackType::Video;
+        if (info.type == TrackType::Video && flag(node, "albumart")) continue;
+        info.number = static_cast<int>(number(node, "id"));
+        info.title = text(node, "title");
+        info.language = text(node, "lang");
+        info.codec = text(node, "codec");
+        info.channels = text(node, "demux-channels");
+        info.externalFile = text(node, "external-filename");
+        info.forced = flag(node, "forced");
+        info.hearingImpaired = flag(node, "hearing-impaired");
+        const bool selected = flag(node, "selected");
+        if (info.type == TrackType::Video && selected) {
+            state.hasVideo = true;
+            fileRotation = normalRotation(static_cast<int>(number(node, "demux-rotation")));
+        }
+        state.tracks.push_back({info.number, info.type, trackLabel(info), selected, flag(node, "external")});
+    }
+    updatePictureState();
+    applyGeometry();
+}
+
+void Player::Impl::onPicture(const mpv_node& parameters) {
+    const auto value = [&parameters](const char* key) { return static_cast<int>(number(parameters, key)); };
+    shown = {value("crop-x"), value("crop-y"), value("crop-w"), value("crop-h"), value("dw"), value("dh"), normalRotation(value("rotate"))};
+    updatePictureState();
+    applyGeometry();
+}
+
+void Player::Impl::onEngineMessage(const mpv_event_log_message& message) {
+    if (std::string_view(message.prefix) != "file") return;
+    const std::string_view line = message.text;
+    if (line.ends_with("No such file or directory\n")) fileError = L"The file was not found";
+    if (line.ends_with("Permission denied\n"))
+        fileError = L"The file cannot be read. Another program may be using it, or you have no permission.";
+}
+
+// Without any sound device the engine falls back to silence and would stay there. Try again when the devices change.
+void Player::Impl::onSoundOutput(std::string_view name) {
+    soundOutput = name;
+    if (soundOutput == "null" && forcedOutput != "null" && !std::exchange(watchingDevices, true)) engine->observe(kSoundDevices);
+}
+
+void Player::Impl::releaseMirror() {
+    if (std::exchange(holdMirror, false)) applyGeometry();
+}
+
+// As on screen, the previous picture stays in the state until the next file has opened.
+void Player::Impl::updatePictureState() {
+    if (!opened && state.hasVideo) return;
+    const Size size = state.hasVideo ? sizeOnScreen(sourceCrop(crop, mirror, shown.rotation), shown) : Size{};
+    state.videoWidth = size.width;
+    state.videoHeight = size.height;
+    state.hwdec = state.hasVideo ? hwdec : "";
+}
+
+// Mouse and keyboard belong to the host window. The engine's window covers it and runs on a thread of its own.
+void Player::Impl::refuseInput() const {
+    for (HWND child = GetWindow(host, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
+        if (GetWindowThreadProcessId(child, nullptr) != GetCurrentThreadId() && IsWindowEnabled(child)) EnableWindow(child, FALSE);
+}
+
+// Nothing of the previous file may be reported any more, not even what is already waiting for the handler.
+void Player::Impl::forgetFile() {
+    starting = opened = loadedDue = firstPictureDue = false;
+    snapshotsDue = 0;
+    entry = -1;
+    seekWhenOpened.reset();
+    state.loaded = state.atEnd = false;
+    state.position = 0;
+    state.duration = -1;
+    std::erase_if(events, [](const Event& event) {
+        return event.type != PlayerEvent::Ready && event.type != PlayerEvent::StartFailed && event.type != PlayerEvent::StateChanged;
+    });
+}
+
+void Player::Impl::closeFile() {
+    forgetFile();
+    state.hasVideo = false;
+    state.tracks.clear();
+    state.mediaTitle.clear();
+    updatePictureState();
+    releaseMirror();
+    emit(PlayerEvent::StateChanged);
+}
+
+void Player::Impl::fail(std::wstring text) {
+    closeFile();
+    emit(PlayerEvent::FileFailed, std::move(text));
+}
+
+void Player::Impl::emit(PlayerEvent type, std::wstring text) {
+    const bool repeats = type == PlayerEvent::StateChanged || type == PlayerEvent::PositionChanged;
+    if (repeats && std::ranges::find(events, type, &Event::type) != events.end()) return;     // the handler reads the latest state
+    events.push_back({type, std::move(text)});
+}
+
+// The handler may call back into the player, or run a message loop that calls pump() again.
+void Player::Impl::deliver() {
+    while (!events.empty()) {
+        const Event event = std::move(events.front());
+        events.pop_front();
+        if (handler) handler(event.type, event.text);
+    }
+}
+
+void Player::Impl::shutDown() {
+    if (!starter.joinable() && !mpv) return;
+    if (mpv) engine->api.set_wakeup_callback(mpv, nullptr, nullptr);
+    ShowWindow(host, SW_HIDE);
+    std::thread closer([engine = engine, starter = std::move(starter)]() mutable {
+        if (starter.joinable()) starter.join();
+        if (engine->mpv) engine->api.terminate_destroy(engine->mpv);
+    });
+    // The engine's window closes on its own thread and may need an answer from this one.
+    const HANDLE done = closer.native_handle();
+    const ULONGLONG until = GetTickCount64() + kShutdownMs;
+    for (ULONGLONG now = GetTickCount64(); now < until; now = GetTickCount64()) {
+        if (MsgWaitForMultipleObjects(1, &done, FALSE, static_cast<DWORD>(until - now), QS_SENDMESSAGE) != WAIT_OBJECT_0 + 1) break;
+        MSG message;
+        PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+    }
+    if (WaitForSingleObject(done, 0) == WAIT_OBJECT_0) closer.join();
+    else closer.detach();
+}
+
+// --------------------------------------------------------------------------------------------------- interface
+
+Player::Player() : impl_(std::make_unique<Impl>()) {}
+Player::~Player() = default;
+
+void Player::start(HWND videoHost, HWND notifyWnd, UINT notifyMsg, Handler handler, const std::wstring& logFile) {
+    impl_->host = videoHost;
+    impl_->handler = std::move(handler);
+    impl_->engine->notifyWindow = notifyWnd;
+    impl_->engine->notifyMessage = notifyMsg;
+    impl_->starter = std::thread([engine = impl_->engine, videoHost, logFile] {
+        engine->start(videoHost, logFile);
+        engine->started = true;
+        engine->notify();
+    });
+}
+
+void Player::pump() { impl_->pump(); }
+const PlayerState& Player::state() const { return impl_->state; }
+
+void Player::load(const std::wstring& path) { impl_->load(path); }
+
+void Player::stop() {
+    ++impl_->loadSerial;
+    impl_->send({"stop"});
+    impl_->closeFile();
+    impl_->engine->notify();
+}
+
+void Player::setPaused(bool paused) { impl_->set("pause", yesNo(paused)); }
+
+void Player::seek(double seconds, bool exact) {
+    Command command{"seek", decimal(seconds), exact ? "absolute+exact" : "absolute+keyframes"};
+    if (impl_->opened) {
+        impl_->syncFilters();
+        impl_->send(std::move(command));
+    } else {
+        impl_->seekWhenOpened = std::move(command);     // the engine refuses seeks until the file is open
+    }
+}
+
+void Player::frameStep(bool forward) {
+    impl_->syncFilters();       // a step back is a seek
+    if (forward) impl_->send({"frame-step", "1", "mute"});
+    else impl_->send({"frame-back-step"});
+}
+
+void Player::setSpeed(double speed) { impl_->set("speed", decimal(speed)); }
+
+void Player::setLoopFile(bool on) {
+    impl_->loopFile = on;
+    impl_->set("loop-file", on ? "inf" : "no");
+}
+
+void Player::setAbLoop(std::optional<double> a, std::optional<double> b) {
+    impl_->loopSection = a && b;
+    impl_->set("ab-loop-a", a ? decimal(*a) : "no");
+    impl_->set("ab-loop-b", b ? decimal(*b) : "no");
+}
+
+void Player::setAudio(const AudioSettings& audio) { impl_->setAudio(audio); }
+void Player::setMuted(bool muted) { impl_->set("mute", yesNo(muted)); }
+
+void Player::selectTrack(TrackType type, int id) {
+    if (type == TrackType::Audio) impl_->syncFilters();
+    impl_->set(type == TrackType::Audio ? "aid" : type == TrackType::Subtitle ? "sid" : "vid", id > 0 ? std::to_string(id) : "no");
+}
+
+void Player::addSubtitle(const std::wstring& path) { impl_->addSubtitle(path); }
+void Player::setSubtitleDelay(double seconds) { impl_->set("sub-delay", decimal(seconds)); }
+void Player::setSubtitleScale(double scale) { impl_->set("sub-scale", decimal(std::clamp(scale, 0.5, 2.5))); }
+
+void Player::setPicture(const PictureSettings& picture) {
+    PictureSettings& sent = impl_->picture;
+    const auto update = [this](const char* property, int& old, int value) {
+        if (old != value) impl_->set(property, std::to_string(old = value));
+    };
+    update("brightness", sent.brightness, picture.brightness);
+    update("contrast", sent.contrast, picture.contrast);
+    update("saturation", sent.saturation, picture.saturation);
+    update("gamma", sent.gamma, picture.gamma);
+    update("hue", sent.hue, picture.hue);
+}
+
+void Player::setRotation(int degrees) {
+    impl_->userRotation = normalRotation(degrees);
+    impl_->set("video-rotate", std::to_string(impl_->userRotation));
+    impl_->applyGeometry();
+}
+
+void Player::setMirror(bool horizontal, bool vertical) {
+    impl_->mirror = {horizontal, vertical};
+    impl_->applyGeometry();
+}
+
+void Player::setCrop(const CropSettings& crop) {
+    impl_->crop = crop;
+    impl_->applyGeometry();
+}
+
+void Player::setAspect(const std::string& aspect) {
+    impl_->aspect = aspect;
+    impl_->applyGeometry();
+}
+
+void Player::resetPerFileSettings() { impl_->resetPerFile(); }
+
+void Player::showMessage(const std::wstring& text, int ms) {
+    if (impl_->state.hasVideo) impl_->send({"show-text", toUtf8(text), std::to_string(ms)});
+}
+
+}  // namespace atom

@@ -1,0 +1,98 @@
+// Asynchronous wrapper around libmpv. Every method is called on the UI thread and never blocks it.
+// libmpv-2.dll is loaded on a worker thread; calls made before it is ready are queued in order.
+#pragma once
+#include <windows.h>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+#include "core/audio_chain.h"
+
+namespace atom {
+
+enum class TrackType { Video, Audio, Subtitle };
+struct Track {
+    int id = 0;
+    TrackType type = TrackType::Video;
+    std::wstring label;         // "English (AAC 5.1)", "Commentary", "Track 2", external subtitles: file name
+    bool selected = false;
+    bool external = false;
+};
+
+struct PlayerState {
+    bool ready = false;
+    bool loaded = false;        // a file is open
+    bool paused = false;
+    bool atEnd = false;         // eof-reached: last frame is held
+    bool hasVideo = false;      // a real video track is shown (cover art counts as false)
+    double position = 0;
+    double duration = -1;
+    int videoWidth = 0, videoHeight = 0;   // display size after aspect, crop and rotation
+    double speed = 1.0;
+    std::string hwdec;          // "d3d11va", "" = software
+    std::wstring mediaTitle;
+    std::vector<Track> tracks;
+};
+
+enum class PlayerEvent {
+    Ready,
+    StartFailed,        // libmpv missing, changed (engine_file.h), broken, or a security option was refused; text = reason
+    FileLoaded,
+    FileFailed,         // text = plain reason
+    EndReached,         // natural end or a seek to the end; the last frame stays. Never sent while loop-file is on.
+    PlaybackRestart,    // first frame after load or seek is on screen
+    PositionChanged,
+    StateChanged,       // anything else in PlayerState
+};
+
+struct PictureSettings { int brightness = 0, contrast = 0, saturation = 0, gamma = 0, hue = 0;   // -100..100
+    bool operator==(const PictureSettings&) const = default; };
+struct CropSettings { double left = 0, top = 0, right = 0, bottom = 0;                           // fractions 0..0.45 of the source
+    bool operator==(const CropSettings&) const = default; };
+
+class Player {
+public:
+    using Handler = std::function<void(PlayerEvent, const std::wstring& text)>;
+
+    Player();
+    ~Player();                              // shuts the engine down; must not hang the UI for more than 2 s
+
+    // notifyWnd receives notifyMsg (posted) whenever pump() has work.
+    void start(HWND videoHost, HWND notifyWnd, UINT notifyMsg, Handler handler, const std::wstring& logFile = L"");
+    void pump();                            // drains engine events, updates state(), calls the handler
+    const PlayerState& state() const;
+
+    // Local or network-share files only; anything with "://" and device paths end in FileFailed.
+    void load(const std::wstring& path);    // replaces the current file, keeps the last frame until the new one shows, unpauses
+    void stop();
+    void setPaused(bool);
+    void seek(double seconds, bool exact);
+    void frameStep(bool forward);
+    void setSpeed(double);
+    void setLoopFile(bool);
+    void setAbLoop(std::optional<double> a, std::optional<double> b);
+
+    void setAudio(const AudioSettings&);    // volume, boost and equalizer; installs the chain once needed and then updates it live
+    void setMuted(bool);
+
+    void selectTrack(TrackType, int id);    // id 0 = off
+    void addSubtitle(const std::wstring& path);   // selects it
+    void setSubtitleDelay(double seconds);
+    void setSubtitleScale(double);          // 0.5..2.5
+
+    void setPicture(const PictureSettings&);
+    void setRotation(int degrees);          // 0, 90, 180, 270
+    void setMirror(bool horizontal, bool vertical);   // as seen on screen, whatever the rotation
+    void setCrop(const CropSettings&);
+    void setAspect(const std::string&);     // "" = original, "16:9", "4:3", "2.35:1", "1:1"
+    void resetPerFileSettings();            // rotation, mirror, crop, aspect, A-B, subtitle delay, speed
+
+    void showMessage(const std::wstring& text, int ms = 900);   // on-video text, top left; no-op without video
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace atom

@@ -1,0 +1,86 @@
+"""Runs the end-to-end tests. Usage: python tests/e2e/run.py <AtomPlayer.exe> <media dir> [-k filter] [--out folder]
+
+The media folder comes from tests/make_media.py. Logs and failure pictures go to the output folder.
+Returns 1 if anything failed.
+"""
+import argparse
+import importlib
+import inspect
+import re
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+from support import Env, Skip  # noqa: E402
+
+HERE = Path(__file__).resolve().parent
+
+
+def collect(env: Env, wanted: str):
+    """(title, function) for every test. Modules in alphabetical order, which puts the arrow keys first."""
+    for file in sorted(HERE.glob("test_*.py")):
+        module = importlib.import_module(file.stem)
+        group = file.stem.removeprefix("test_")
+        tests = module.tests(env) if hasattr(module, "tests") else (
+            (name, f) for name, f in vars(module).items()
+            if inspect.isfunction(f) and f.__module__ == file.stem and list(inspect.signature(f).parameters) == ["env"])
+        titles = ((f"{group}: {name if group == 'formats' else name.replace('_', ' ')}", f) for name, f in tests)
+        yield from ((title, f) for title, f in titles if wanted.lower() in title.lower())
+
+
+def run(test, env: Env) -> tuple[str, str]:
+    """Returns the result word and the reason if it is not a pass."""
+    try:
+        test(env)
+        return "pass", ""
+    except Skip as reason:
+        return "skip", str(reason)
+    except Exception as error:      # a broken test must not stop the others
+        return "FAIL", str(error) if isinstance(error, AssertionError) else f"{type(error).__name__}: {error}"
+
+
+def describe(failure: tuple[str, str, Env]) -> str:
+    name, reason, env = failure
+    lines = [f"\n{name}\n  {reason}\n  files: {env.work}"]
+    if env.last_player:
+        lines += [f"    {event}" for event in env.last_player.read_log()[-12:]]
+    return "\n".join(lines)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("exe", type=Path)
+    parser.add_argument("media", type=Path)
+    parser.add_argument("-k", metavar="TEXT", default="", help="only tests whose name contains TEXT")
+    parser.add_argument("--out", type=Path, help="default: a new folder in the temp folder")
+    args = parser.parse_args()
+    if not args.exe.exists():
+        parser.error(f"no program {args.exe}")
+    if not (args.media / "media.json").exists():
+        parser.error(f"no media.json in {args.media}: run tests/make_media.py first")
+    out = args.out or Path(tempfile.mkdtemp(prefix="atom-e2e-"))
+
+    def env_for(name: str) -> Env:
+        return Env(args.exe.resolve(), args.media.resolve(), out.resolve() / re.sub(r"[^\w.-]+", "_", name))
+
+    counts, failures = {"pass": 0, "FAIL": 0, "skip": 0}, []
+    for title, test in collect(env_for(""), args.k):
+        env = env_for(title)
+        begin = time.perf_counter()
+        result, reason = run(test, env)
+        counts[result] += 1
+        if result == "FAIL":
+            failures.append((title, reason, env))
+        remark = "; ".join([*env.notes, *([reason.splitlines()[0]] if reason else [])])
+        print(f"{result}  {time.perf_counter() - begin:5.1f} s  {title:<64} {remark}", flush=True)
+
+    print(*map(describe, failures), sep="\n")
+    print(f"\n{counts['pass']} passed, {counts['FAIL']} failed, {counts['skip']} skipped. Files: {out}")
+    return 1 if counts["FAIL"] or not counts["pass"] else 0
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.exit(main())

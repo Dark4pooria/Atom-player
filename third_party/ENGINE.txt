@@ -1,0 +1,4 @@
+file=mpv-dev-lgpl-x86_64-20261219-git-af46702b05.7z
+id=20261219-af46702b05
+sha256=af91fbd64da407caa519c5df7ac045e7306bba08fe71e839b154d835d08012c3
+source=https://github.com/zhongfly/mpv-winbuild

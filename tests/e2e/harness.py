@@ -1,0 +1,400 @@
+"""Drives a real AtomPlayer.exe from outside: starts it, reads its log, sends input, looks at its windows.
+
+The player is never brought to the front. Keys and mouse go in as posted window messages, pictures come out through
+PrintWindow, so the person at the PC can keep working. Sound is off (ATOM_AO=null). The process always ends with the test.
+
+Log lines the tests rely on (times in seconds, switches 0 or 1; values with spaces are fine, the next " name=" ends them):
+
+    window-shown                                first-paint                     engine-ready
+    play-index index=0                          load file=a.mp4                 loaded duration=8.000 file=a.mp4
+    failed file=a.mp4 reason=...                key vk=39                       skip delta=10 target=52.500 [hit=start|end]
+    seek target=52.500 exact=1                  restart pos=52.500              position pos=53.500
+    end                                         playlist count=3                volume value=105 muted=0
+    repeat mode=off|one|all                     loop stage=off|a|active a=1.000 b=3.000
+    rotate degrees=90                           mirror h=1 v=0                  subtitle id=1 | file=a.srt | delay=0.050
+    fullscreen on=1                             view library=1                  exit code=0
+"""
+import os
+import re
+import subprocess
+import sys
+import time
+from contextlib import suppress
+from dataclasses import dataclass
+from pathlib import Path
+
+import oracle
+import win32
+from image import Image
+
+BAR_HEIGHT = 36         # DIPs, theme::controlBarHeight
+WINDOW_PROPERTY = "AtomPlayer.Main"
+FIELD = re.compile(r'([\w-]+)=("[^"]*"|.*?)(?=\s+[\w-]+=|\s*$)')
+
+
+class PlayerGone(AssertionError):
+    """The player ended when it should have been running."""
+
+
+@dataclass(frozen=True)
+class Event:
+    ms: float           # since the process started
+    tag: str
+    fields: dict[str, str]
+
+    @classmethod
+    def parse(cls, line: str) -> "Event | None":
+        parts = line.strip().split(" ", 2)
+        try:
+            ms = float(parts[0])
+        except ValueError:
+            return None
+        if len(parts) < 2:
+            return None
+        return cls(ms, parts[1], {name: value.strip('"') for name, value in FIELD.findall(parts[2] if len(parts) > 2 else "")})
+
+    def number(self, name: str) -> float:
+        if name not in self.fields:
+            raise AssertionError(f"log line '{self}' has no field '{name}'")
+        return float(self.fields[name])
+
+    def matches(self, tag: str, wanted: dict) -> bool:
+        return self.tag == tag and all(name in self.fields and self._same(self.fields[name], value) for name, value in wanted.items())
+
+    @staticmethod
+    def _same(text: str, value) -> bool:
+        if isinstance(value, str):
+            return text == value
+        try:
+            return abs(float(text) - value) < 0.0015
+        except ValueError:
+            return False
+
+    def __str__(self) -> str:
+        return " ".join([f"{self.ms:.0f}", self.tag, *(f"{name}={value}" for name, value in self.fields.items())])
+
+
+@dataclass(frozen=True)
+class Usage:
+    cpu_percent: float          # of the whole processor, as Task Manager shows it
+    core_percent: float         # of one core
+    private_mb: float
+
+
+class Player:
+    """with Player(exe, [files], folder) as player: ...
+
+    Waiting looks at log lines written since the last input (mark). Inputs set the mark themselves.
+    """
+
+    def __init__(self, exe: Path, files=(), folder: Path = Path("."), arguments=(), new_window=True, size=(800, 520)):
+        folder.mkdir(parents=True, exist_ok=True)
+        self.folder, self.size = folder, size
+        self.log_file = folder / "player.log"
+        self.log_file.unlink(missing_ok=True)
+        self.events: list[Event] = []
+        self.mark = 0
+        self._read_to = 0
+        self._main = 0
+        self.command = [sys.executable, str(exe)] if exe.suffix == ".py" else [str(exe)]
+        self.environment = os.environ | {"ATOM_AO": "null"}
+        self.process = self._start([*map(str, files), *arguments, *(["--new-window"] if new_window else [])])
+        self._job = win32.kill_with_me(int(self.process._handle))
+        self._started = win32.start_time(int(self.process._handle))
+
+    def _start(self, arguments: list[str]) -> subprocess.Popen:
+        show = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=4)     # show without activating
+        return subprocess.Popen([*self.command, *arguments, f"--log={self.log_file}", f"--data-dir={self.folder / 'data'}"],
+                                startupinfo=show, env=self.environment)
+
+    def __enter__(self) -> "Player":
+        try:
+            self.wait("window-shown", timeout=10, since=0)
+            self._move_aside()
+        except BaseException:
+            self.kill()
+            raise
+        return self
+
+    def __exit__(self, error, *_) -> None:
+        if error and self.running and self._main:
+            with suppress(OSError):
+                self.screenshot().save(self.folder / "failure.png")
+        self.kill()
+
+    def _move_aside(self) -> None:
+        """Small and behind every other window."""
+        factor = win32.scale(self.main)
+        want = round(self.size[0] * factor), round(self.size[1] * factor)
+        win32.place(self.main, 40, 40, *want)
+        win32.wait_until(lambda: win32.window_rect(self.main)[2:] == want, 2)
+
+    # ------------------------------------------------------------------------------------------------ life and log
+
+    @property
+    def running(self) -> bool:
+        return self.process.poll() is None
+
+    def kill(self) -> None:
+        if self.running:
+            self.process.kill()
+            self.process.wait(10)
+
+    def close(self, timeout=5) -> int:
+        """Closes the window like the user does. Returns the exit code."""
+        self.set_mark()
+        win32.post(self.main, win32.WM_CLOSE, 0, 0)
+        try:
+            return self.process.wait(timeout)
+        except subprocess.TimeoutExpired:
+            raise AssertionError(f"the player was still running {timeout} s after its window was closed") from None
+
+    def now(self) -> float:
+        """Milliseconds on the clock of the log."""
+        return (win32.system_time() - self._started) * 1000
+
+    def read_log(self) -> list[Event]:
+        if self.log_file.exists():
+            with open(self.log_file, "rb") as file:
+                file.seek(self._read_to)
+                complete = file.read().rpartition(b"\n")[0]
+            if complete:
+                self._read_to += len(complete) + 1
+                self.events += filter(None, map(Event.parse, complete.decode("utf-8", "replace").splitlines()))
+        return self.events
+
+    def set_mark(self) -> int:
+        self.mark = len(self.read_log())
+        return self.mark
+
+    def logged(self, tag: str, since: int | None = None, **fields) -> list[Event]:
+        return [e for e in self.read_log()[self.mark if since is None else since:] if e.matches(tag, fields)]
+
+    def wait(self, tag: str, timeout: float = 5, since: int | None = None, **fields) -> Event:
+        """The first such event since the mark, waiting for it if needed."""
+        self._wait_for(lambda: self.logged(tag, since, **fields), timeout, f"'{tag}' {fields or ''}")
+        return self.logged(tag, since, **fields)[0]
+
+    def wait_any(self, *tags: str, timeout: float = 5, since: int | None = None) -> Event:
+        def found():
+            return [e for e in self.read_log()[self.mark if since is None else since:] if e.tag in tags]
+        self._wait_for(found, timeout, " or ".join(tags))
+        return found()[0]
+
+    def wait_quiet(self, tag: str, quiet: float = 0.6, timeout: float = 8) -> Event:
+        """The last such event, once no further one has come for a while."""
+        self.wait(tag, timeout)
+        last = len(self.logged(tag))
+        changed = time.perf_counter()
+        while time.perf_counter() - changed < quiet:
+            self._still_running()
+            time.sleep(0.02)
+            if len(self.logged(tag)) != last:
+                last, changed = len(self.logged(tag)), time.perf_counter()
+        return self.logged(tag)[-1]
+
+    def never(self, tag: str, seconds: float, **fields) -> None:
+        """Fails if such an event is logged between the mark and the end of the given time."""
+        end = time.perf_counter() + seconds
+        while time.perf_counter() < end:
+            self._still_running()
+            time.sleep(0.05)
+        if seen := self.logged(tag, **fields):
+            raise AssertionError(f"unexpected log line: {seen[0]}")
+
+    def _wait_for(self, condition, timeout: float, what: str):
+        value = win32.wait_until(lambda: condition() or not self.running, timeout)
+        if condition():
+            return
+        self._still_running()
+        raise AssertionError(f"waited {timeout} s for {what}" if not value else f"{what} never came")
+
+    def _still_running(self) -> None:
+        if not self.running:
+            raise PlayerGone(f"the player ended by itself with exit code {self.process.returncode:#x}")
+
+    # ------------------------------------------------------------------------------------------------ windows
+
+    @property
+    def main(self) -> int:
+        if not self._main:
+            windows = win32.wait_until(lambda: win32.process_windows(self.process.pid), 5)
+            if not windows:
+                raise AssertionError("the player shows no window")
+            marked = [h for h in windows if win32.user32.GetPropW(h, WINDOW_PROPERTY)]
+            self._main = (marked or windows)[0]
+        return self._main
+
+    def other_windows(self) -> list[int]:
+        """Panels, menus, the full-screen bar: everything but the main window, front to back."""
+        return [h for h in win32.process_windows(self.process.pid) if h != self.main]
+
+    def wait_window(self, timeout=2) -> int:
+        """The front-most window besides the main window."""
+        if not win32.wait_until(self.other_windows, timeout):
+            raise AssertionError("no panel or menu opened")
+        return self.other_windows()[0]
+
+    def video_window(self) -> int:
+        found = [h for h in win32.child_windows(self.main) if win32.class_name(h) == "mpv" and win32.user32.IsWindowVisible(h)]
+        if not found:
+            raise AssertionError("no visible video window")
+        return found[0]
+
+    def dips(self, length: float) -> int:
+        return round(length * win32.scale(self.main))
+
+    # ------------------------------------------------------------------------------------------------ input
+
+    def press(self, vk: int | str, ctrl=False, shift=False, alt=False, window: int | None = None) -> None:
+        """One tap on a key."""
+        self.set_mark()
+        self._tap(vk, ctrl, shift, alt, window)
+
+    def taps(self, vk: int | str, times: int, gap: float = 0.1) -> None:
+        self.set_mark()
+        for i in range(times):
+            if i:
+                time.sleep(gap)
+            self._tap(vk)
+
+    def hold(self, vk: int, seconds: float, interval: float = 0.033) -> int:
+        """Keeps a key down as the keyboard does: one press, then repeats. Returns how many presses that made."""
+        self.set_mark()
+        win32.post_key(self.main, vk, down=True)
+        count, begin = 1, time.perf_counter()
+        while time.perf_counter() - begin < seconds:
+            time.sleep(max(0, begin + count * interval - time.perf_counter()))
+            win32.post_key(self.main, vk, down=True, repeat=True)
+            count += 1
+        win32.post_key(self.main, vk, down=False)
+        return count
+
+    def type(self, text: str) -> None:
+        for letter in text.upper():
+            self.press(letter)
+
+    def menu(self, keys: str, x: float | None = None, y: float | None = None) -> None:
+        """Opens the context menu and walks it by first letters. A new line is Enter: "V\nM\n" = Video, Mirror horizontally."""
+        _, _, width, height = win32.client_rect(self.main)
+        self.click(x or width / 2, y or height / 2, button="right")
+        self.wait_window()
+        for key in keys:
+            time.sleep(0.05)
+            self._tap(win32.VK_RETURN if key == "\n" else key)
+
+    def _tap(self, vk: int | str, ctrl=False, shift=False, alt=False, window: int | None = None) -> None:
+        code = ord(vk.upper()) if isinstance(vk, str) else vk
+        target = window or self.main
+        held = [k for k, on in ((win32.VK_CONTROL, ctrl), (win32.VK_SHIFT, shift), (win32.VK_MENU, alt)) if on]
+        with win32.modifiers_held(target, *held):
+            win32.post_key(target, code, down=True, alt=alt)
+            win32.post_key(target, code, down=False, alt=alt)
+            if held:        # the modifiers must stay down until the player has seen the key
+                win32.wait_until(lambda: self.logged("key"), 0.5)
+
+    def move(self, x: float, y: float) -> None:
+        """Moves the mouse pointer, as far as the player can tell. The real pointer stays where it is."""
+        self.set_mark()
+        target, x, y = win32.window_at(self.main, round(x), round(y))
+        win32.post(target, win32.WM_MOUSEMOVE, 0, win32.point(x, y))
+
+    def click(self, x: float, y: float, window: int | None = None, button="left", double=False) -> None:
+        """Clicks a point given in client pixels, as in a screenshot. Goes to the child window that is there, like a real click."""
+        self.set_mark()
+        target, x, y = win32.window_at(window or self.main, round(x), round(y))
+        at = win32.point(x, y)
+        down, up, again, held = win32.BUTTON_MESSAGES[button]
+        win32.post(target, win32.WM_MOUSEMOVE, 0, at)
+        win32.post(target, down, held, at)
+        win32.post(target, up, 0, at)
+        if double:
+            win32.post(target, again, held, at)
+            win32.post(target, up, 0, at)
+
+    def drag(self, start: tuple[float, float], end: tuple[float, float], steps=12, pause=0.02, window: int | None = None) -> None:
+        self.set_mark()
+        target = window or self.main
+        win32.post(target, win32.BUTTON_MESSAGES["left"][0], 1, win32.point(*map(round, start)))
+        for i in range(1, steps + 1):
+            time.sleep(pause)
+            at = (round(a + (b - a) * i / steps) for a, b in zip(start, end))
+            win32.post(target, win32.WM_MOUSEMOVE, 1, win32.point(*at))
+        win32.post(target, win32.BUTTON_MESSAGES["left"][1], 0, win32.point(*map(round, end)))
+
+    def wheel(self, x: float, y: float, notches: int) -> None:
+        self.set_mark()
+        left, top, _, _ = win32.client_rect(self.main)
+        win32.post(self.main, win32.WM_MOUSEWHEEL, (notches * 120 & 0xFFFF) << 16, win32.point(left + round(x), top + round(y)))
+
+    def drop(self, paths: list[Path], x: float, y: float) -> None:
+        self.set_mark()
+        win32.post_drop(self.main, [str(p) for p in paths], round(x), round(y))
+
+    # ------------------------------------------------------------------------------------------------ pictures
+
+    def screenshot(self, window: int | None = None) -> Image:
+        return win32.capture(window or self.main)
+
+    def control_bar(self) -> Image:
+        whole = self.screenshot()
+        height = self.dips(BAR_HEIGHT)
+        return whole.crop(0, whole.height - height, whole.width, height)
+
+    def video_area(self) -> Image:
+        """What the video window shows, black bars included, cut out of the main window."""
+        whole = self.screenshot()
+        left, top, _, _ = win32.client_rect(self.main)
+        x, y, width, height = win32.client_rect(self.video_window())
+        return whole.crop(x - left, y - top, width, height)
+
+    def picture(self, aspect: float = 16 / 9) -> Image:
+        """The video without the black bars, for a picture of the given shape on screen."""
+        area = self.video_area()
+        width = min(area.width, round(area.height * aspect))
+        height = min(area.height, round(area.width / aspect))
+        return area.crop((area.width - width) // 2, (area.height - height) // 2, width, height)
+
+    def reading(self, aspect: float = 16 / 9) -> oracle.Reading | None:
+        """Frame number and orientation of the picture on screen, for upright and for turned pictures."""
+        return oracle.read(self.picture(aspect)) or oracle.read(self.picture(1 / aspect))
+
+    def frame(self, aspect: float = 16 / 9) -> int:
+        reading = win32.wait_until(lambda: self.reading(aspect), 2)
+        if not reading:
+            raise AssertionError("no frame number can be read from the picture")
+        return reading.frame
+
+    def wait_frame(self, accept, timeout: float = 3) -> int:
+        """Waits until the number of the frame on screen satisfies accept(number)."""
+        seen = win32.wait_until(lambda: (r := self.reading()) and accept(r.frame) and r, timeout)
+        if not seen:
+            raise AssertionError(f"the picture stayed at frame {self.frame()}")
+        return seen.frame
+
+    def pause(self) -> int:
+        """Presses Space and returns the number of the frame that stays on screen."""
+        self.press(win32.VK_SPACE)
+        return self.still_frame()
+
+    def still_frame(self, timeout: float = 3) -> int:
+        previous, end = None, time.perf_counter() + timeout
+        while time.perf_counter() < end:
+            current = self.frame()
+            if current == previous:
+                return current
+            previous = current
+            time.sleep(0.15)
+        raise AssertionError("the picture keeps moving")
+
+    # ------------------------------------------------------------------------------------------------ load
+
+    def usage(self, seconds: float) -> Usage:
+        handle = int(self.process._handle)
+        full = win32.cycles_per_second()
+        before = win32.cycles(handle)
+        begin = time.perf_counter()
+        time.sleep(seconds)
+        self._still_running()
+        core = (win32.cycles(handle) - before) / full / (time.perf_counter() - begin) * 100
+        return Usage(core / os.cpu_count(), core, win32.private_bytes(handle) / 1e6)
