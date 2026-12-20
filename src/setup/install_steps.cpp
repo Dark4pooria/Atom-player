@@ -225,9 +225,11 @@ std::vector<HWND> mainWindows(const std::vector<Program>& players) {
     return search.found;
 }
 
-bool closePlayers(const Names& folders, const Progress& progress, std::wstring& error) {
+// Without permission to close them it only waits for players that are ending anyway.
+bool closePlayers(const Names& folders, bool mayClose, const Progress& progress, std::wstring& error) {
     const std::vector<Program> players = runningPrograms(folders, kExe);
-    for (HWND window : mainWindows(players)) PostMessageW(window, WM_CLOSE, 0, 0);
+    if (mayClose)
+        for (HWND window : mainWindows(players)) PostMessageW(window, WM_CLOSE, 0, 0);
     const ULONGLONG deadline = GetTickCount64() + locations().closeTimeoutMs;
     for (const Program& player : players) {
         while (WaitForSingleObject(player.process.get(), 50) == WAIT_TIMEOUT && GetTickCount64() < deadline)
@@ -441,13 +443,14 @@ bool install(const InstallOptions& wanted, std::span<const uint8_t> payload, con
     if (!contains(newFiles, kExe) || contains(newFiles, kManifest)) { error = L"The installer is damaged. Download it again."; return false; }
 
     const ExistingInstall before = findExisting();
-    const bool updating = wanted.update && before.found;
+    const bool updating = wanted.update;
+    if (updating && !before.found) { error = L"Atom Player is not installed, so there is nothing to update."; return false; }
     if (updating && before.version > appVersion()) { error = L"A newer version of Atom Player is already installed."; return false; }
     const InstallOptions options = updating ? before.options : wanted;
     const std::wstring folder = installFolderFor(options.folder);
     if (folder.empty()) { error = notAllowed(options.folder); return false; }
     if (!hasSpace(folder, requiredBytes(payload), error)) return false;
-    if (!closePlayers({folder, before.found ? before.folder : folder}, progress, error)) return false;
+    if (!closePlayers({folder, before.found ? before.folder : folder}, wanted.closePlayer, progress, error)) return false;
 
     FileTransaction files(folder, !isInside(folder, locations().profile));
     FolderRights rights;
@@ -468,7 +471,7 @@ bool install(const InstallOptions& wanted, std::span<const uint8_t> payload, con
     if (!report(progress, 0.95, L"Finishing", error)) return false;
     for (const std::wstring& file : oldFiles.value_or(Names()))
         if (!contains(newFiles, file) && !files.retire(file, error)) return false;
-    if (!files.placeStaged(error)) return false;
+    if (!files.placeStaged(error, kExe)) return false;     // the old player can still repair this; a new one with the old engine cannot
 
     const std::wstring exe = joinPath(folder, kExe), oldExe = before.found ? joinPath(before.folder, kExe) : exe;
     FileUndo links;
@@ -502,7 +505,7 @@ bool uninstall(const std::wstring& chosen, bool removeSettings, const Progress& 
     const ComScope com;
     const std::wstring folder = fullPath(chosen);
     if (folder.empty() || isBehindForeignLink(folder) || !readManifest(Folder(folder))) { error = notInstalled(chosen); return false; }
-    if (!closePlayers({folder}, progress, error)) return false;
+    if (!closePlayers({folder}, true, progress, error)) return false;
     waitForUninstaller(folder);
 
     wchar_t windows[MAX_PATH];                             // a folder that is the current one cannot be removed
@@ -532,6 +535,18 @@ bool uninstall(const std::wstring& chosen, bool removeSettings, const Progress& 
     report(progress, 1, L"Finishing", error);
     error.clear();
     return true;
+}
+
+bool waitForPlayers(const std::wstring& folder) {
+    for (bool waited = false;; waited = true) {
+        const std::vector<Program> players = runningPrograms({folder}, kExe);
+        const std::vector<HWND> windows = mainWindows(players);
+        if (windows.empty()) return waited;
+        DWORD id = 0;
+        GetWindowThreadProcessId(windows.front(), &id);
+        for (const Program& player : players)
+            if (player.id == id) WaitForSingleObject(player.process.get(), INFINITE);
+    }
 }
 
 bool launch(const std::wstring& folder) {

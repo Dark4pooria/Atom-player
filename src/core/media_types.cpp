@@ -56,6 +56,10 @@ std::wstring_view extensionOf(std::wstring_view path) {
     return dot == name.npos ? std::wstring_view() : name.substr(dot);
 }
 
+bool isSymbolicLink(const WIN32_FIND_DATAW& found) {
+    return (found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && found.dwReserved0 == IO_REPARSE_TAG_SYMLINK;
+}
+
 class Expander {
 public:
     explicit Expander(std::vector<std::wstring>& out) : out_(out) {}
@@ -109,7 +113,7 @@ private:
         if (search == INVALID_HANDLE_VALUE) return entries;
         do {
             const std::wstring_view name = found.cFileName;
-            if (name == L"." || name == L".." || (found.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))) continue;
+            if (name == L"." || name == L".." || (found.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) || isSymbolicLink(found)) continue;
             const bool isFolder = found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY;
             const bool isLink = (found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(found.dwReserved0);
             // "._name" files are what macOS leaves next to the real ones on USB drives.
@@ -135,6 +139,14 @@ std::wstring longPath(const std::wstring& path) {
     if (full.empty()) return path;
     full.resize(GetFullPathNameW(path.c_str(), static_cast<DWORD>(full.size()), full.data(), nullptr));
     return full.starts_with(L"\\\\") ? L"\\\\?\\UNC" + full.substr(1) : L"\\\\?\\" + full;
+}
+
+bool isSymbolicLink(const std::wstring& path) {
+    WIN32_FIND_DATAW found;
+    const HANDLE search = FindFirstFileW(longPath(path).c_str(), &found);
+    if (search == INVALID_HANDLE_VALUE) return false;
+    FindClose(search);
+    return isSymbolicLink(found);
 }
 
 PathKind classify(const std::wstring& path) {

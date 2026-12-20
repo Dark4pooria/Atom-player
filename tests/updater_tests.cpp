@@ -1,5 +1,6 @@
 // The updater against tests/feed_server.py on 127.0.0.1: one genuine update, and many that must be refused.
-// Usage: updater_tests [part of a test name]. Started with /S this program plays the setup and writes down how it was called.
+// Usage: updater_tests [part of a test name] | --check-release <folder with a signed release of this version>
+// Started with /S this program plays the setup and writes down how it was called.
 #include <windows.h>
 #include <winioctl.h>
 
@@ -19,6 +20,7 @@
 #include "core/format.h"
 #include "core/log.h"
 #include "core/settings.h"
+#include "core/update_keys.h"
 #include "engine/http_get.h"
 #include "engine/update_store.h"
 #include "engine/updater.h"
@@ -153,8 +155,13 @@ bool storeHoldsGenuine(Version version) {
     return store && store->openGenuine(version, keys(), never.get());
 }
 
-const std::vector<std::string> kPair = {"AtomPlayer-1.0.1.update", "AtomPlayer-Setup-1.0.1.exe"};
-const std::vector<std::string> kPart = {"AtomPlayer-Setup-1.0.1.exe.part"};
+// Counted from the running version, so that the next release passes these tests too.
+Version later(int patches) { Version v = appVersion(); v.patch += patches; return v; }
+const Version kNextVersion = later(1);
+const std::string kNext = toString(kNextVersion), kAfterNext = toString(later(2)), kFarAhead = toString({appVersion().major + 1, 0, 0});
+
+std::vector<std::string> pairOf(Version version) { return {manifestFileName(version), setupFileName(version)}; }       // as the folder lists it
+const std::vector<std::string> kPair = pairOf(kNextVersion), kPart = {kPair[1] + ".part"};
 
 // ---- what is on offer ----
 
@@ -263,6 +270,7 @@ public:
         return waitUntil([&] { return std::any_of(seen.begin(), seen.end(), [](const UpdateStatus& s) { return !s.message.empty(); }); });
     }
 
+    HWND window() const { return window_; }
     const UpdateStatus& status() const { return updater->status(); }
     fs::path updates() const { return data_ / "updates"; }
     std::vector<std::string> files() const {
@@ -320,7 +328,7 @@ private:
 };
 
 void makeReady(Player& player) {
-    g_feed->publish("1.0.1", stubSetup());
+    g_feed->publish(kNext, stubSetup());
     player.start(g_feed->url());
     CHECK(player.checkAndWait());
     CHECK_EQ(player.status().stage, Stage::Ready);
@@ -344,12 +352,12 @@ bool isAnonymous(const std::string& request) {
 TEST(update_is_found_downloaded_and_started) {
     const Sandbox box;
     Player player(box.data());
-    g_feed->publish("1.0.1", stubSetup());
+    g_feed->publish(kNext, stubSetup());
     player.start(g_feed->url());
     REQUIRE(player.checkAndWait());
     CHECK_EQ(player.status().stage, Stage::Ready);
-    CHECK_EQ(player.status().newVersion, "1.0.1");
-    CHECK_EQ(player.status().message, L"Atom Player 1.0.1 is ready to install.");
+    CHECK_EQ(player.status().newVersion, kNext);
+    CHECK_EQ(player.status().message, L"Atom Player " + fromUtf8(kNext) + L" is ready to install.");
     CHECK(player.files() == kPair);
     CHECK(std::abs(player.settings.lastUpdateCheck - static_cast<int64_t>(std::time(nullptr))) <= 5);
     int withMessage = 0;
@@ -364,8 +372,8 @@ TEST(update_is_found_downloaded_and_started) {
     const auto requests = g_feed->requests();
     REQUIRE(requests.size() == 3);
     CHECK(requests[0].starts_with("/latest?"));
-    CHECK(requests[1].starts_with("/download/v1.0.1/AtomPlayer-1.0.1.update"));
-    CHECK(requests[2].starts_with("/download/v1.0.1/AtomPlayer-Setup-1.0.1.exe"));
+    CHECK(requests[1].starts_with("/download/v" + kNext + "/" + kPair[0]));
+    CHECK(requests[2].starts_with("/download/v" + kNext + "/" + kPair[1]));
     for (const std::string& request : requests) {
         CHECK(isAnonymous(request));
         if (!isAnonymous(request)) std::printf("  %s\n", request.c_str());
@@ -378,18 +386,42 @@ TEST(update_is_found_downloaded_and_started) {
     wchar_t system[MAX_PATH];
     GetSystemDirectoryW(system, MAX_PATH);
     CHECK_EQ(launches[0], "genuine|\"" + toUtf8(setup) + "\" /S /UPDATE /RELAUNCH|" + toUtf8(system));
-    CHECK_EQ(player.settings.failedUpdate, "1.0.1");
+    CHECK_EQ(player.settings.failedUpdate, kNext);
     CHECK_EQ(player.settings.failedUpdateCount, 1);
     CHECK_EQ(loadSettings(settingsFile()).failedUpdateCount, 1);          // already on disk
+}
+
+// A copy that is not the installed one: an update would replace something else.
+TEST(a_copy_that_only_tells_fetches_and_starts_nothing) {
+    const Sandbox box;
+    {
+        Player player(box.data());
+        makeReady(player);                                   // the installed copy has the setup already
+    }
+    Player player(box.data());
+    player.updater = std::make_unique<Updater>();
+    player.updater->onlyTell();
+    player.updater->start(player.window(), kNotify, &player.settings, [&] { player.seen.push_back(player.status()); }, g_feed->url(), keys());
+    REQUIRE(player.checkAndWait());
+    CHECK_EQ(player.status().stage, Stage::Available);
+    CHECK_EQ(player.status().message, L"Atom Player " + fromUtf8(kNext) + L" is available.");
+    const size_t requests = g_feed->requests().size();
+    player.updater->download();
+    player.idle(1000);
+    CHECK_EQ(player.status().stage, Stage::Available);
+    CHECK_EQ(g_feed->requests().size(), requests);
+    CHECK(!player.updater->launchInstaller(true));
+    CHECK(player.files() == kPair);
+    CHECK(box.launches(0).empty());
 }
 
 TEST(start_without_relaunch) {
     const Sandbox box;
     Player player(box.data());
-    player.settings.failedUpdate = "1.0.9";                  // another version's failures do not count
+    player.settings.failedUpdate = toString(later(9));                 // another version's failures do not count
     player.settings.failedUpdateCount = 2;
     CHECK(!Updater().launchInstaller(false));
-    g_feed->publish("1.0.1", stubSetup());
+    g_feed->publish(kNext, stubSetup());
     player.start(g_feed->url());
     CHECK(!player.updater->launchInstaller(false));          // nothing ready yet
     REQUIRE(player.checkAndWait());
@@ -405,8 +437,8 @@ TEST(nothing_newer) {
     const std::map<std::string, std::function<void()>> feeds = {
         {"no release at all (404)", [] {}},
         {"this version", [&] { g_feed->publish(current, setup); }},
-        {"an older version", [&] { g_feed->publish("0.9.9", setup); }},
-        {"a setup that is not signed yet", [&] { g_feed->put("AtomPlayer-Setup-1.0.1.exe", setup); }},
+        {"an older version", [&] { g_feed->publish("0.0.1", setup); }},
+        {"a setup that is not signed yet", [&] { g_feed->put(kPair[1], setup); }},
     };
     for (const auto& [name, prepare] : feeds) {
         const Sandbox box;
@@ -425,11 +457,11 @@ TEST(without_automatic_updates_it_waits_for_a_click) {
     const Sandbox box;
     Player player(box.data());
     player.settings.autoUpdate = false;
-    g_feed->publish("1.0.1", plainSetup());
+    g_feed->publish(kNext, plainSetup());
     player.start(g_feed->url());
     REQUIRE(player.checkAndWait());
     CHECK_EQ(player.status().stage, Stage::Available);
-    CHECK_EQ(player.status().message, L"Atom Player 1.0.1 is available.");
+    CHECK_EQ(player.status().message, L"Atom Player " + fromUtf8(kNext) + L" is available.");
     player.idle(300);
     CHECK_EQ(g_feed->requestsFor(".exe"), 0);
     CHECK(player.files().empty());
@@ -443,12 +475,12 @@ TEST(without_automatic_updates_it_waits_for_a_click) {
 TEST(download_tries_again_after_a_failure) {
     const Sandbox box;
     Player player(box.data());
-    g_feed->publish("1.0.1", plainSetup(5'000'000));
-    g_feed->put("AtomPlayer-1.0.1.update", "not yet uploaded");
+    g_feed->publish(kNext, plainSetup(5'000'000));
+    g_feed->put(kPair[0], "not yet uploaded");
     player.start(g_feed->url());
     REQUIRE(player.checkAndWait());
     CHECK_EQ(player.status().stage, Stage::Failed);
-    g_feed->publish("1.0.1", plainSetup(5'000'000));
+    g_feed->publish(kNext, plainSetup(5'000'000));
     player.seen.clear();
     for (int click = 0; click < 3; ++click) player.updater->download();      // an impatient user
     CHECK(player.waitFor({Stage::Downloading}));
@@ -463,7 +495,7 @@ TEST(redirects_like_github) {
     for (const char* faults : {"feed=hops-5", "manifest=hops-5", "setup=hops-5"}) {
         const Sandbox box;
         Player player(box.data());
-        g_feed->publish("1.0.1", plainSetup());
+        g_feed->publish(kNext, plainSetup());
         player.start(g_feed->url(faults));
         REQUIRE(player.checkAndWait());
         CHECK_EQ(player.status().stage, Stage::Ready);
@@ -481,25 +513,25 @@ TEST(refusals) {
         g_feed->put("AtomPlayer-Setup-" + version + ".exe", setupBytes);
         g_feed->put("AtomPlayer-" + version + ".update", manifest);
     };
-    const auto genuine = [&] { g_feed->publish("1.0.1", setup); };
+    const auto genuine = [&] { g_feed->publish(kNext, setup); };
     const Refusal all[] = {
         {"one changed byte in the setup", "", "damaged", true, [&] {
             std::string changed = setup;
             changed[setup.size() / 2] ^= 1;
-            put("1.0.1", changed, manifestFor("1.0.1", setup)); }},
+            put(kNext, changed, manifestFor(kNext, setup)); }},
         {"another setup, manifest edited to match", "", "not-genuine", false, [&] {
-            std::string manifest = manifestFor("1.0.1", setup);
+            std::string manifest = manifestFor(kNext, setup);
             manifest.replace(manifest.find("sha256=") + 7, 64, hashOf(other));
-            put("1.0.1", other, manifest); }},
+            put(kNext, other, manifest); }},
         {"a manifest signed by another key", "", "not-genuine", false, [&] {
             const test::SigningKey stranger;
-            put("1.0.1", other, manifestFor("1.0.1", other, stranger)); }},
-        {"an unsigned manifest", "", "not-genuine", false, [&] { put("1.0.1", other, test::manifestText("1.0.1", other.size(), hashOf(other))); }},
-        {"an old genuine pair under a newer tag", "", "not-genuine", false, [&] { put("9.0.0", setup, manifestFor("1.0.1", setup)); }},
-        {"this very version under a newer tag", "", "not-genuine", false, [&] { put("9.0.0", setup, manifestFor(toString(appVersion()), setup)); }},
-        {"a newer genuine pair under an older tag", "", "not-genuine", false, [&] { put("1.0.1", setup, manifestFor("1.0.2", setup)); }},
+            put(kNext, other, manifestFor(kNext, other, stranger)); }},
+        {"an unsigned manifest", "", "not-genuine", false, [&] { put(kNext, other, test::manifestText(kNext, other.size(), hashOf(other))); }},
+        {"an old genuine pair under a newer tag", "", "not-genuine", false, [&] { put(kFarAhead, setup, manifestFor(kNext, setup)); }},
+        {"this very version under a newer tag", "", "not-genuine", false, [&] { put(kFarAhead, setup, manifestFor(toString(appVersion()), setup)); }},
+        {"a newer genuine pair under an older tag", "", "not-genuine", false, [&] { put(kNext, setup, manifestFor(kAfterNext, setup)); }},
         {"GitHub names another size", "size=1234", "not-genuine", false, genuine},
-        {"a setup longer than signed", "", "not-genuine", false, [&] { put("1.0.1", setup + "more", manifestFor("1.0.1", setup)); }},
+        {"a setup longer than signed", "", "not-genuine", false, [&] { put(kNext, setup + "more", manifestFor(kNext, setup)); }},
         {"more bytes than announced", "setup=larger", "damaged", true, genuine},
         {"a transfer that breaks off", "setup=truncate", "offline", true, genuine},
         {"a setup that never ends", "setup=endless", "damaged", true, genuine},
@@ -548,14 +580,14 @@ TEST(refusals) {
 
 TEST(transfers_have_a_time_limit) {
     const Sandbox box;
-    g_feed->publish("1.0.1", plainSetup(20'000'000));
+    g_feed->publish(kNext, plainSetup(20'000'000));
     const update::Handle never(CreateEventW(nullptr, TRUE, FALSE, nullptr));
     const update::HttpClient client(never.get(), true);
     for (const char* fault : {"silent", "slow"}) {           // nothing at all, or just enough to look alive
         const std::string url = toUtf8(g_feed->url());
         std::string body;
         const double before = log::nowMs();
-        CHECK_EQ(client.get(url.substr(0, url.find("latest")) + "AtomPlayer-Setup-1.0.1.exe?fault=" + fault, 20'000'000, 1, body), update::Fetch::Unreachable);
+        CHECK_EQ(client.get(url.substr(0, url.find("latest")) + kPair[1] + "?fault=" + fault, 20'000'000, 1, body), update::Fetch::Unreachable);
         CHECK_NEAR(log::nowMs() - before, 1000, 300);
         CHECK(body.size() < 20'000'000);
     }
@@ -577,7 +609,7 @@ TEST(only_a_loopback_test_feed) {
 TEST(built_in_keys_refuse_updates_made_here) {
     const Sandbox box;
     Player player(box.data());
-    g_feed->publish("1.0.1", plainSetup());
+    g_feed->publish(kNext, plainSetup());
     player.start(g_feed->url(), {});
     REQUIRE(player.checkAndWait());
     CHECK_EQ(player.reason(), "not-genuine");
@@ -591,7 +623,7 @@ TEST(closing_is_quick_at_any_moment) {
     for (const auto& [faults, request] : moments) {
         const Sandbox box;
         Player player(box.data());
-        g_feed->publish("1.0.1", plainSetup(20'000'000));
+        g_feed->publish(kNext, plainSetup(20'000'000));
         player.start(g_feed->url(faults));
         player.updater->checkNow();
         CHECK(player.waitUntil([&] { return g_feed->requestsFor(request) > 0; }));
@@ -610,7 +642,7 @@ TEST(closing_while_a_stored_setup_is_verified) {
     Player player(box.data());
     const std::string setup = plainSetup(150'000'000);
     fs::create_directories(player.updates());
-    writeFile(player.updates() / kPair[0], manifestFor("1.0.1", setup));
+    writeFile(player.updates() / kPair[0], manifestFor(kNext, setup));
     writeFile(player.updates() / kPair[1], setup);
     for (const DWORD moment : {0, 20, 60}) {
         player.start(g_feed->url("feed=silent"));
@@ -622,7 +654,7 @@ TEST(closing_while_a_stored_setup_is_verified) {
         CHECK(player.files() == kPair);                      // an interrupted look proves nothing and deletes nothing
     }
     const double before = log::nowMs();
-    CHECK(storeHoldsGenuine({1, 0, 1}));
+    CHECK(storeHoldsGenuine(kNextVersion));
     std::printf("  verifying 150 MB took %.0f ms\n", log::nowMs() - before);
 }
 
@@ -633,10 +665,10 @@ TEST(setup_swapped_on_disk) {
     const test::SigningKey stranger;
     const std::map<std::string, std::function<void(const fs::path& setup, const fs::path& manifest)>> attacks = {
         {"setup replaced", [&](auto& setup, auto&) { writeFile(setup, evil); }},
-        {"setup and manifest replaced", [&](auto& setup, auto& manifest) { writeFile(setup, evil); writeFile(manifest, manifestFor("1.0.1", evil, stranger)); }},
+        {"setup and manifest replaced", [&](auto& setup, auto& manifest) { writeFile(setup, evil); writeFile(manifest, manifestFor(kNext, evil, stranger)); }},
         {"one byte added", [&](auto& setup, auto&) { writeFile(setup, genuine + "x"); }},
         {"cut short", [&](auto& setup, auto&) { writeFile(setup, genuine.substr(0, 1000)); }},
-        {"genuine manifest of another version", [&](auto&, auto& manifest) { writeFile(manifest, manifestFor("1.0.2", genuine)); }},
+        {"genuine manifest of another version", [&](auto&, auto& manifest) { writeFile(manifest, manifestFor(kAfterNext, genuine)); }},
         {"genuine manifest of the running version", [&](auto&, auto& manifest) { writeFile(manifest, manifestFor(toString(appVersion()), genuine)); }},
         {"huge manifest", [&](auto&, auto& manifest) { writeFile(manifest, std::string(5'000'000, 'a')); }},
         {"manifest gone", [&](auto&, auto& manifest) { fs::remove(manifest); }},
@@ -659,7 +691,7 @@ TEST(setup_swapped_on_disk) {
         REQUIRE(player.checkAndWait());                      // "Check for updates" puts it right
         if (name == "setup is a folder") continue;           // that takes more than an updater
         CHECK_EQ(player.status().stage, Stage::Ready);
-        CHECK(storeHoldsGenuine({1, 0, 1}));
+        CHECK(storeHoldsGenuine(kNextVersion));
     }
 }
 
@@ -668,14 +700,14 @@ TEST(setup_that_is_a_link) {
     const Sandbox box;
     Player player(box.data());
     makeReady(player);
-    CHECK(storeHoldsGenuine({1, 0, 1}));
+    CHECK(storeHoldsGenuine(kNextVersion));
     {
         const update::Handle file(CreateFileW((player.updates() / kPair[1]).c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
         REPARSE_GUID_DATA_BUFFER link{.ReparseTag = 0x42, .ReparseDataLength = 1, .ReparseGuid = {0x8a1c4e2b, 0x1111, 0x4222, {1, 2, 3, 4, 5, 6, 7, 8}}};
         DWORD returned = 0;
         CHECK(DeviceIoControl(file.get(), FSCTL_SET_REPARSE_POINT, &link, REPARSE_GUID_DATA_BUFFER_HEADER_SIZE + 1, nullptr, 0, &returned, nullptr));
     }
-    CHECK(!storeHoldsGenuine({1, 0, 1}));                    // although the bytes are still the genuine ones
+    CHECK(!storeHoldsGenuine(kNextVersion));                    // although the bytes are still the genuine ones
     CHECK(!player.updater->launchInstaller(true));
     CHECK(box.launches(0).empty());
 }
@@ -687,7 +719,7 @@ TEST(setup_swapped_during_the_start) {
     size_t started = 0, refused = 0;
     for (int round = 0; round < 24; ++round) {
         Player player(box.data());
-        g_feed->publish("1.0.1", genuine);
+        g_feed->publish(kNext, genuine);
         player.start(g_feed->url());
         REQUIRE(player.checkAndWait());
         CHECK_EQ(player.status().stage, Stage::Ready);
@@ -716,7 +748,7 @@ TEST(updates_folder_replaced_by_a_junction) {
     {
         Player player(box.data());                           // before the download
         makeJunction(player.updates(), target);
-        g_feed->publish("1.0.1", plainSetup());
+        g_feed->publish(kNext, plainSetup());
         player.start(g_feed->url());
         REQUIRE(player.checkAndWait());
         CHECK_EQ(player.status().stage, Stage::Failed);
@@ -748,7 +780,7 @@ TEST(updates_folder_replaced_by_a_junction) {
 TEST(updates_folder_is_held_while_in_use) {
     const Sandbox box;
     Player player(box.data());
-    g_feed->publish("1.0.1", plainSetup(20'000'000));
+    g_feed->publish(kNext, plainSetup(20'000'000));
     player.start(g_feed->url("setup=slow"));
     player.updater->checkNow();
     CHECK(player.waitUntil([&] { return player.status().progress > 0; }));
@@ -770,14 +802,14 @@ TEST(stored_setup_is_offered_again_after_a_restart) {
     Player player(box.data());
     makeReady(player);
     player.close();
-    writeFile(player.updates() / "AtomPlayer-Setup-1.0.0.exe", "old");
-    writeFile(player.updates() / "AtomPlayer-Setup-1.0.3.exe.part", "half");
-    writeFile(player.updates() / "AtomPlayer-9.9.9.update", "nonsense");
+    writeFile(player.updates() / setupFileName(appVersion()), "old");
+    writeFile(player.updates() / (setupFileName(later(3)) + ".part"), "half");
+    writeFile(player.updates() / ("AtomPlayer-" + kFarAhead + ".update"), "nonsense");
     writeFile(player.updates() / "notes.txt", "not ours");
     const size_t requests = g_feed->requests().size();
     player.start(g_feed->url());
     REQUIRE(player.waitFor({Stage::Ready}, 6000));
-    CHECK_EQ(player.status().newVersion, "1.0.1");
+    CHECK_EQ(player.status().newVersion, kNext);
     CHECK(player.status().message.empty());                  // nobody asked
     CHECK_EQ(g_feed->requests().size(), requests);           // and the network was not needed
     CHECK(player.files() == (std::vector<std::string>{kPair[0], kPair[1], "notes.txt"}));
@@ -843,7 +875,7 @@ TEST(setup_that_failed_twice) {
     fs::remove(player.updates() / kPair[1]);                 // the click still leads somewhere
     player.updater->download();
     CHECK(player.waitFor({Stage::Ready}, 5000));
-    CHECK(storeHoldsGenuine({1, 0, 1}));
+    CHECK(storeHoldsGenuine(kNextVersion));
 }
 
 TEST(newer_and_withdrawn_releases) {
@@ -851,12 +883,12 @@ TEST(newer_and_withdrawn_releases) {
     Player player(box.data());
     makeReady(player);
     player.close();
-    g_feed->publish("1.0.2", plainSetup());
+    g_feed->publish(kAfterNext, plainSetup());
     player.start(g_feed->url("setup=truncate"));             // the newer one cannot be had: the stored one stays
     REQUIRE(player.waitFor({Stage::Ready}, 6000));
     REQUIRE(player.checkAndWait());
     CHECK_EQ(player.status().stage, Stage::Ready);
-    CHECK_EQ(player.status().newVersion, "1.0.1");
+    CHECK_EQ(player.status().newVersion, kNext);
     CHECK_EQ(player.status().message, L"Could not reach GitHub. Check your internet connection and try again.");
     CHECK(player.files() == kPair);
 
@@ -865,8 +897,8 @@ TEST(newer_and_withdrawn_releases) {
     REQUIRE(player.waitFor({Stage::Ready}, 6000));
     REQUIRE(player.checkAndWait());
     CHECK_EQ(player.status().stage, Stage::Ready);
-    CHECK_EQ(player.status().newVersion, "1.0.2");
-    CHECK(player.files() == (std::vector<std::string>{"AtomPlayer-1.0.2.update", "AtomPlayer-Setup-1.0.2.exe"}));
+    CHECK_EQ(player.status().newVersion, kAfterNext);
+    CHECK(player.files() == pairOf(later(2)));
 
     g_feed->clear();                                         // taken back by the publisher
     REQUIRE(player.checkAndWait());
@@ -917,7 +949,7 @@ int actAsPlayer(int argc, wchar_t** argv) {
 
 TEST(killed_in_the_middle) {
     const Sandbox box;
-    g_feed->publish("1.0.1", plainSetup(8'000'000));
+    g_feed->publish(kNext, plainSetup(8'000'000));
     Player player(box.data());
     {
         ChildProcess other(playerCommand(g_feed->url("setup=slow"), box.data(), "ask"));
@@ -945,7 +977,7 @@ TEST(killed_in_the_middle) {
         std::string left;
         for (const std::string& file : player.files()) left += file + " ";
         ++leftovers[left.empty() ? "nothing" : left];
-        CHECK(storeHoldsGenuine({1, 0, 1}) || !fs::exists(player.updates() / kPair[1]));     // under its final name a setup is always whole
+        CHECK(storeHoldsGenuine(kNextVersion) || !fs::exists(player.updates() / kPair[1]));     // under its final name a setup is always whole
     }
     for (const auto& [files, count] : leftovers) std::printf("  %2d x left %s\n", count, files.c_str());
 
@@ -962,7 +994,7 @@ TEST(automatic_checks) {
         std::printf("  skipped: on battery there are no automatic checks\n");
         return;
     }
-    struct Scenario { const char* name; const char* options; const char* faults; const char* result; int feedRequests; };
+    struct Scenario { const char* name; std::string options; const char* faults; const char* result; int feedRequests; };
     const Scenario all[] = {
         {"first", "", "", "ready checked files=2", 1},
         {"too-early", "seconds=18", "", "idle files=0", 0},
@@ -970,15 +1002,15 @@ TEST(automatic_checks) {
         {"checked-yesterday", "checked-ago=90000", "", "ready checked files=2", 1},
         {"clock-set-back", "checked-ago=-9000000", "", "ready checked files=2", 1},
         {"updates-off", "auto=0", "", "available checked files=0", 1},
-        {"failed-twice", "failed=1.0.1", "", "available checked files=0", 1},
-        {"another-failed-twice", "failed=1.0.5", "", "ready checked files=2", 1},
+        {"failed-twice", "failed=" + kNext, "", "available checked files=0", 1},
+        {"another-failed-twice", "failed=" + toString(later(5)), "", "ready checked files=2", 1},
         {"server-trouble", "", "&feed=500", "idle checked files=0", 1},
         {"forged", "", "&manifest=garbage", "idle checked files=0", 1},
         {"broken-download", "", "&setup=truncate", "idle checked files=0", 1},
         {"no-network", "", nullptr, "idle files=0", 0},
     };
     const Sandbox box;
-    g_feed->publish("1.0.1", plainSetup());
+    g_feed->publish(kNext, plainSetup());
     std::vector<std::unique_ptr<ChildProcess>> players;
     for (const Scenario& scenario : all) {
         const std::wstring feed = scenario.faults ? g_feed->url("run=" + std::string(scenario.name) + "." + scenario.faults) : L"http://127.0.0.1:9/latest";
@@ -994,8 +1026,18 @@ TEST(automatic_checks) {
     }
 }
 
+// Do the built-in keys vouch for this release, as installed players will ask? publish.ps1 does not release it otherwise.
+int checkRelease(const fs::path& folder) {
+    const std::string setup = readFile(folder / setupFileName(appVersion()));
+    const auto manifest = verifyManifest(readFile(folder / manifestFileName(appVersion())), kUpdateKeys);
+    const bool good = manifest && manifest->version == appVersion() && manifest->size == setup.size() && manifest->sha256 == hashOf(setup);
+    std::printf("%s: players %s this release\n", setupFileName(appVersion()).c_str(), good ? "accept" : "REFUSE");
+    return good ? 0 : 1;
+}
+
 int wmain(int argc, wchar_t** argv) {
     const std::wstring_view first = argc > 1 ? argv[1] : L"";
+    if (first == L"--check-release" && argc == 3) return checkRelease(argv[2]);
     if (first == L"/S") return actAsSetup();
     if (first == L"--player" && argc >= 5) return actAsPlayer(argc, argv);
     Feed feed;

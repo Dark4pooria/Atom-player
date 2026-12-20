@@ -8,6 +8,7 @@
 #include "app/library_sidebar.h"
 #include "app/path_bar.h"
 #include "app/user_folders.h"
+#include "core/format.h"
 #include "core/media_types.h"
 
 namespace atom {
@@ -19,14 +20,6 @@ constexpr float kColumnsHeight = 20, kSearchHeight = 19, kSearchWidth = 160, kSc
 constexpr int kSlowReadMs = 300;
 
 std::wstring join(const std::wstring& folder, const std::wstring& name) { return folder.ends_with(L'\\') ? folder + name : folder + L'\\' + name; }
-
-class SearchBox : public SearchField {
-public:
-    explicit SearchBox(const Widget& library) : library_(library) {}
-    void onTimer() override { library_.visible() ? SearchField::onTimer() : setFocused(false); }   // no caret blinks unseen
-private:
-    const Widget& library_;
-};
 
 class List : public ListView {
 public:
@@ -59,7 +52,7 @@ struct LibraryView::Impl {
         sidebar->onPreviewClick = [this] { if (view.onPreviewClick) view.onPreviewClick(); };
         path = view.emplace<PathBar>();
         path->onOpen = [this](size_t depth) { goUpTo(depth); };
-        search = view.emplace<SearchBox>(view);
+        search = view.emplace<SearchField>();
         search->onChange = [this](const std::wstring&) { filterChanged(); };
         dropArea = view.emplace<DropArea>([this] { runCommand(Cmd::OpenFiles, app, host); });
         notice = view.emplace<LibraryNotice>();
@@ -77,7 +70,7 @@ struct LibraryView::Impl {
     LibraryView& view;
     App& app;
     CommandHost& host;
-    LibrarySidebar* sidebar; PathBar* path; SearchBox* search; DropArea* dropArea; LibraryNotice* notice; List* list;
+    LibrarySidebar* sidebar; PathBar* path; SearchField* search; DropArea* dropArea; LibraryNotice* notice; List* list;
 
     PlaylistRows playlist;
     std::vector<uint32_t> playlistIds;                                // of the rows on show, to keep the selection on its files
@@ -132,7 +125,7 @@ struct LibraryView::Impl {
         leaveSearch();
         std::vector<std::wstring> names{sectionName(section)}, trail{root};
         for (const std::wstring& name : below) {
-            names.push_back(name);
+            names.push_back(displayName(name));
             trail.push_back(join(trail.back(), name));
         }
         path->setPath(std::move(names));
@@ -218,6 +211,7 @@ struct LibraryView::Impl {
         }
         const FolderEntry& entry = folder.listing.entries[folder.source(row)];
         if (entry.kind == FolderEntry::Kind::Folder) {
+            if (reading) return;                                      // these are still the rows of the last folder
             below.push_back(entry.name);
             return openFolder();
         }
@@ -245,7 +239,7 @@ struct LibraryView::Impl {
     std::wstring describe(size_t row) {
         const LibraryRows& shown = rows();
         if (std::wstring problem = shown.problem(shown.source(row)); !problem.empty()) return problem;
-        const std::wstring& name = shown.name(shown.source(row));
+        const std::wstring name = displayName(shown.name(shown.source(row)));
         return measureText(name, TextStyle::Body) > nameColumn(list->bounds()).w ? name : L"";
     }
 
@@ -356,6 +350,11 @@ void LibraryView::refresh(uint32_t changes) {
 }
 
 void LibraryView::focusSearch() { impl_->search->setFocused(true); }
+bool LibraryView::typing() const { return impl_->search->focused(); }
+void LibraryView::stopTyping() {
+    impl_->searchWasFocused = false;
+    impl_->leaveSearchField();
+}
 bool LibraryView::onChar(wchar_t c) { return impl_->search->onChar(c); }
 
 bool LibraryView::onKey(WPARAM vk, bool ctrl, bool shift) {

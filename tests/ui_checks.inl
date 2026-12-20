@@ -165,8 +165,8 @@ TEST(slider_snaps_resets_and_wheels) {
     slider->setValue(40);
     pad.wheel({100, 20}, 120);
     CHECK_EQ(seen, 45.0);
-    pad.wheel({100, 20}, -30);
-    CHECK_EQ(seen, 43.75);                        // touchpads send parts of a notch
+    for (int i = 0; i < 4; ++i) pad.wheel({100, 20}, -30);
+    CHECK_EQ(seen, 40.0);                         // touchpads send parts of a notch
     pad.doubleClick({15 + 30, 20});
     CHECK_EQ(seen, 100.0);
     auto* vertical = pad.root().emplace<Slider>(-20, 20, 0, 1, true);
@@ -174,6 +174,30 @@ TEST(slider_snaps_resets_and_wheels) {
     vertical->onChange = [&](double v) { seen = v; };
     pad.click({313, 12});
     CHECK_EQ(seen, 20.0);
+}
+
+TEST(slow_scrolling_adds_up_for_whole_numbers) {
+    Pad pad;
+    auto* slider = pad.root().emplace<Slider>(-100, 100, 0, 1);
+    slider->setBounds({10, 10, 210, 22});
+    int changes = 0, value = 0;
+    slider->onChange = [&](double v) {            // as in the effects panel: the program knows whole numbers and answers at once
+        ++changes;
+        value = std::lround(v);
+        slider->setValue(value);
+    };
+    for (int i = 0; i < 10; ++i) pad.wheel({100, 20}, 12);
+    CHECK_EQ(value, 1);
+    CHECK_EQ(changes, 1);
+    for (int i = 0; i < 20; ++i) pad.wheel({100, 20}, -12);
+    CHECK_EQ(value, -1);
+    pad.move({100, 20});
+    for (int i = 0; i < 9; ++i) pad.wheel({100, 20}, 12);
+    pad.move({300, 200});                         // the rest does not wait for the next visit
+    pad.wheel({100, 20}, 12);
+    CHECK_EQ(value, -1);
+    pad.wheel({100, 20}, 120);
+    CHECK_EQ(value, 0);
 }
 
 TEST(list_selects_like_windows) {
@@ -229,6 +253,31 @@ TEST(list_selects_like_windows) {
     CHECK_EQ(list->onKey(VK_DOWN, false, false), false);          // so that Down can change the volume
     pad.click(row(1));
     CHECK(list->selection().empty());
+}
+
+TEST(a_pressed_row_that_is_gone_is_forgotten) {
+    Pad pad;
+    Tracks tracks;
+    tracks.rows = 10;
+    auto* list = pad.root().emplace<ListView>();
+    list->setBounds({0, 0, 300, 240});
+    list->model = &tracks;
+    list->modelChanged();
+    list->setSelection({0, 1, 2, 3, 4, 5, 6, 7, 8, 9});
+    std::optional<size_t> activated;
+    list->onActivate = [&](size_t row) { activated = row; };
+    const Point last{50, 24 * 9 + 12};
+    pad.move(last);
+    pad.down(last);                               // in a multi-selection the release decides
+    tracks.rows = 3;
+    list->modelChanged();
+    pad.up(last);
+    list->onKey(VK_RETURN, false, false);
+    CHECK(!activated || *activated < 3);
+    pad.down({50, 12});
+    list->setSelection({2});                      // chosen by the program in the meantime
+    pad.up({50, 12});
+    CHECK(list->selection() == Rows({2}));
 }
 
 TEST(list_reorders_by_dragging) {
@@ -320,6 +369,16 @@ TEST(search_field_edits) {
     CHECK(field->text().empty());
 }
 
+TEST(search_field_has_a_limit) {
+    Pad pad;
+    auto* field = pad.root().emplace<SearchField>();
+    field->setBounds({10, 10, 160, 20});
+    field->setFocused(true);
+    for (int i = 0; i < 2000; ++i) field->onChar(L'x');
+    CHECK(field->text().size() <= 256);           // every repaint measures all of it
+    CHECK(field->text().size() > 100);
+}
+
 TEST(tabs_select) {
     Pad pad;
     auto* tabs = pad.root().emplace<Tabs>(std::vector<std::wstring>{L"One", L"Two", L"Three"});
@@ -371,6 +430,41 @@ TEST(hover_follows_the_pointer) {
     SendMessageW(pad.hwnd(), WM_MOUSELEAVE, 0, 0);
     CHECK(a->log == "el");
     CHECK(b->log == "el");
+}
+
+struct Later : Widget {                           // does something while a menu is open
+    std::function<void()> task;
+    void in(int ms) { startTimer(ms); }
+    void onTimer() override { stopTimer(); task(); }
+};
+
+TEST(a_dropdown_drops_a_choice_from_old_lines) {
+    Pad pad;
+    auto* box = pad.root().emplace<Dropdown>();
+    box->setBounds({10, 10, 160, 22});
+    box->setItems({L"Off", L"English", L"Deutsch", L"Fran\u00E7ais", L"Espa\u00F1ol"}, 1);
+    std::vector<int> chosen;
+    box->onSelect = [&](int i) { chosen.push_back(i); };
+    auto* later = pad.root().emplace<Later>();
+    const auto press = [&](const std::vector<WPARAM>& keys) { for (const WPARAM vk : keys) PostMessageW(pad.hwnd(), WM_KEYDOWN, vk, 0); };
+    later->task = [&] {                           // the next file of the playlist starts
+        box->setItems({L"Off"}, -1);
+        press({VK_END, VK_RETURN, VK_ESCAPE});
+    };
+    later->in(30);
+    pad.down({50, 20});
+    CHECK(chosen.empty());
+    CHECK_EQ(box->selected(), -1);
+    pump(0);
+    later->task = [&] {                           // news without other lines
+        box->setItems({L"Off", L"English"}, 0);
+        press({VK_END, VK_RETURN});
+    };
+    box->setItems({L"Off", L"English"}, 0);
+    later->in(30);
+    pad.down({50, 20});
+    CHECK(chosen == std::vector<int>({1}));
+    CHECK_EQ(menuOpen(), false);
 }
 
 TEST(menu_keyboard) {
@@ -505,6 +599,43 @@ TEST(windows_survive_device_loss_resizing_and_hiding) {
     ShowWindow(window.hwnd(), SW_SHOWNOACTIVATE);
     pump(50);
     CHECK(green(350, 230));
+}
+
+// Only the one function that a window needs when it has no buffers. The device has been removed, but nothing has said so yet.
+struct LostFactory : Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IDXGIFactory2> {
+    STDMETHOD(CreateSwapChainForComposition)(IUnknown*, const DXGI_SWAP_CHAIN_DESC1*, IDXGIOutput*, IDXGISwapChain1**) override { return DXGI_ERROR_DEVICE_REMOVED; }
+    STDMETHOD(SetPrivateData)(REFGUID, UINT, const void*) override { return E_NOTIMPL; }
+    STDMETHOD(SetPrivateDataInterface)(REFGUID, const IUnknown*) override { return E_NOTIMPL; }
+    STDMETHOD(GetPrivateData)(REFGUID, UINT*, void*) override { return E_NOTIMPL; }
+    STDMETHOD(GetParent)(REFIID, void**) override { return E_NOTIMPL; }
+    STDMETHOD(EnumAdapters)(UINT, IDXGIAdapter**) override { return E_NOTIMPL; }
+    STDMETHOD(MakeWindowAssociation)(HWND, UINT) override { return E_NOTIMPL; }
+    STDMETHOD(GetWindowAssociation)(HWND*) override { return E_NOTIMPL; }
+    STDMETHOD(CreateSwapChain)(IUnknown*, DXGI_SWAP_CHAIN_DESC*, IDXGISwapChain**) override { return E_NOTIMPL; }
+    STDMETHOD(CreateSoftwareAdapter)(HMODULE, IDXGIAdapter**) override { return E_NOTIMPL; }
+    STDMETHOD(EnumAdapters1)(UINT, IDXGIAdapter1**) override { return E_NOTIMPL; }
+    STDMETHOD_(BOOL, IsCurrent)() override { return FALSE; }
+    STDMETHOD_(BOOL, IsWindowedStereoEnabled)() override { return FALSE; }
+    STDMETHOD(CreateSwapChainForHwnd)(IUnknown*, HWND, const DXGI_SWAP_CHAIN_DESC1*, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC*, IDXGIOutput*, IDXGISwapChain1**) override { return E_NOTIMPL; }
+    STDMETHOD(CreateSwapChainForCoreWindow)(IUnknown*, IUnknown*, const DXGI_SWAP_CHAIN_DESC1*, IDXGIOutput*, IDXGISwapChain1**) override { return E_NOTIMPL; }
+    STDMETHOD(GetSharedResourceAdapterLuid)(HANDLE, LUID*) override { return E_NOTIMPL; }
+    STDMETHOD(RegisterStereoStatusWindow)(HWND, UINT, DWORD*) override { return E_NOTIMPL; }
+    STDMETHOD(RegisterStereoStatusEvent)(HANDLE, DWORD*) override { return E_NOTIMPL; }
+    STDMETHOD_(void, UnregisterStereoStatus)(DWORD) override {}
+    STDMETHOD(RegisterOcclusionStatusWindow)(HWND, UINT, DWORD*) override { return E_NOTIMPL; }
+    STDMETHOD(RegisterOcclusionStatusEvent)(HANDLE, DWORD*) override { return E_NOTIMPL; }
+    STDMETHOD_(void, UnregisterOcclusionStatus)(DWORD) override {}
+};
+
+TEST(a_device_lost_between_paints_is_replaced) {
+    struct Green : Window { void onPaint(Painter& p, Size s) override { p.fill({0, 0, s.w, s.h}, rgb(0x00A000)); } } window;
+    REQUIRE(window.create({.exStyle = WS_EX_TOOLWINDOW, .bounds = {40, 40, 200, 160}, .activates = false}));
+    const unsigned generation = devices()->generation;
+    devices()->factory = Microsoft::WRL::Make<LostFactory>();     // the first paint needs buffers, as after minimising or for a new menu
+    ShowWindow(window.hwnd(), SW_SHOWNOACTIVATE);
+    pump(80);
+    CHECK_EQ(devices()->generation, generation + 1);
+    CHECK_EQ(capture(window.hwnd()).at(5, 5), 0x00A000u);
 }
 
 TEST(a_fade_neither_repaints_nor_jumps) {

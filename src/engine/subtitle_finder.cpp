@@ -50,6 +50,11 @@ bool isSubtitle(const std::wstring& name, const std::vector<std::wstring>& all) 
     return !same(extension, L".sub") || std::ranges::none_of(all, isIndex);             // the engine reads the two together
 }
 
+bool leadsElsewhere(const std::wstring& path) {
+    const FileName parts = split(path);
+    return isSymbolicLink(path) || (same(parts.extension, L".idx") && isSymbolicLink(std::wstring(parts.stem) + L".sub"));
+}
+
 std::wstring languageText(std::wstring_view language, LCTYPE what) {
     wchar_t text[LOCALE_NAME_MAX_LENGTH];
     return GetLocaleInfoEx(std::wstring(language).c_str(), what, text, LOCALE_NAME_MAX_LENGTH) ? text : L"";
@@ -91,13 +96,15 @@ std::vector<FoundSubtitle> findSubtitles(const std::wstring& film, std::wstring_
         if (const FileName parts = split(file); isMediaExtension(parts.extension) && parts.stem.size() > stem.size()) otherFilms.push_back(parts.stem);
 
     std::vector<FoundSubtitle> subtitles;
-    for (const wchar_t* place : {L"", L"Subs\\", L"Subtitles\\"}) {
-        const std::vector<std::wstring> files = *place ? filesStartingWith(folder + place + stem) : beside;
+    for (const wchar_t* place : {L"", L"Subs", L"Subtitles"}) {
+        if (*place && isSymbolicLink(folder + place)) continue;
+        const std::wstring in = *place ? folder + place + L"\\" : folder;
+        const std::vector<std::wstring> files = *place ? filesStartingWith(in + stem) : beside;
         for (const std::wstring& file : files) {
             const std::wstring_view found = split(file).stem;
-            if (subtitles.size() == kMaxFiles || !belongs(found, stem) || !isSubtitle(file, files)) continue;
+            if (subtitles.size() == kMaxFiles || !belongs(found, stem) || !isSubtitle(file, files) || leadsElsewhere(in + file)) continue;
             if (std::ranges::any_of(otherFilms, [&](std::wstring_view other) { return belongs(found, other); })) continue;
-            subtitles.push_back({folder + place + file, subtitleRank(found.substr(stem.size()), language)});
+            subtitles.push_back({in + file, subtitleRank(found.substr(stem.size()), language)});
         }
     }
     return subtitles;

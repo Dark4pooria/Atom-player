@@ -29,6 +29,7 @@ struct PlayerState {
     bool hasVideo = false;      // a real video track is shown (cover art counts as false)
     double position = 0;
     double duration = -1;       // -1 = unknown
+    bool seekable = true;       // false: a bare stream of pictures without any times. It only plays from start to end.
     int videoWidth = 0, videoHeight = 0;   // display size after aspect, crop and rotation
     double speed = 1.0;
     std::string hwdec;          // "d3d11va", "" = software
@@ -68,8 +69,8 @@ public:
     void load(const std::wstring& path);    // replaces the current file, keeps the last frame until the new one shows, unpauses
     void stop();
     void setPaused(bool);
-    void seek(double seconds, bool exact);
-    void frameStep(bool forward);
+    void seek(double seconds, bool exact);  // stays where it is if the file is not seekable, and reports that as PlaybackRestart
+    void frameStep(bool forward);           // pauses; nothing happens in a file without a picture
     void setSpeed(double);
     void setLoopFile(bool);
     void setAbLoop(std::optional<double> a, std::optional<double> b);
@@ -77,7 +78,7 @@ public:
     void setAudio(const AudioSettings&);    // volume, boost and equalizer; installs the chain once needed and then updates it live
     void setMuted(bool);
 
-    void selectTrack(TrackType, int id);    // id 0 = off
+    void selectTrack(TrackType, int id);    // id 0 = off. For this file; only subtitles stay off for the next ones too.
     void addSubtitle(const std::wstring& path);   // checks it, then selects it or says on the picture why not
     void setSubtitleDelay(double seconds);
     void setSubtitleScale(double);          // 0.5..2.5

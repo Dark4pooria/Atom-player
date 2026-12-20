@@ -4,6 +4,7 @@
 #include <random>
 #include <set>
 
+#include "app/incoming_files.h"
 #include "app_stage.h"
 #include "check.h"
 #include "core/settings.h"
@@ -32,6 +33,21 @@ double processSeconds() {
     const auto value = [](const FILETIME& t) { return static_cast<double>(static_cast<uint64_t>(t.dwHighDateTime) << 32 | t.dwLowDateTime) / 1e7; };
     return value(kernel) + value(user);
 }
+
+// With a film in it, chosen several times over: looking it up takes longer than the App waits.
+struct SlowFolder {
+    stage::fs::path path = stage::scratch() / "slow film";
+    SlowFolder() {
+        for (int i = 0; i < 2500; ++i) stage::fs::create_directories(path / std::to_wstring(i));
+        stage::fs::copy_file(Stage::clip(kShort), path / "late.mp4", stage::fs::copy_options::overwrite_existing);
+    }
+    std::vector<std::wstring> choice() const { return std::vector(8, path.wstring()); }
+    ~SlowFolder() {
+        std::error_code ignored;                                // the lookup may still hold a folder
+        stage::fs::remove_all(path, ignored);
+    }
+    void tooFast() const { std::printf("  the folder was too fast to test anything\n"); }
+};
 
 }  // namespace
 
@@ -246,6 +262,36 @@ TEST(taps_while_a_file_opens_count_for_that_file_only) {
     CHECK(s.app.displayPosition() < 2);
 }
 
+// The film is not even in the list yet, but the window already shows the video view.
+TEST(taps_count_while_a_chosen_folder_is_looked_up) {
+    const SlowFolder folder;
+    Stage s;
+    s.mark();
+    s.app.openPaths(folder.choice(), Open::PlayNow);
+    if (!s.app.playlist().empty()) return folder.tooFast();
+    for (int i = 0; i < 3; ++i) s.app.skip(10);
+    CHECK(s.all & kPosition);
+    CHECK_NEAR(s.app.displayPosition(), 30, 1e-9);
+    CHECK(s.wait([&] { return s.count("skip") > 0; }, 30'000));
+    s.run(300);
+    CHECK_EQ(s.count("skip"), size_t{1});
+    CHECK_NEAR(s.last("skip").number("target"), 30, 0.1);
+    CHECK(s.app.displayPosition() >= 30);
+
+    for (const bool otherFolder : {false, true}) {              // what was chosen instead starts at its beginning
+        s.app.stop();
+        s.mark();
+        s.app.openPaths(folder.choice(), Open::PlayNow);
+        if (!s.app.stopped() && s.count("load")) return folder.tooFast();
+        s.app.skip(10);
+        otherFolder ? s.open({"playlist"}) : s.app.playIndex(0);
+        CHECK_NEAR(s.app.displayPosition(), 0, 1e-9);
+        CHECK(s.wait([&] { return s.count("restart") > 0; }));
+        s.run(500);
+        CHECK_EQ(s.count("skip"), size_t{0});
+    }
+}
+
 TEST(a_file_of_unknown_length_can_be_skipped) {
     Stage s;
     for (const char* name : {"audio/truehd-51.thd", "odd/no duration.h264"}) {
@@ -328,6 +374,29 @@ TEST(a_section_up_to_the_end_repeats) {
     CHECK(timesItWentBack(s.shown, 0.5) >= 1);
 }
 
+TEST(space_at_the_end_of_a_section_stays_in_it) {
+    for (const bool playing : {false, true}) {
+        Stage s;
+        REQUIRE(s.playPausedAt({kShort, kOne}, 50));
+        s.app.pressAb();
+        CHECK(s.goTo(55));
+        s.app.pressAb();
+        REQUIRE(s.app.loop().active());
+        s.app.dragMarker(false, 1);
+        if (playing) s.app.togglePlay();
+        CHECK(s.settle());
+        s.mark();
+        s.app.skip(10);
+        if (!playing) CHECK(s.settle());
+        s.app.togglePlay();                                     // pauses, or goes on from A
+        CHECK_EQ(s.playing(), size_t{0});
+        CHECK(s.app.loop().active());
+        CHECK(s.wait([&] { return s.app.player().paused == playing; }, 1000));
+        if (!playing) CHECK(s.wait([&] { return s.app.player().position < 52; }, 2000));
+        CHECK_EQ(s.count("play-index"), size_t{0});
+    }
+}
+
 TEST(too_short_a_section_is_refused) {
     Stage s;
     REQUIRE(s.playPausedAt({kClip}, 10));
@@ -341,6 +410,20 @@ TEST(too_short_a_section_is_refused) {
 }
 
 // ---- the playlist ------------------------------------------------------------------------------------------------
+
+TEST(a_frame_step_means_nothing_to_a_sound_file) {
+    Stage s;
+    REQUIRE(s.play({"audio/mp3.mp3", kOne}));
+    for (const bool forward : {true, false}) s.app.frameStep(forward);
+    s.run(200);
+    CHECK(!s.app.player().paused);
+    s.app.togglePlay();                                         // one press is enough
+    CHECK(s.wait([&] { return s.app.player().paused; }, 1000));
+    s.app.togglePlay();
+    s.app.frameStep(true);
+    s.app.seekFraction(1 - 1 / s.app.player().duration, false);
+    CHECK(s.wait([&] { return s.playing() == 1; }, 5000));
+}
 
 TEST(files_play_one_after_the_other_and_then_stop) {
     Stage s;
@@ -394,6 +477,31 @@ TEST(next_and_previous) {
     CHECK_EQ(s.count("play-index"), size_t{0});
     s.app.previous();
     CHECK_EQ(s.playing(), size_t{0});
+}
+
+TEST(after_the_repetition_the_end_is_an_end_again) {
+    Stage s;
+    s.app.setRepeat(RepeatMode::One);
+    REQUIRE(s.play({kOne, kTwo}));
+    s.app.skip(60);                                             // "End", and the engine starts over
+    CHECK(s.wait([&] { return !s.app.nextTimerMs() && s.app.player().position < 1; }));
+    s.mark();
+    s.app.setRepeat(RepeatMode::Off);
+    CHECK(s.wait([&] { return s.playing() == 1; }, 6000));
+
+    REQUIRE(s.play({kShort, kOne}));
+    const size_t first = s.playing();
+    s.app.seekFraction(58 / 60.0, false);
+    CHECK(s.settle());
+    s.app.pressAb();
+    s.run(600);
+    s.app.pressAb();
+    REQUIRE(s.app.loop().active());
+    s.app.dragMarker(false, 1);
+    s.app.skip(10);
+    CHECK(s.wait([&] { return !s.app.nextTimerMs() && s.app.player().position < 59; }));
+    s.app.clearAb();
+    CHECK(s.wait([&] { return s.playing() == first + 1; }, 6000));
 }
 
 TEST(broken_files_are_marked_and_left_out) {
@@ -541,6 +649,18 @@ TEST(a_file_to_play_does_not_wait_for_a_slow_folder) {
     stage::fs::remove_all(root);
 }
 
+TEST(a_film_can_be_paused_while_a_slow_folder_is_looked_up) {
+    const SlowFolder folder;
+    Stage s;
+    REQUIRE(s.play({kClip}));
+    s.app.openPaths(folder.choice(), Open::PlayNow);
+    s.app.togglePlay();
+    s.app.skip(10);
+    CHECK(s.app.displayPosition() >= 10);                       // the keys still belong to it
+    CHECK(s.wait([&] { return s.app.player().paused; }, 100) || s.app.playlist().size() > 1);
+    if (s.app.playlist().size() > 1) folder.tooFast();
+}
+
 TEST(a_folder_without_media_is_answered) {
     const stage::fs::path empty = stage::scratch() / "empty";
     stage::fs::create_directories(empty);
@@ -565,6 +685,41 @@ TEST(hostile_paths_are_refused) {
     s.app.openPaths(std::vector<std::wstring>(30'000, Stage::clip(kOne)), Open::Append);
     CHECK(s.wait([&] { return !s.app.playlist().empty(); }));
     CHECK(s.app.playlist().size() <= 10'000);
+}
+
+// The dialog may stay open while the playlist goes on.
+TEST(chosen_subtitles_belong_to_their_video) {
+    Stage s;
+    REQUIRE(s.play({kOne, kTwo}));
+    const uint32_t first = s.app.playlist().at(0).id;
+    const std::vector<std::wstring> chosen{Stage::clip("subtitles/utf8.srt")};
+    s.app.playIndex(1);
+    CHECK(s.wait([&] { return s.app.player().loaded; }));
+    s.mark();
+    s.app.addSubtitles(first, {});                              // cancelled
+    CHECK(s.app.notice().empty());
+    s.app.addSubtitles(first, chosen);
+    s.run(300);
+    CHECK_EQ(s.count("subtitle"), size_t{0});
+    CHECK(!s.app.notice().empty());
+    s.app.addSubtitles(s.app.playlist().at(1).id, chosen);
+    CHECK(s.wait([&] { return s.count("subtitle") == 1; }));
+}
+
+TEST(the_top_folder_of_a_share_may_be_opened) {
+    const std::vector<std::wstring> shares{L"\\\\server\\films", L"\\\\server\\films\\"};
+    CHECK(openablePaths(shares) == shares);                     // looks at the text only
+    CHECK(openablePaths({L"\\\\server", L"\\\\server\\", L"\\\\server\\pipe", L"\\\\server\\mailslot", L"\\\\server\\IPC$", L"\\\\server@80\\films", L"\\\\.\\C:", L"\\\\?\\C:"}).empty());
+}
+
+TEST(a_refused_path_is_answered) {
+    Stage s;
+    s.app.openPaths({}, Open::PlayNow);                         // a dialog that was cancelled
+    CHECK(s.app.notice().empty());
+    s.app.openPaths({L"\\\\.\\PhysicalDrive0"}, Open::PlayNow);
+    CHECK(s.all & kNotice);
+    CHECK(!s.app.notice().empty());
+    CHECK(s.app.stopped());
 }
 
 TEST(a_locked_file_is_explained_and_works_later) {
@@ -832,7 +987,10 @@ TEST(three_hundred_random_actions) {
     CHECK_NEAR(app.player().position, 40, kFrame);
 }
 
+bool actAsSetup();                                              // app_update_tests.cpp
+
 int main(int argc, char** argv) {
+    if (actAsSetup()) return 0;
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);     // as hardenProcess() does
     SetEnvironmentVariableA("ATOM_AO", "null");
     if (!stage::fs::exists(stage::media() / "media.json")) {

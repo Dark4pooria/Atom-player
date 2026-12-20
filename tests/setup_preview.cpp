@@ -336,7 +336,7 @@ TEST(update_and_reinstall) {
 TEST(newer_version_is_left_alone) {
     const Sandbox box;
     installFirst();
-    box.pretendVersion(L"9.0.0");
+    box.pretendVersion(L"999.0.0");
     InstallWindow window({}, samplePayload());
     const Visitor v(window);
     CHECK(v.shows(L"A newer version is installed."));
@@ -344,7 +344,7 @@ TEST(newer_version_is_left_alone) {
     CHECK(v.isClosed());
     CHECK_EQ(installSilently({}, samplePayload()), 1);
     CHECK_EQ(installSilently({.update = true}, samplePayload()), 1);
-    CHECK(findExisting().version == Version(9, 0, 0));
+    CHECK(findExisting().version == Version(999, 0, 0));
 }
 
 TEST(update_switch_asks_nothing_and_relaunch_starts_the_player) {
@@ -421,6 +421,23 @@ TEST(silent_install_and_removal) {
     CHECK_EQ(findExisting().folder, elsewhere.wstring());
     CHECK_EQ(removeSilently(elsewhere.wstring()), 0);
     CHECK(!fs::exists(elsewhere));
+}
+
+TEST(silent_update_waits_for_a_player_that_is_just_starting) {
+    const Sandbox box;
+    installFirst();
+    box.pretendVersion(L"0.9.0");
+    const std::wstring exe = (box.app() / L"AtomPlayer.exe").wstring();
+    std::wstring command = L"\"" + exe + L"\" --film";
+    STARTUPINFOW start{.cb = sizeof start};
+    PROCESS_INFORMATION process{};
+    REQUIRE(CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &start, &process));
+    CloseHandle(process.hThread);
+    const Handle player(process.hProcess);
+    CHECK_EQ(installSilently({.update = true}, samplePayload()), 0);
+    CHECK_EQ(WaitForSingleObject(player.get(), 0), DWORD{WAIT_OBJECT_0});
+    CHECK(fs::exists(box.app() / L"film ended.txt"));      // by itself: nobody closed the window
+    CHECK(findExisting().version == appVersion());
 }
 
 // ---- pictures --------------------------------------------------------------------------------------------------
@@ -541,10 +558,29 @@ void takePictures(const Album& album) {
 
 bool isPretendPlayer() { return lastName(ownPath()) == L"AtomPlayer.exe"; }
 
+// The window comes a moment after the process, and stays open for longer than the installer waits.
+int playFilm() {
+    Sleep(300);
+    WNDCLASSW type{};
+    type.lpszClassName = L"AtomSetupPreviewPlayer";
+    type.lpfnWndProc = [](HWND window, UINT message, WPARAM w, LPARAM l) -> LRESULT {
+        if (message == WM_TIMER) std::ofstream(parentFolder(ownPath()) + L"\\film ended.txt").close();
+        if (message == WM_TIMER || message == WM_CLOSE) PostQuitMessage(0);
+        return DefWindowProcW(window, message, w, l);
+    };
+    RegisterClassW(&type);
+    const HWND window = CreateWindowW(type.lpszClassName, L"", WS_OVERLAPPED, 0, 0, 1, 1, nullptr, nullptr, nullptr, nullptr);
+    SetPropW(window, L"AtomPlayer.Main", reinterpret_cast<HANDLE>(1));
+    SetTimer(window, 1, 2500, nullptr);
+    for (MSG message; GetMessageW(&message, nullptr, 0, 0) > 0;) DispatchMessageW(&message);
+    return 0;
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
     hardenProcess();
+    if (isPretendPlayer() && argc > 1) return playFilm();
     if (isPretendPlayer()) {                               // started by launch() from the install folder
         std::ofstream(parentFolder(ownPath()) + L"\\started.txt").close();
         return 0;

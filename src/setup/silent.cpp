@@ -18,22 +18,13 @@ int failed(const std::wstring& what, const std::wstring& reason) {
     return 1;
 }
 
-// A window of the player that runs from this folder.
-Handle playerWithWindow(const std::wstring& folder) {
-    struct Search { std::wstring exe; Handle player; } search{joinPath(folder, L"AtomPlayer.exe"), Handle()};
-    EnumWindows([](HWND window, LPARAM param) -> BOOL {
-        if (!GetPropW(window, L"AtomPlayer.Main")) return TRUE;
-        auto& s = *reinterpret_cast<Search*>(param);
-        DWORD id = 0;
-        GetWindowThreadProcessId(window, &id);
-        Handle process(OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id));
-        wchar_t path[1024];
-        DWORD length = ARRAYSIZE(path);
-        if (!process || !QueryFullProcessImageNameW(process.get(), 0, path, &length) || !samePath(path, s.exe)) return TRUE;
-        s.player = std::move(process);
-        return FALSE;
-    }, reinterpret_cast<LPARAM>(&search));
-    return std::move(search.player);
+// Nobody waits for this update, so it never closes a film, not even one that was started a moment ago: it waits for its end.
+bool installInBackground(InstallOptions options, const std::wstring& folder, std::span<const uint8_t> payload, std::wstring& error) {
+    options.closePlayer = false;
+    waitForPlayers(folder);
+    while (!install(options, payload, nullptr, error))
+        if (!waitForPlayers(folder)) return false;
+    return true;
 }
 
 }  // namespace
@@ -44,12 +35,9 @@ int installSilently(const CommandLine& line, std::span<const uint8_t> payload) {
     options.update = line.update;
     if (!line.folder.empty()) options.folder = line.folder;
 
-    // An update that nobody is waiting for never closes a film in a second window; install() would.
-    if (line.update && !line.relaunch)
-        while (const Handle player = playerWithWindow(before.folder)) WaitForSingleObject(player.get(), INFINITE);
-
     std::wstring error = L"A newer version of Atom Player is already installed.";
-    const bool done = !(before.found && before.version > appVersion()) && install(options, payload, nullptr, error);
+    const bool done = !(before.found && before.version > appVersion()) &&
+                      (line.update && !line.relaunch ? installInBackground(options, before.folder, payload, error) : install(options, payload, nullptr, error));
     if (line.relaunch) {                                   // after a failure this is the version that was there before
         if (const ExistingInstall now = findExisting(); now.found) launch(now.folder);
     }

@@ -14,9 +14,9 @@ public:
     void releaseBuffers();                        // while hidden
     void release();
 private:
-    bool prepare(SIZE client, bool roomy);
+    HRESULT prepare(SIZE client, bool roomy);
     bool ensureTarget();
-    bool createChain(SIZE);
+    HRESULT createChain(SIZE);
     float opacityNow() const;
 
     HWND hwnd_ = nullptr; bool transparent_ = false;

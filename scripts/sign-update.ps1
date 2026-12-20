@@ -2,7 +2,7 @@
 param([Parameter(Mandatory)][string]$Setup)
 . "$PSScriptRoot\signing-common.ps1"
 $file = Get-Item $Setup
-if ($file.Name -notmatch '^AtomPlayer-Setup-(\d+\.\d+\.\d+)\.exe$') { throw "Unexpected file name '$($file.Name)'" }
+if ($file.Name -notmatch '^AtomPlayer-Setup-((?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2})\.exe$') { throw "Unexpected file name '$($file.Name)'" }
 $version = $matches[1]
 $blob = Read-PrivateBlob
 if ((Get-HeaderKeys) -notcontains (Get-PublicHex $blob)) { throw 'This key does not match src\core\update_keys.h: players would refuse the update.' }

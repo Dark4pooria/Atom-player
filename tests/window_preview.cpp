@@ -4,6 +4,7 @@
 //   window_preview --test [name]                                     behaviour checks; small windows, full screen for a moment
 // States: empty, list, video, sound, hud, menu, menubar, narrow, inactive, hover, update, about. Pictures and checks never take the focus.
 #include <windows.h>
+#include <imm.h>
 #include <objbase.h>
 #include <shlobj_core.h>
 
@@ -17,6 +18,7 @@
 #include "app/hud.h"
 #include "app/incoming_files.h"
 #include "app/main_window.h"
+#include "app/title_bar.h"
 #include "app/window_frame.h"
 #include "capture.h"
 #include "check.h"
@@ -24,6 +26,7 @@
 #include "core/hardening.h"
 #include "core/log.h"
 #include "ui/internal.h"
+#include "ui/widgets.h"
 #include "window_shot.h"
 
 using namespace atom;

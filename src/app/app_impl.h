@@ -18,7 +18,11 @@ struct App::Impl {
     void ended();
     void moved();
     void stateChanged();
+
+    // New versions (app_updates.cpp)
+    void startUpdater(HWND, UINT message, const std::wstring& testFeed, std::span<const PublicKey> testKeys);
     void updateChanged();
+    void installWaitingUpdate();
 
     // Files (app.cpp)
     void add(PathOpener::Found);
@@ -30,6 +34,7 @@ struct App::Impl {
     void startPlaylist();
     void resetFile();
     uint32_t currentId() const { return playlist.at(playlist.current()).id; }
+    bool stopped() const { return file == File::None && !opener.playWaits(); }
 
     // Moving through a file (app_playback.cpp)
     SeekRange range() const;
@@ -38,6 +43,7 @@ struct App::Impl {
     void skip(double seconds);
     bool atLastFrame() const;                   // and staying there
     bool jumpedToEnd() const;                   // the end came by a skip, not by playing
+    void forgetRepeatedJump();                  // the engine has gone back since and starts over: the next end counts again
     void applyLoop();
     void enterLoop(bool dragging);
     void logVolume() const;
@@ -66,7 +72,7 @@ struct App::Impl {
     bool paused = false, muted = false;
     double speed = 1;
     std::optional<int> subtitle;                // chosen since the list of tracks last changed
-    double earlySkip = 0;                       // skips that came while the file was opening
+    double earlySkip = 0;                       // skips that came while the file was looked up or opening
     std::optional<double> lastJump;             // where the last skip or click in this file went
 
     struct { double sum = 0, atMs = -1e9; } burst;                      // the skips that the message on the picture adds up
@@ -74,6 +80,10 @@ struct App::Impl {
     int skippedCount = 0;
     double openedAtMs = 0;
     size_t emptyFiles = 0;                      // in a row, that ended as soon as they began
+
+    bool installed = false;                     // else this is a copy that no update replaces
+    bool updateWanted = false;                  // the user asked for it, also without automatic updates
+    bool setupRuns = false;
 
     bool pumping = false;                       // the engine's news are being handled
     PlayerState seen;                           // when the listeners were last told

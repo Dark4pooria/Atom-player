@@ -50,7 +50,7 @@ void LibraryNotice::paint(Painter& p) {
     const Rect b = block(bounds_, 40, 92);
     p.icon(content_.icon, {b.x, b.y, 40, 40}, rgb(0x5C5C5C));
     p.text(content_.title, {bounds_.x + 12, b.y + 48, bounds_.w - 24, 24}, TextStyle::Large, theme::textSecondary, Align::Center);
-    p.text(content_.detail, {bounds_.x + 12, b.y + 74, bounds_.w - 24, 18}, TextStyle::Body, theme::textDisabled, Align::Center);
+    p.text(content_.detail, {bounds_.x + 12, b.y + 74, bounds_.w - 24, 18}, TextStyle::Body, theme::textSecondary, Align::Center);
 }
 
 }  // namespace atom

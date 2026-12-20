@@ -2,6 +2,7 @@
 # the build's origin is proven with GitHub's signed attestation, not only with a checksum.
 param([int]$MinimumAgeDays = 7)
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\engine-choice.ps1"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $repo = 'zhongfly/mpv-winbuild'
 $tp = Join-Path (Split-Path $PSScriptRoot -Parent) 'third_party'
@@ -9,12 +10,9 @@ if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { throw 'The GitHub CLI
 $pin = @{}; Get-Content "$tp\ENGINE.txt" | ForEach-Object { $k, $v = $_ -split '=', 2; $pin[$k] = $v }
 
 $releases = Invoke-RestMethod "https://api.github.com/repos/$repo/releases?per_page=100" -UserAgent 'AtomPlayer'
-$limit = (Get-Date).ToUniversalTime().AddDays(-$MinimumAgeDays)
-$best = $releases | Where-Object { -not $_.draft -and -not $_.prerelease -and ([datetime]$_.published_at).ToUniversalTime() -le $limit } |
-    ForEach-Object { $_.assets } | Where-Object { $_.name -match '^mpv-dev-lgpl-x86_64-(\d{8})-git-([0-9a-f]+)\.7z$' } |
-    Sort-Object name -Descending | Select-Object -First 1
+$best = Select-EngineBuild $releases ([datetime]::UtcNow.AddDays(-$MinimumAgeDays))
 if (-not $best) { throw 'No suitable engine build found' }
-$null = $best.name -match '^mpv-dev-lgpl-x86_64-(\d{8})-git-([0-9a-f]+)\.7z$'
+$null = $best.name -match $EngineFile
 $id = "$($matches[1])-$($matches[2])"
 if ($id.Substring(0, 8) -le $pin.id.Substring(0, 8)) { "The engine is up to date ($($pin.id))."; return }
 if ($best.digest -notmatch '^sha256:([0-9a-f]{64})$') { throw 'The release has no SHA-256' }

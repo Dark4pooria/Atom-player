@@ -16,7 +16,6 @@ bool NoticePanel::createFor(HWND owner) {
     if (!createPanel(owner, L"Atom Player", kContent)) return false;
     const Rect c = content();
     text_ = root().emplace<Label>(L"", TextStyle::Body, theme::text, Align::Center);
-    text_->wrap = true;
     text_->setBounds({c.x + kSide, c.y + 22, c.w - 2 * kSide, 54});
     auto* ok = root().emplace<PushButton>(L"OK");
     ok->isDefault = true;
@@ -26,6 +25,7 @@ bool NoticePanel::createFor(HWND owner) {
 }
 
 void NoticePanel::say(const std::wstring& text) {
+    text_->wrap = measureText(text, TextStyle::Body) > text_->bounds().w;      // a single line stands in the middle of the space
     text_->setText(text);
     show();
 }

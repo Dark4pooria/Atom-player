@@ -78,7 +78,7 @@ public:
             all |= changes;
             shown.push_back(app.displayPosition());
         });
-        app.start(host, window, kPlayerNews, kUpdaterNews, L"http://127.0.0.1:9/nobody");      // never asks the real server
+        app.start(host, window, kPlayerNews, kUpdaterNews, L"http://127.0.0.1:9/nobody", updateKeys);      // never asks the real server
     }
     ~Stage() { if (window) shutDown(); }
 
@@ -157,6 +157,8 @@ public:
         return found.empty() ? Line{} : found.back();
     }
     size_t playing() const { return app.playlist().current(); }
+
+    inline static std::span<const atom::PublicKey> updateKeys;  // for the next one
 
     App app;
     HWND window = nullptr;

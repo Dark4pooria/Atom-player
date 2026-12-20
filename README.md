@@ -1,12 +1,16 @@
 # Atom Player
 
-A light, fast video player for Windows 10 and 11 in dark grey and black, inspired by the look of VLC on the Mac.
+A light, fast video player for 64-bit Windows 10 and 11 in dark grey and black, inspired by the look of VLC on the Mac.
+
+![A video playing in Atom Player](docs/screenshots/player.png)
+
+![The playlist, with the running video in the corner](docs/screenshots/library.png)
 
 - Plays nearly every video and audio format, with hardware decoding
 - **Left and Right arrow keys jump exactly 10 seconds**; quick taps add up
-- Playlist with drag and drop, repeat one or all, A-B repeat. Nothing about your files is ever saved
+- Playlist with drag and drop, repeat one or all, A-B repeat. Atom Player keeps no list of what you played
 - Subtitles: load, choose, shift in time, resize
-- Rotate, mirror, crop, brightness, contrast, colour
+- Rotate, mirror, crop; brightness, contrast, colour
 - Sound boost up to 200 % with a limiter, 10-band equalizer
 - Updates itself, and only with signed updates
 
@@ -21,25 +25,35 @@ No administrator rights needed. Windows may show an "unknown publisher" warning,
 |---|---|
 | Left / Right | Back / forward 10 seconds |
 | Ctrl + Left / Right | Back / forward 1 minute |
-| Up / Down | Volume |
+| Up / Down | Volume; in the playlist view, choose a file |
 | Space | Play or pause |
-| F, F11 or double click | Full screen |
+| S | Stop |
+| F, F11, Alt + Enter or double click | Full screen |
+| Esc | Leave full screen, close a panel |
+| L | Playlist view or video |
 | B | Set A, set B, clear the A-B repeat |
 | R | Repeat off, one, all |
 | N / P | Next / previous file |
 | M | Mute |
-| V, G / H | Next subtitle track, subtitle timing |
+| V | Next subtitle track |
+| G / H | Subtitles earlier / later |
 | [ / ] | Slower / faster |
 | . / , | One frame forward / back |
 | Ctrl + R | Rotate right |
 | Ctrl + E, Ctrl + Shift + E | Video effects, audio effects |
+| Ctrl + O, Ctrl + Shift + O | Open files, open a folder |
+| Ctrl + U | Add a subtitle file |
+| Ctrl + F | Search |
+
+The play, stop, next and previous keys of a keyboard or headset work too.
 
 ## Security
 
 - Media files can never reach the network: playlists, links and references inside files are ignored.
 - The player loads only the exact video engine it was built with.
 - Updates are accepted only with the publisher's signature (ECDSA P-256). A hacked GitHub account is not enough.
-- No telemetry. The only connection is one update check a day to GitHub, which can be turned off in the Help menu.
+- No telemetry. By itself the player only contacts GitHub, to look for an update at most once a day and to download it.
+  Downloading and installing updates by itself can be turned off in the Help menu; the daily check remains.
 
 Found a problem? Please report it privately through the repository's Security tab.
 
@@ -59,7 +73,7 @@ The program is then in `build\release`. The video engine is in `third_party` and
 powershell -ExecutionPolicy Bypass -File scripts\publish.ps1 -Version 1.0.1
 ```
 
-This builds, tests and signs the installer, then releases it after you confirm. Add `-UpdateEngine` to include a newer mpv engine.
+This builds, tests and signs the installer. After you confirm, it puts the source and the release on GitHub. Add `-UpdateEngine` to include a newer mpv engine.
 It needs the signing key, which is never in this repository.
 
 ## Credits

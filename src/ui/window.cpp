@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include "ui/window_impl.h"
+#include <imm.h>
 #include <shellscalingapi.h>
 #pragma comment(lib, "shcore.lib")
 
@@ -443,6 +444,7 @@ bool Window::create(const Params& p) {
         return false;
     }
     impl_->surface.attach(hwnd, p.transparent);
+    ImmAssociateContextEx(hwnd, nullptr, 0);      // letters are commands; a search field switches input methods on for itself
     if (p.icon) {
         SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(p.icon));
         SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(p.icon));

@@ -21,15 +21,15 @@ inline constexpr Color glyph = rgb(0xC9C9C9), glyphOn = rgb(0xFFFFFF), glyphDisa
 inline constexpr Color trough = rgb(0x141414), troughEdge = rgb(0x3A3A3A), played = rgb(0x5A5A5A), loopFill = rgb(0x8A8A8A);
 inline constexpr Color knob = rgb(0xFFFFFF), marker = rgb(0xE4E4E4);
 // Library
-inline constexpr Color sidebar = rgb(0x2B2B2B), sidebarHeading = rgb(0x8E8E8E), divider = rgb(0x0C0C0C);
+inline constexpr Color sidebar = rgb(0x2B2B2B), divider = rgb(0x0C0C0C);
 inline constexpr Color list = rgb(0x1E1E1E), listAlt = rgb(0x232323), selection = rgb(0x565656), selectionInactive = rgb(0x3E3E3E), rowHover = rgb(0x2C2C2C);
 inline constexpr Color pill = rgb(0x6B6B6B), dropOutline = rgb(0x7A7A7A), dropActive = rgb(0xE4E4E4);
 // Panels and menus
 inline constexpr Color panel = rgb(0x353535), panelTitle = rgb(0x252525), panelEdge = rgb(0x5A5A5A), tabOff = rgb(0x3B3B41), tabOn = rgb(0x656567), tabEdge = rgb(0x8E8E94);
 inline constexpr Color menu = rgb(0x2E2E2E), menuHover = rgb(0x5A5A5A), menuSeparator = rgb(0x454545);
 inline constexpr Color field = rgb(0x171717), fieldEdge = rgb(0x5A5A5A), focusRing = rgb(0xA8A8A8);
-// Text
-inline constexpr Color text = rgb(0xE6E6E6), textSecondary = rgb(0xA6A6A6), textDisabled = rgb(0x6E6E6E);
+// Text. textQuiet is the darkest grey for words that matter: 4.5:1 on the sidebar and the lists. textDisabled is only for what cannot be used.
+inline constexpr Color text = rgb(0xE6E6E6), textSecondary = rgb(0xA6A6A6), textQuiet = rgb(0x949494), textDisabled = rgb(0x6E6E6E);
 // Window buttons
 inline constexpr Color close = rgb(0xFF5F57), minimize = rgb(0xFEBC2E), zoom = rgb(0x28C840), lightInactive = rgb(0x555555);
 

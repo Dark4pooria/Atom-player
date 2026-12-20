@@ -10,6 +10,7 @@ struct InstallOptions {
     std::wstring folder;                 // default: %LOCALAPPDATA%\Programs\Atom Player, or the folder of the installed copy
     bool desktopShortcut = true, startMenuShortcut = true, openWith = true;
     bool update = false;                 // keep the user's earlier choices (stored under HKCU\Software\AtomPlayer)
+    bool closePlayer = true;             // false: a player that is open stops the install instead
 };
 struct ExistingInstall { bool found = false; std::wstring folder; Version version; InstallOptions options; };
 ExistingInstall findExisting();
@@ -32,4 +33,6 @@ bool install(const InstallOptions&, std::span<const uint8_t> payload, const Prog
 // Waits for an Uninstall.exe from that folder to end first (see private_copy.h).
 bool uninstall(const std::wstring& folder, bool removeSettings, const Progress&, std::wstring& error);
 bool launch(const std::wstring& folder);
+// Waits as long as a window of the player in this folder is open. False if there was none.
+bool waitForPlayers(const std::wstring& folder);
 }  // namespace atom::setup

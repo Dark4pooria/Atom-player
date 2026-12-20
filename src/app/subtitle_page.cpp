@@ -18,7 +18,7 @@ public:
     SubtitlePage(App& app, CommandHost& host) : app_(app) {
         trackName_ = caption(L"Track", 58);
         track_ = put<Dropdown>({104, 58, 280, 22});
-        track_->onSelect = [this](int i) { app_.selectTrack(TrackType::Subtitle, ids_[i]); };
+        track_->onSelect = [this](int i) { if (i < static_cast<int>(ids_.size())) app_.selectTrack(TrackType::Subtitle, ids_[i]); };
         add_ = put<PushButton>({104, 92, 130, 22}, L"Add subtitle file\u2026");
         add_->onClick = [this, &host] { runCommand(Cmd::AddSubtitle, app_, host); };
 

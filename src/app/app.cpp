@@ -1,4 +1,4 @@
-// The playlist, opening files and what the engine reports. See app_playback.cpp and app_effects.cpp for the rest.
+// The playlist, opening files and what the engine reports. See app_playback.cpp, app_effects.cpp and app_updates.cpp for the rest.
 #include "app/app.h"
 
 #include <algorithm>
@@ -34,12 +34,12 @@ App::Impl::Impl() : settings(loadSettings(settingsFile())), opener([this](PathOp
 App::App() : impl_(std::make_unique<Impl>()) {}
 App::~App() = default;
 
-void App::start(HWND videoHost, HWND notifyWnd, UINT playerMsg, UINT updaterMsg, const std::wstring& testFeed) {
+void App::start(HWND videoHost, HWND notifyWnd, UINT playerMsg, UINT updaterMsg, const std::wstring& testFeed, std::span<const PublicKey> testKeys) {
     Impl& d = *impl_;
     d.opener.notify(notifyWnd, playerMsg);
     d.player->start(videoHost, notifyWnd, playerMsg, [&d](PlayerEvent event, const std::wstring& text) { d.handle(event, text); });
     d.player->setAudio(d.settings.audio);
-    d.updater.start(notifyWnd, updaterMsg, &d.settings, [&d] { d.updateChanged(); }, testFeed);
+    d.startUpdater(notifyWnd, updaterMsg, testFeed, testKeys);
 }
 
 void App::onPlayerMessage() {
@@ -67,7 +67,7 @@ std::optional<double> App::nextTimerMs() const {
 void App::shutdown() {
     Impl& d = *impl_;
     d.saveSettings();
-    if (d.updater.status().stage == UpdateStatus::Stage::Ready && !GetSystemMetrics(SM_SHUTTINGDOWN)) d.updater.launchInstaller(restartForUpdate);
+    d.installWaitingUpdate();
     d.listeners.clear();
     if (!d.pumping) d.player = std::make_unique<Player>();          // Windows may say goodbye in the middle of its news
 }
@@ -99,21 +99,6 @@ void App::Impl::saveSettings() {
     saveAtMs.reset();
     std::string text = writeSettings(settings);
     if (text != savedSettings && atom::saveSettings(settingsFile(), settings)) savedSettings = std::move(text);
-}
-
-void App::Impl::updateChanged() {
-    keepSettings();                             // the time of the last check
-    const std::wstring before = std::exchange(updateMessage, updater.status().message);
-    notify(kUpdates);
-    if (!updateMessage.empty() && updateMessage != before) announce(updateMessage);
-}
-
-void App::setAutoUpdate(bool on) {
-    Impl& d = *impl_;
-    d.settings.autoUpdate = on;
-    d.keepSettings();
-    if (on && d.updater.status().stage == UpdateStatus::Stage::Available) d.updater.download();
-    d.notify(kUpdates);
 }
 
 // ---- what the engine reports -------------------------------------------------------------------------------------
@@ -219,14 +204,16 @@ void App::Impl::addSubtitles(const std::vector<std::wstring>& paths) {
     for (const std::wstring& path : paths) {
         log::write("subtitle", "file=" + toUtf8(fileTitle(path)));
         player->addSubtitle(path);
-        say(L"Subtitles: " + fileTitle(path));
+        say(L"Subtitles: " + displayName(fileTitle(path)));
     }
 }
 
 void App::openPaths(const std::vector<std::wstring>& paths, Open how, size_t before) {
     Impl& d = *impl_;
+    if (paths.empty()) return;
     std::vector<std::wstring> allowed = openablePaths(paths);
-    if (allowed.empty()) return;
+    if (allowed.empty()) return d.announce(L"Only files on this PC or in shared folders can be opened.");
+    if (how == Open::PlayNow && d.file == Impl::File::None) d.earlySkip = 0;                // meant for an earlier choice
     d.opener.open(std::move(allowed), how == Open::PlayNow, before < d.playlist.size() ? d.playlist.at(before).id : 0);
     if (d.opener.playWaits()) d.notify(kPlayback);          // no longer stopped
 }
@@ -238,14 +225,17 @@ void App::Impl::add(PathOpener::Found found) {
     if (first == Playlist::npos) {
         if (state().loaded) addSubtitles(subtitles);
         else if (file == File::Opening) std::ranges::move(subtitles, std::back_inserter(subtitlesOf[currentId()]));
+        if (stopped()) earlySkip = 0;
         notify(kPlayback);
         if (found.play && subtitles.empty()) announce(L"There is no video or sound file that Atom Player could open.");
         return;
     }
     if (!subtitles.empty()) subtitlesOf[playlist.at(first).id] = std::move(subtitles);
     log::write("playlist", std::format("count={}", playlist.size()));
-    if (found.play) choose(first, kPlaylist);
-    else notify(kPlaylist);
+    if (!found.play) return notify(kPlaylist);
+    const double early = file == File::None ? earlySkip : 0;
+    choose(first, kPlaylist);
+    if (early > 0) skip(early);
 }
 
 void App::playIndex(size_t index) {
@@ -347,6 +337,7 @@ void App::setRepeat(RepeatMode mode) {
     Impl& d = *impl_;
     struct Name { const char* log; const wchar_t* text; };
     const Name name = mode == RepeatMode::One ? Name{"one", L"this file"} : mode == RepeatMode::All ? Name{"all", L"whole playlist"} : Name{"off", L"off"};
+    if (d.playlist.repeat() == RepeatMode::One) d.forgetRepeatedJump();
     d.playlist.setRepeat(mode);
     d.player->setLoopFile(mode == RepeatMode::One);         // without a gap; an A-B section comes first
     log::write("repeat", std::string("mode=") + name.log);
@@ -370,12 +361,12 @@ const Updater& App::updater() const { return impl_->updater; }
 
 double App::displayPosition() const {
     const Impl& d = *impl_;
-    if (d.file != Impl::File::Opening) return d.seeker.displayPosition();
-    const double duration = d.state().duration;
+    if (d.file == Impl::File::Open) return d.seeker.displayPosition();
+    const double duration = d.file == Impl::File::Opening ? d.state().duration : -1;
     return duration < 0 ? d.earlySkip : std::min(d.earlySkip, duration);
 }
 
-bool App::stopped() const { return impl_->file == Impl::File::None && !impl_->opener.playWaits(); }
+bool App::stopped() const { return impl_->stopped(); }
 
 std::wstring App::title() const {
     const size_t current = impl_->playlist.current();

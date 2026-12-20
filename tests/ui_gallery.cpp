@@ -16,6 +16,7 @@
 #include <dwmapi.h>
 #include <psapi.h>
 #include <wincodec.h>
+#include <wrl/implements.h>
 #pragma comment(lib, "windowscodecs.lib")
 
 using namespace ui;
@@ -261,7 +262,7 @@ private:
         for (const Row& row : rows) {
             if (!row.icon) {
                 if (y > r.y + 10) y += 8;
-                p.text(row.text, {r.x + 10, y, r.w, 20}, TextStyle::Heading, theme::sidebarHeading);
+                p.text(row.text, {r.x + 10, y, r.w, 20}, TextStyle::Heading, theme::textQuiet);
                 y += 20;
                 continue;
             }

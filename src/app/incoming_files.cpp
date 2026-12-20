@@ -16,8 +16,11 @@ std::wstring fullPath(const std::wstring& path) {
     return full;
 }
 
-// A whole drive ("D:\") is fine as well, so a folder is judged by a file in it.
-bool openable(const std::wstring& full) { return localMediaPath(full.ends_with(L'\\') ? full + L'x' : full).has_value(); }
+// A whole drive ("D:\") or share ("\\server\films") is fine as well, so a folder is judged by a file in it.
+bool openable(const std::wstring& full) {
+    const bool share = full.starts_with(L"\\\\") && !full.starts_with(L"\\\\?\\");
+    return localMediaPath(full.ends_with(L'\\') ? full + L'x' : full) || (share && localMediaPath(full + L"\\x"));
+}
 
 }  // namespace
 

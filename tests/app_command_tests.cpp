@@ -94,10 +94,42 @@ TEST(commands_that_belong_to_the_window_go_there) {
     runCommand(Cmd::InstallUpdate, s.app, host);                // there is none
     runCommand(Cmd::AddSubtitle, s.app, host);                  // without a video there is no dialog
     CHECK(host.called.empty());
-    CHECK(!s.app.restartForUpdate);
+
     for (const Cmd cmd : {Cmd::FullscreenToggle, Cmd::LibraryToggle, Cmd::Search, Cmd::Escape, Cmd::VideoEffects, Cmd::AudioEffects, Cmd::About, Cmd::Exit})
         runCommand(cmd, s.app, host);
     CHECK_EQ(host.called, std::string("full library search escape video audio about quit "));
+}
+
+TEST(only_one_file_dialog_at_a_time) {
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    {
+        Stage s;
+        static struct : Host {
+            App* app = nullptr;
+            HWND owner = nullptr;
+            int ticks = 0;
+            bool second = false;
+            HWND dialogOwner() override { return owner; }
+        } host;
+        host.app = &s.app;
+        host.owner = s.window;
+        SetTimer(s.window, 1, 100, [](HWND, UINT, UINT_PTR, DWORD) {    // runs inside the dialogs
+            const HWND dialog = GetWindow(host.owner, GW_ENABLEDPOPUP);
+            if (!dialog || dialog == host.owner) return;                // not there yet
+            if (++host.ticks == 1) {
+                runCommand(Cmd::OpenFiles, *host.app, host);
+                host.second = host.ticks > 1;                           // time went by: there was one
+            }
+            PostMessageW(GetWindow(host.owner, GW_ENABLEDPOPUP), WM_COMMAND, IDCANCEL, 0);
+        });
+        runCommand(Cmd::OpenFolder, s.app, host);
+        KillTimer(s.window, 1);
+        CHECK(host.ticks > 0);
+        CHECK(!host.second);
+        CHECK(s.app.stopped());
+        CHECK(s.app.notice().empty());
+    }
+    if (SUCCEEDED(com)) CoUninitialize();
 }
 
 TEST(a_failed_check_for_updates_is_answered) {

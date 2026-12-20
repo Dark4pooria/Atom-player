@@ -91,12 +91,18 @@ void Slider::onMouseMove(const MouseEvent& e) { if (dragging_) setFrom(e.pos); }
 void Slider::onMouseUp(const MouseEvent& e) { if (e.left) onCaptureLost(); }
 
 bool Slider::onWheel(const MouseEvent& e) {
-    change(value_ + step_ * e.wheel);
+    wheelRest_ += step_ * e.wheel;                // touchpads send small parts of a notch, while most owners keep whole numbers only
+    const double whole = std::trunc(wheelRest_);
+    wheelRest_ -= whole;
+    if (whole != 0) change(value_ + whole);
     return true;
 }
 
 void Slider::onMouseEnter() { invalidate(); }
-void Slider::onMouseLeave() { invalidate(); }
+void Slider::onMouseLeave() {
+    wheelRest_ = 0;
+    invalidate();
+}
 void Slider::onCaptureLost() { if (std::exchange(dragging_, false)) invalidate(); }
 
 }  // namespace ui

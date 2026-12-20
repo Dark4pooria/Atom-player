@@ -22,6 +22,7 @@ struct UpdateStatus {
 class Updater {
 public:
     Updater(); ~Updater();          // cancels a download, returns quickly
+    void onlyTell();                // before start(), in a copy that is not the installed one: no setup is fetched or started
     // testFeed: http://127.0.0.1 address instead of GitHub; signatures are needed all the same.
     // keys: the built-in ones (update_keys.h); tests pass their own.
     void start(HWND notifyWnd, UINT notifyMsg, Settings* settings, std::function<void()> onChange,

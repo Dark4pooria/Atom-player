@@ -138,6 +138,13 @@ void App::resetGeometry() {
 
 void App::addSubtitle(const std::wstring& path) { openPaths({path}, Open::Append); }
 
+void App::addSubtitles(uint32_t video, const std::vector<std::wstring>& paths) {
+    Impl& d = *impl_;
+    const bool playing = d.playlist.current() != Playlist::npos && d.currentId() == video;
+    if (playing || paths.empty()) openPaths(paths, Open::Append);
+    else d.announce(L"The subtitles were not added, because their video is no longer playing.");
+}
+
 void App::selectTrack(TrackType type, int id) {
     Impl& d = *impl_;
     const std::vector<Track>& tracks = d.state().tracks;

@@ -328,7 +328,8 @@ HANDLE FileTransaction::stage(const std::wstring& relative, std::wstring& error)
     return changes_.back().staged.get();
 }
 
-bool FileTransaction::placeStaged(std::wstring& error) {
+bool FileTransaction::placeStaged(std::wstring& error, const std::wstring& last) {
+    std::stable_partition(changes_.begin(), changes_.end(), [&](const Change& change) { return !samePath(change.path, last); });
     for (Change& change : changes_) {
         if (change.kind != Kind::Staged) continue;
         const std::wstring name = lastName(change.path), old = change.path + kOldSuffix;

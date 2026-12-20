@@ -1,5 +1,4 @@
 #include <windows.h>
-#include <imm.h>
 
 #include <algorithm>
 #include <cmath>
@@ -128,7 +127,6 @@ bool MainWindow::open(const std::wstring& testFeed) {
     ShowWindow(hwnd(), showCommand(settings.maximized));
     log::write("window-shown");
     d.setActive(GetForegroundWindow() == hwnd());
-    d.useTextInput();
     d.drop.attach(hwnd());
     d.app.start(d.host.hwnd(), hwnd(), kPlayerNews, kUpdaterNews, testFeed);
     if (!d.atStart.empty()) {
@@ -179,7 +177,7 @@ void MainWindow::Impl::showUpdate() {
     const UpdateStatus& status = app.updater().status();
     const std::wstring version = L"Atom Player " + fromUtf8(status.newVersion);
     if (status.stage == Stage::Ready) title->setUpdate(L"Update ready", L"Restart into " + version);
-    else if (status.stage == Stage::Available && !app.settings().autoUpdate) title->setUpdate(L"Update available", L"Download " + version);
+    else if (status.stage == Stage::Available) title->setUpdate(L"Update available", L"Download " + version);
     else title->setUpdate({}, {});
 }
 
@@ -191,10 +189,10 @@ void MainWindow::Impl::showNotice() {
 void MainWindow::Impl::showLibrary(bool on) {
     if (on == libraryShown || closing) return;
     if (on) setFullscreen(false);
+    if (!on) library->stopTyping();
     libraryShown = on;
     menuBarShown = false;
     log::write("view", std::format("library={}", on ? 1 : 0));
-    useTextInput();
     arrange(window.size());
     window.invalidate();
     refreshControls(kAll);
@@ -258,9 +256,6 @@ void MainWindow::Impl::setActive(bool active) {
     title->setActive(active);
     library->setWindowActive(active);
 }
-
-// Without the search field every letter is a command, so no input method may take it.
-void MainWindow::Impl::useTextInput() { ImmAssociateContextEx(window.hwnd(), nullptr, libraryShown ? IACE_DEFAULT : 0); }
 
 void MainWindow::onLayout(Size size) { p_->arrange(size); }
 void MainWindow::onPaint(Painter& p, Size size) { p.fill({0, 0, size.w, size.h}, rgb(0x000000)); }
@@ -354,6 +349,9 @@ std::optional<LRESULT> MainWindow::onMessage(UINT msg, WPARAM w, LPARAM l) {
         if (!d.frame.fullscreen() || !d.hud.pointerHidden()) break;
         SetCursor(nullptr);
         return TRUE;
+    case WM_CHAR:
+        d.library->onChar(static_cast<wchar_t>(w));          // only the search field takes letters
+        return 0;
     case WM_APPCOMMAND:
         if (d.appCommand(GET_APPCOMMAND_LPARAM(l))) return TRUE;
         break;

@@ -28,11 +28,12 @@ public:
     void systemMenu(POINT screen) const;                                   // Restore, Move, Size, ... in our own look
 private:
     void shrinkToClient(RECT& window) const;
+    RECT placeAfterFullscreen() const;
     std::optional<LRESULT> hitTest(WPARAM, LPARAM) const;
     UINT dpi() const { return GetDpiForWindow(hwnd_); }
     HWND hwnd_ = nullptr;
     RECT normal_{};                                                        // neither maximised nor full screen
-    RECT before_{};                                                        // full screen
+    RECT before_{}, workBefore_{};                                         // full screen: the window and its work area
     bool fullscreen_ = false;
 };
 

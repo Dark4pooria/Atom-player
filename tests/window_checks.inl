@@ -38,6 +38,15 @@ struct Fixture : Preview {
         SendMessageW(hwnd(), WM_LBUTTONDBLCLK, MK_LBUTTON, px(500, y));
         SendMessageW(hwnd(), WM_LBUTTONUP, 0, px(500, y));
     }
+    std::wstring searchText() {
+        struct Open : ui::Widget { static const auto& children(const ui::Widget& w) { return w.*&Open::children_; } };
+        const auto find = [](const auto& self, const ui::Widget& w) -> const ui::SearchField* {
+            if (const auto* field = dynamic_cast<const ui::SearchField*>(&w)) return field;
+            for (const auto& child : Open::children(w)) if (const auto* field = self(self, *child)) return field;
+            return nullptr;
+        };
+        return find(find, window.root())->text();
+    }
     LRESULT copyData(ULONG_PTR kind, const std::wstring& block, size_t bytes) const {
         COPYDATASTRUCT data{kind, static_cast<DWORD>(bytes), const_cast<wchar_t*>(block.data())};
         return SendMessageW(hwnd(), WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data));
@@ -125,6 +134,49 @@ TEST(letters_belong_to_the_focused_search_field) {
     CHECK(!f.app.player().paused);
 }
 
+TEST(the_search_field_takes_every_kind_of_character) {
+    Fixture f;
+    f.play();
+    f.window.focusSearch();
+    const std::wstring other = L"[\u00EA\u65E5\u672C";      // from AltGr, a dead accent and an input method
+    for (const wchar_t c : other) SendMessageW(f.hwnd(), WM_CHAR, c, 1);
+    CHECK_EQ(f.searchText(), other);
+    const double speed = f.app.player().speed;
+    f.key(VK_OEM_6);                                        // a dead accent on German and French keyboards
+    f.key(VK_OEM_4);
+    CHECK_EQ(f.app.player().speed, speed);
+    f.key(VK_ESCAPE);
+    f.key('A');
+    f.key('B');
+    CHECK_EQ(f.searchText(), std::wstring(L"ab"));          // each key once
+    f.key(VK_ESCAPE);
+    f.key(VK_ESCAPE);
+    SendMessageW(f.hwnd(), WM_CHAR, L'x', 1);
+    CHECK_EQ(f.searchText(), std::wstring());               // without the focus every letter is a command
+    f.key(VK_OEM_6);
+    CHECK(f.app.player().speed > speed);
+}
+
+TEST(input_methods_only_while_searching) {
+    Fixture f;
+    const auto allowed = [&] {
+        const HIMC context = ImmGetContext(f.hwnd());
+        ImmReleaseContext(f.hwnd(), context);
+        return context != nullptr;
+    };
+    f.play();
+    f.key('L');
+    CHECK(!allowed());                                      // else it takes the letters that are commands
+    f.window.focusSearch();
+    CHECK(allowed());
+    f.key(VK_ESCAPE);
+    CHECK(!allowed());
+    f.window.focusSearch();
+    f.key(VK_F11);
+    CHECK(!allowed());
+    f.key(VK_ESCAPE);
+}
+
 TEST(the_view_follows_what_the_user_does) {
     Fixture f;
     CHECK(!IsWindowVisible(f.host()));
@@ -143,6 +195,29 @@ TEST(the_view_follows_what_the_user_does) {
     CHECK(f.inVideoView());
     f.key('S');
     CHECK(!IsWindowVisible(f.host()));
+}
+
+// Also with automatic updates: after two failed attempts the program waits for a click.
+TEST(an_update_that_waits_for_the_user_has_a_button) {
+    Fixture f;
+    struct Open : ui::Widget { static const auto& children(const ui::Widget& w) { return w.*&Open::children_; } };
+    const auto find = [](const auto& self, const ui::Widget& w) -> const TitleBar* {
+        if (const auto* bar = dynamic_cast<const TitleBar*>(&w)) return bar;
+        for (const auto& child : Open::children(w)) if (const auto* bar = self(self, *child)) return bar;
+        return nullptr;
+    };
+    const TitleBar* bar = find(find, f.window.root());
+    REQUIRE(bar && !Open::children(*bar).empty());
+    const ui::Widget& button = *Open::children(*bar)[0];
+    CHECK(!button.visible());
+    using Stage = UpdateStatus::Stage;
+    for (const Stage stage : {Stage::Available, Stage::Downloading, Stage::Ready, Stage::Idle}) {
+        const_cast<UpdateStatus&>(f.app.updater().status()) = {.stage = stage, .newVersion = "1.1.0"};
+        for (const bool automatic : {true, false}) {
+            f.app.setAutoUpdate(automatic);
+            CHECK_EQ(button.visible(), stage == Stage::Available || stage == Stage::Ready);
+        }
+    }
 }
 
 TEST(a_removed_file_does_not_open_the_video_view) {
@@ -174,6 +249,27 @@ TEST(full_screen_covers_the_monitor_and_comes_back) {
         GetWindowRect(f.hwnd(), &now);
         CHECK(EqualRect(&now, &before) != FALSE);
         CHECK((IsZoomed(f.hwnd()) != FALSE) == maximized);
+    }
+}
+
+TEST(leaving_full_screen_finds_a_monitor_that_is_there) {
+    for (const bool maximized : {false, true}) {
+        Fixture f;
+        f.play();
+        SetWindowPos(f.hwnd(), nullptr, 30000, 200, 900, 600, SWP_NOZORDER | SWP_NOACTIVATE);      // on a screen that is gone by now
+        if (maximized) SetWindowLongPtrW(f.hwnd(), GWL_STYLE, GetWindowLongPtrW(f.hwnd(), GWL_STYLE) | WS_MAXIMIZE);
+        f.key('F');
+        f.key(VK_ESCAPE);
+        const HMONITOR monitor = MonitorFromWindow(f.hwnd(), MONITOR_DEFAULTTONULL);
+        REQUIRE(monitor != nullptr);
+        MONITORINFO info{sizeof info};
+        GetMonitorInfoW(monitor, &info);
+        RECT shown, both;
+        GetClientRect(f.hwnd(), &shown);
+        MapWindowPoints(f.hwnd(), nullptr, reinterpret_cast<POINT*>(&shown), 2);
+        UnionRect(&both, &shown, &info.rcWork);
+        CHECK(EqualRect(&both, &info.rcWork) != FALSE);                                            // all of it can be seen
+        if (maximized) CHECK(std::abs((shown.right - shown.left) - (info.rcWork.right - info.rcWork.left)) <= 2);
     }
 }
 

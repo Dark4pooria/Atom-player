@@ -2,6 +2,8 @@
 // player_tests [part of a test name]. Clips are made once by FFmpeg in <folder of this program>\player_test.
 #include "player_stage.h"
 
+#include <psapi.h>
+
 #include <cstdio>
 #include <format>
 #include <fstream>
@@ -34,6 +36,18 @@ std::wstring shortFilm() { return clip(L"short.mp4", std::wstring(L"-f lavfi -i 
 std::wstring corners() {
     return clip(L"corners.mp4", std::wstring(L"-f lavfi -i \"color=red:s=320x180:r=25:d=60[a];color=lime:s=320x180:r=25:d=60[b];color=blue:s=320x180:r=25:d=60[c];"
                                              L"color=white:s=320x180:r=25:d=60[d];[a][b][c][d]xstack=inputs=4:layout=0_0|w0_0|0_h0|w0_h0\"") + kH264);
+}
+// Recordings, 30 seconds: one with a key frame every second, one with the key frames of the film above.
+const std::wstring kTv = L"-f lavfi -i testsrc=s=320x180:r=25:d=30 -f lavfi -i sine=r=48000:d=30 -c:v mpeg2video -q:v 4 -c:a mp2 -g ";
+std::wstring recording() { return clip(L"tv.ts", kTv + L"25"); }
+std::wstring farRecording() { return clip(L"far key frames.ts", L"-i \"" + film() + L"\" -c copy"); }
+// The first three quarters of the film in an AVI file, which has its index at the end.
+std::wstring cutDownload() {
+    const std::filesystem::path whole = clip(L"whole.avi", L"-i \"" + film() + L"\" -c:v copy -c:a libmp3lame"), cut = folder() / L"cut download.avi";
+    std::error_code ignored;
+    std::filesystem::copy_file(whole, cut, ignored);
+    std::filesystem::resize_file(cut, std::filesystem::file_size(whole) * 3 / 4, ignored);
+    return cut;
 }
 std::wstring tone(const wchar_t* name, const wchar_t* volume) {
     return clip(name, std::wstring(L"-f lavfi -i \"sine=1000:r=48000:d=1200,volume=") + volume + L"\" -ac 2 -compression_level 0");
@@ -195,13 +209,14 @@ TEST(a_new_seek_overtakes_an_exact_one) {
 
 // Recordings from TV, camcorders and discs do not list their key frames. The engine lands between two and shows the next one.
 TEST(exact_seeks_in_files_without_an_index) {
-    const std::wstring remux = L"-i \"" + film() + L"\" -c copy";
-    const std::wstring tv = L"-f lavfi -i testsrc=s=320x180:r=25:d=30 -f lavfi -i sine=r=48000:d=30 -c:v mpeg2video -q:v 4 -c:a mp2 -g ";
-    for (const std::wstring& path : {clip(L"far key frames.ts", remux), clip(L"tv.ts", tv + L"25"), clip(L"camera.m2ts", tv + L"12"), clip(L"disc.vob", tv + L"15"),
-                                     clip(L"far key frames.mpg", tv + L"200")}) {
-        Stage s;
-        REQUIRE(s.open(path));
+    for (const std::wstring& path : {farRecording(), recording(), clip(L"camera.m2ts", kTv + L"12"), clip(L"disc.vob", kTv + L"15"), clip(L"far key frames.mpg", kTv + L"200")}) {
         std::printf("  %ls\n", std::filesystem::path(path).filename().c_str());
+        Stage s;
+        s.player().load(path);
+        REQUIRE(s.seek(12.4));              // while it opens
+        s.run(200);
+        CHECK_EQ(s.count(PlayerEvent::PlaybackRestart), 1);
+        CHECK(s.state().position > 12.3 && s.state().position < 12.9);
         s.player().setPaused(true);
         for (const double target : {12.4, 22.4, 12.4, 2.4, 0.0, 10.0, 25.6}) {
             s.clear();
@@ -212,6 +227,109 @@ TEST(exact_seeks_in_files_without_an_index) {
             CHECK_EQ(s.count(PlayerEvent::EndReached), 0);
         }
     }
+}
+
+// Behind the last key frame there is no later one to land on: the sound arrives, but the old picture stays.
+TEST(exact_seeks_to_the_end_of_a_recording) {
+    const std::wstring path = clip(L"far key frames ac3.ts", L"-i \"" + film() + L"\" -c:v copy -c:a ac3");
+    for (const double target : {24.0, 29.0}) {
+        Stage s;
+        s.player().load(path);
+        s.player().setPaused(true);         // before any sound is on its way: the engine then says that it is where it should be
+        REQUIRE(s.waitFor(PlayerEvent::PlaybackRestart));
+        const auto look = [&](double seconds) {
+            CHECK(s.seek(seconds));
+            s.run(200);
+            CHECK_NEAR(s.state().position, seconds, kFrame);
+            return s.capture().pixels;
+        };
+        const std::vector<uint32_t> first = look(target), other = look(target - 1), again = look(target);
+        CHECK(first == again);
+        CHECK(first != other);
+    }
+}
+
+// The engine takes every picture of such a file for a key frame.
+TEST(exact_seeks_in_a_download_that_was_cut_off) {
+    Stage s;
+    REQUIRE(s.open(cutDownload()));
+    REQUIRE(s.seek(19));
+    for (const bool paused : {true, false}) {
+        for (const double target : {0.2, 10.2, 5.0, 12.4}) {
+            s.player().setPaused(paused);
+            s.clear();
+            REQUIRE(s.seek(target));
+            s.player().setPaused(true);     // the position is now that of the picture, not that of the sound
+            s.run(200);
+            CHECK_EQ(s.count(PlayerEvent::PlaybackRestart), 1);
+            CHECK_NEAR(s.state().position, target, paused ? kFrame : 0.2);
+        }
+    }
+}
+
+// Some cameras write nothing but pictures. A jump must not end such a film.
+TEST(a_film_without_times_plays_on) {
+    Stage s;
+    REQUIRE(s.open(film()));
+    CHECK(s.state().seekable);
+    s.player().load(clip(L"camera.h264", L"-i \"" + film() + L"\" -c copy -an"));
+    s.player().seek(10, true);
+    REQUIRE(s.waitFor(PlayerEvent::FileLoaded));
+    s.run(500);
+    CHECK(!s.state().seekable);
+    for (const double target : {10.0, 0.0}) {
+        s.clear();
+        const double before = s.state().position;
+        REQUIRE(s.seek(target));
+        s.player().frameStep(false);
+        s.run(500);
+        CHECK(s.state().position > before + 0.3 && s.state().position < before + 2);
+        CHECK_EQ(s.count(PlayerEvent::EndReached), 0);
+    }
+    REQUIRE(s.open(film()));
+    CHECK(s.state().seekable);
+}
+
+// Where the last jump of one file went must not matter to the next one.
+TEST(a_recording_starts_at_its_beginning) {
+    const std::wstring path = recording();
+    for (const std::wstring& before : {film(), corners(), path}) {
+        Stage s;
+        REQUIRE(s.open(before));
+        s.player().setPaused(true);
+        REQUIRE(s.seek(before == corners() ? 50 : 20));         // 50 s is beyond the end of the recording
+        for (int i = 0; i < 2; ++i) {
+            REQUIRE(s.open(path));
+            s.run(300);
+            CHECK(s.state().position < 1);
+            CHECK_EQ(s.count(PlayerEvent::PlaybackRestart), 1);
+            CHECK_EQ(s.count(PlayerEvent::EndReached), 0);
+        }
+    }
+}
+
+// The film plays on while the window is busy. That must not pass for a jump that went wrong.
+TEST(a_busy_window_does_not_repeat_a_jump) {
+    Stage s;
+    REQUIRE(s.open(recording()));
+    s.player().setSpeed(4);
+    REQUIRE(s.wait([&] { return s.state().speed == 4; }));
+    s.clear();
+    s.player().seek(10, true);
+    Sleep(600);
+    REQUIRE(s.waitFor(PlayerEvent::PlaybackRestart));
+    s.run(300);
+    CHECK_EQ(s.count(PlayerEvent::PlaybackRestart), 1);
+    double lowest = 99;
+    for (const Stage::Happened& event : s.events) if (event.type == PlayerEvent::PositionChanged) lowest = std::min(lowest, event.position);
+    std::printf("  the first position after the jump to 10: %.2f\n", lowest);
+    CHECK(lowest > 10.5 && lowest < 99);
+
+    REQUIRE(s.open(farRecording()));                            // and one that did go wrong is still put right
+    REQUIRE(s.seek(17));
+    CHECK(s.state().position >= 17 - kFrame);
+    s.run(300);
+    CHECK_NEAR(s.state().position, 17.3, .3);
 }
 
 TEST(end_and_back) {
@@ -416,6 +534,42 @@ TEST(tracks_and_subtitles) {
     s.player().setSubtitleScale(9);
     s.run(100);
     CHECK(s.state().loaded);
+}
+
+// A choice is for one film: the next one may have fewer tracks.
+TEST(the_next_film_chooses_its_own_tracks) {
+    const std::wstring two = clip(L"two of each.mkv", std::wstring(L"-f lavfi -i testsrc2=s=320x180:r=25:d=20 -f lavfi -i testsrc=s=320x180:r=25:d=20 -f lavfi -i sine=300:d=20 -f lavfi -i sine=600:d=20"
+                                                                   L" -map 0 -map 1 -map 2 -map 3") + kH264 + L"-c:a aac");
+    const auto selected = [](const PlayerState& state, TrackType type) {
+        for (const Track& t : state.tracks) if (t.type == type && t.selected) return t.id;
+        return 0;
+    };
+    for (const int id : {2, 0}) {
+        Stage s;
+        REQUIRE(s.open(two));
+        s.player().selectTrack(TrackType::Audio, id);
+        CHECK(s.wait([&] { return selected(s.state(), TrackType::Audio) == id; }, 2000));
+        s.player().selectTrack(TrackType::Video, 2);
+        CHECK(s.wait([&] { return selected(s.state(), TrackType::Video) == 2; }, 2000));
+        REQUIRE(s.open(film()));
+        s.run(200);
+        CHECK_EQ(selected(s.state(), TrackType::Audio), 1);
+        CHECK_EQ(selected(s.state(), TrackType::Video), 1);
+    }
+}
+
+TEST(sound_files_ignore_frame_steps) {
+    Stage s;
+    REQUIRE(s.open(tone(L"quiet.flac", L"0.4")));
+    for (const bool forward : {true, false}) {
+        s.player().frameStep(forward);
+        s.run(300);
+        std::printf("  after a step %s: %s at %.2f\n", forward ? "forward" : "back", s.state().paused ? "paused" : "playing", s.state().position);
+        const double before = s.state().position;
+        s.run(400);
+        CHECK(!s.state().paused);
+        CHECK(s.state().position > before + .2);
+    }
 }
 
 TEST(sound_files_have_no_picture) {

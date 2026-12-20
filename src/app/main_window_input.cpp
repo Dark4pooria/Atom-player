@@ -19,12 +19,8 @@ constexpr double kOneBatchMs = 500;
 
 bool down(int vk) { return GetKeyState(vk) < 0; }
 
-// The letter a key message stands for, if it makes one. Takes it out of the queue, as it is used here.
-std::optional<wchar_t> letterOf(const MSG& key) {
-    MSG letter;
-    if (!TranslateMessage(&key) || !PeekMessageW(&letter, key.hwnd, WM_CHAR, WM_CHAR, PM_REMOVE)) return std::nullopt;
-    return static_cast<wchar_t>(letter.wParam);
-}
+// Ctrl and Alt together are AltGr. Dead accents count as well.
+bool writes(WPARAM vk, bool ctrl, bool alt) { return ctrl == alt && MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_CHAR) != 0; }
 
 }  // namespace
 
@@ -45,7 +41,10 @@ bool MainWindow::Impl::key(const MSG& msg) {
         if (vk == VK_ESCAPE)
             for (Panel* panel : std::initializer_list<Panel*>{&notice, &about, &audioEffects, &videoEffects})
                 if (panel->isShown() && from == panel->hwnd()) return panel->hide(), true;
-        if (from == window.hwnd() && (menuBarKey(vk) || libraryKey(msg, ctrl, shift, alt))) return true;
+        if (from == window.hwnd()) {
+            if (menuBarKey(vk) || (!alt && libraryKey(vk, ctrl, shift))) return true;
+            if (library->typing() && writes(vk, ctrl, alt)) return false;      // never a command: it comes back as WM_CHAR
+        }
     }
     const std::optional<Cmd> cmd = commandForKey(vk, ctrl, shift, alt);
     if (!cmd) return false;
@@ -61,14 +60,12 @@ bool MainWindow::Impl::menuBarKey(WPARAM vk) {
     return index.has_value();
 }
 
-bool MainWindow::Impl::libraryKey(const MSG& msg, bool ctrl, bool shift, bool alt) {
-    if (!libraryShown || alt) return false;
+bool MainWindow::Impl::libraryKey(WPARAM vk, bool ctrl, bool shift) {
+    if (!libraryShown) return false;
     picked = true;
-    if (library->onKey(msg.wParam, ctrl, shift)) return true;
+    if (library->onKey(vk, ctrl, shift)) return true;
     picked = false;
-    if (ctrl) return false;
-    const auto letter = letterOf(msg);
-    return letter && library->onChar(*letter);
+    return false;
 }
 
 bool MainWindow::Impl::appCommand(int command_) {

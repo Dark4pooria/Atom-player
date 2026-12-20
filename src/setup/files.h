@@ -79,7 +79,8 @@ public:
     // Opens <file>.new for writing and creates the folders above it. Nothing replaces anything before placeStaged().
     // The file stays open and locked until then, so what was checked is what gets placed. Null: see error.
     HANDLE stage(const std::wstring& relative, std::wstring& error);
-    bool placeStaged(std::wstring& error);
+    // The file named last goes after all others, so a run that is cut off before it leaves the old one there.
+    bool placeStaged(std::wstring& error, const std::wstring& last = {});
     bool retire(const std::wstring& relative, std::wstring& error);            // takes a file away; a missing one is fine
     void commit();
 

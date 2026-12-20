@@ -60,6 +60,31 @@ TEST(subtitles_are_found_by_name) {
     fs::remove_all(L"\\\\?\\" + in.native());
 }
 
+// Windows follows such a link, even to another PC. Needs the right to create links, which accounts without "developer mode" lack.
+TEST(links_are_not_followed) {
+    const fs::path in = fs::temp_directory_path() / "atom-player-links", outside = fs::temp_directory_path() / "atom-player-outside";
+    for (const fs::path& path : {in, outside, outside / "deeper"}) fs::create_directories(path);
+    for (const wchar_t* name : {L"film.srt", L"film.sub", L"film.mkv", L"deeper/episode.mkv"}) write(outside / name);
+    write(in / "film.mkv");
+    write(in / "film.de.srt");
+    write(in / "film.idx");
+    const auto link = [&](const wchar_t* name, const fs::path& target, DWORD kind) {
+        return CreateSymbolicLinkW((in / name).c_str(), target.c_str(), kind | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE) != 0;
+    };
+    const bool made = link(L"film.srt", outside / "film.srt", 0) && link(L"film.sub", outside / "film.sub", 0) && link(L"Subs", outside, SYMBOLIC_LINK_FLAG_DIRECTORY) &&
+                      link(L"Season 2", outside / "deeper", SYMBOLIC_LINK_FLAG_DIRECTORY) && link(L"film 2.mkv", outside / "film.mkv", 0);
+    if (made) {
+        CHECK(isSymbolicLink(in / "film.srt") && isSymbolicLink(in / "Subs"));
+        CHECK_EQ(found(in / "film.mkv"), L"film.de.srt|");
+        CHECK(expandPaths({in}).media == std::vector<std::wstring>{in / "film.mkv"});
+        CHECK_EQ(expandPaths({in / "Season 2"}).media.size(), size_t{1});       // named by the user
+    } else {
+        std::printf("  skipped: this account may not create symbolic links\n");
+    }
+    CHECK(!isSymbolicLink(in / "film.mkv") && !isSymbolicLink(in) && !isSymbolicLink(in / "missing"));
+    for (const fs::path& path : {in, outside}) fs::remove_all(path);
+}
+
 TEST(the_right_subtitle_comes_first) {
     const std::wstring_view order[] = {L".en", L".eng.sdh", L"", L".cc", L".English.forced", L".forced", L".fr", L".fr.hi", L".fr.forced"};
     for (size_t i = 1; i < std::size(order); ++i) CHECK(subtitleRank(order[i - 1], L"en-GB") < subtitleRank(order[i], L"en-GB"));
@@ -78,6 +103,20 @@ TEST(the_subtitle_gate) {
         CHECK(check(cues(5'001, times, "x\n\n")) == large);
         CHECK(check(cues(5'001, times, "x\r\r")) == large);
     }
+    // Other ways to write times that the engine understands too. All of these were seen on screen at the same moment.
+    const std::string script = "Dialogue: " + std::string(80, '0') + ",0:00:01.00,0:00:30.00,Default,,0,0,0,,", apart = "0:00:01.00" + std::string(90, ' ') + "0:00:30.00 D ";
+    for (const std::string& times : {std::string("0:00:01.00 0:00:30.00 D "), std::string("@100 @3000 D "), apart, script, std::string("\t00:00:01,000 --> 00:00:30,000\n"), std::string(90, ' ') + "00:00:01,000 --> 00:00:30,000\n",
+                                     std::string("+00:00:01,000 --> 00:00:30,000\n"), std::string("00: 00: 01, 000 --> 00: 00: 30, 000\n"), std::string("00:00:01,000000000 --> 00:00:30,000\n"), std::string("{ +24}{ 720}"),
+                                     std::string("+24, +720,"), std::string("-29 29\n"), std::string("<time begin=\"0:00:01\" end=\"0:00:30\"/>"), std::string("text<TIME begin=1>")}) {
+        CHECK(check(cues(5'000, times.c_str(), "x\n\n")) == fine);
+        CHECK(check(cues(5'001, times.c_str(), "x\n\n")) == large);
+    }
+    std::string hidden;                                     // each begins at another time, but all are there at 0:00:30
+    for (int i = 0; i < 5'001; ++i) hidden += std::format("-{}:00:01,000 --> 00:00:30,000\nx\n\n", i);
+    CHECK(check(hidden) == large);
+    CHECK(check(cues(5'001, "<time begin=\"0:00:01\" end=\"0:00:30\"/>")) == large);               // in one line
+    for (const char* text : {"1\n", "- 3 men and 4 women\n", "{\\an8}text\n", "[music] 1 2\n", "<i>1 2</i>\n", "0:00:01:text\n", "[00:01.00]text\n"}) CHECK(check(cues(20'000, text)) == fine);
+
     std::string wide;                                       // UTF-16
     for (const char c : "\xFF\xFE" + cues(5'001, moment, "x\n\n")) (wide += c) += '\0';
     CHECK(check(wide) == large);
@@ -91,11 +130,72 @@ TEST(the_subtitle_gate) {
     CHECK(check(cues(1'500'000, "", "x\n")) == fine);
     CHECK(check(cues(1'500'001, "", "x\n")) == large);
     CHECK(check(cues(1'400'000, "", std::string(80, 'M').append("\n").c_str())) == large);       // 113 MB
-    CHECK(check("PG" + std::string(1'000'000, '\1')) == fine);                                    // pictures have no lines
+
+    const std::string pictures("PG\0\1\2\3\0\0\0\0\x16\0\x13", 13), matroska("\x1A\x45\xDF\xA3\xA3\x42\x82\x88matroska\x18\x53\x80\x67\1\0\0", 23), noise(1'000'000, '\1');
+    CHECK(check(pictures + noise) == fine);                 // pictures have no lines
+    CHECK(check(matroska + noise) == fine);
+    for (const std::string front : {"PG", "PG\n", "PG12345678\x16\t\t", "\x1A\x45\xDF\xA3", "\x1A\x45\xDF\xA3\nFORMAT=TIME\n", "\x1A\x45\xDF\xA3******** START SCRIPT ********\n"}) {
+        CHECK(check(front + noise) == large);
+        CHECK(check(front + noise + std::string(10, '\0')) == large);
+    }
     for (const char* odd : {"", "\n", "{", "{1}{", "Dialogue:", "Dialogue: 0,", "1:", "1:2 -->", " --> ", "99999999999999999999999999999999999999999999999999:1 --> 1"}) CHECK(check(odd) == fine);
+
+    // Lyrics: the engine keeps a copy of the text for every time in front of it.
+    std::string lyrics, song;
+    for (int line = 0; line < 5; ++line) {
+        for (int i = 0; i < 5'000; ++i) lyrics += std::format("[{:02}:{:02}.{:02}]", line, i / 100, i % 100);
+        lyrics += std::string(100'000, 'x') + "\n";
+    }
+    for (int i = 0; i < 200; ++i) song += std::format("[{:02}:{:02}.00] [{:02}:{:02}.00]La la la\n", i / 60, i % 60, i / 60 + 4, i % 60);
+    CHECK(check(lyrics) == large);
+    CHECK(check(lyrics.substr(0, 150'001)) == large);       // one line of them
+    CHECK(check(song) == fine);
+    CHECK(check(cues(1'400, "", (cues(1'100, "[00:01.00]", "") + "x\n").c_str())) == large);      // 1.5 million cues
+
+    // Files that are loaded together share the limits.
+    SubtitleText used;
+    write(folder() / "gate.srt", cues(700'000, "", "x\n"));
+    for (const auto expected : {fine, fine, large, large}) CHECK(checkSubtitle(folder() / "gate.srt", used) == expected);
+    CHECK_EQ(used.lines, size_t{1'400'000});                // what was refused takes nothing
+    CHECK_EQ(used.bytes, uint64_t{2'800'002});
+    write(folder() / "gate.srt");
+    CHECK(checkSubtitle(folder() / "gate.srt", used) == fine);
     CHECK(checkSubtitle(folder() / "no such file.srt") == SubtitleCheck::Unreadable);
     CHECK(checkSubtitle(folder()) == SubtitleCheck::Unreadable);
     fs::remove(folder() / "gate.srt");
+}
+
+// Every one of these is allowed, but the engine keeps about 900 MB for each.
+TEST(many_large_subtitles_beside_the_film) {
+    const fs::path in = emptyFolder(L"many");
+    fs::copy_file(film(), in / "film.mp4");
+    std::string lines;
+    for (int i = 0; i < 1'400'000; ++i) lines += std::format("{{{}}}{{{}}}x\n", i, i + 1);
+    for (int i = 0; i < 6; ++i) write(in / std::format("film.{}.sub", i), lines);
+    write(in / "film.en.srt");                              // the best one for an English Windows, and small
+    std::string lyrics;
+    for (int line = 0; line < 5; ++line) {
+        for (int i = 0; i < 5'000; ++i) lyrics += std::format("[{:02}:{:02}.{:02}]", line, i / 100, i % 100);
+        lyrics += std::string(100'000, 'x') + "\n";
+    }
+    write(in / "film.lrc", lyrics);
+
+    const auto memory = [] {
+        PROCESS_MEMORY_COUNTERS_EX counters{};
+        GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof counters);
+        return counters.PrivateUsage / 1e6;
+    };
+    Stage s;
+    const double before = memory();
+    REQUIRE(s.open(in / "film.mp4"));
+    CHECK(s.wait([&] { return externalSubtitles(s.state()).size() >= 2; }, 20'000));
+    s.run(1'000);
+    std::printf("  %zu of 8 files are listed, %.0f MB more than before\n", externalSubtitles(s.state()).size(), memory() - before);
+    CHECK_EQ(externalSubtitles(s.state()).size(), size_t{2});
+    CHECK(memory() - before < 1'500);
+    CHECK(s.state().position > 1);
+    s.shutDown();
+    fs::remove_all(in);
 }
 
 TEST(subtitles_beside_the_film) {

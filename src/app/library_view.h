@@ -11,6 +11,8 @@ public:
     ~LibraryView() override;
     void refresh(uint32_t changes);
     void focusSearch();
+    bool typing() const;                                    // the search field has the focus
+    void stopTyping();                                      // before the view is hidden
     bool onChar(wchar_t);                                   // true if the search field took it
     bool onKey(WPARAM vk, bool ctrl, bool shift);           // list and search keys; never Left/Right
     ui::Rect previewSlot() const;                           // where the main window puts the small picture; empty if none

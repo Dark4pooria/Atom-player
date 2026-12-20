@@ -59,7 +59,7 @@ bool AboutPanel::createFor(HWND owner, std::function<void(Cmd)> onCommand) {
     line(L"Version " + fromUtf8(toString(appVersion())), TextStyle::Body, theme::textSecondary, 18, 12);
     line(L"Plays media with libmpv and FFmpeg. Both are free software under the GNU Lesser General Public License 2.1; "
          L"the licences are in the program folder.", TextStyle::Small, theme::textSecondary, 46, 4);
-    if (!engine.empty()) line(L"Engine " + fromUtf8(engine), TextStyle::Small, theme::textDisabled, 16);
+    if (!engine.empty()) line(L"Engine " + fromUtf8(engine), TextStyle::Small, theme::textSecondary, 16);
 
     auto* page = root().emplace<PushButton>(L"Project page");
     const float width = page->preferredWidth();

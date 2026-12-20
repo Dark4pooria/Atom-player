@@ -42,4 +42,10 @@ std::wstring fromUtf8(std::string_view text) {
     return out;
 }
 
+std::wstring displayName(std::wstring name) {
+    std::ranges::replace_if(name, [](wchar_t c) { return c == L'\n' || c == L'\t'; }, L' ');
+    std::erase_if(name, [](wchar_t c) { return c < 0x20 || (c >= 0x7F && c < 0xA0) || (c >= 0x2028 && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069); });
+    return name;
+}
+
 }  // namespace atom

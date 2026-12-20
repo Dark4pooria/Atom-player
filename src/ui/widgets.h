@@ -72,7 +72,7 @@ public:
     bool onMouseDown(const MouseEvent&) override;   // double click = default
     void onMouseMove(const MouseEvent&) override; void onMouseUp(const MouseEvent&) override; bool onWheel(const MouseEvent&) override;
     void onMouseEnter() override; void onMouseLeave() override; void onCaptureLost() override;
-private: double min_, max_, def_, step_, value_; bool vertical_, dragging_ = false; void setFrom(Point); void change(double); Point knobCenter() const;
+private: double min_, max_, def_, step_, value_, wheelRest_ = 0; bool vertical_, dragging_ = false; void setFrom(Point); void change(double); Point knobCenter() const;
 };
 
 class Checkbox : public Widget {
@@ -98,16 +98,16 @@ private: std::vector<std::wstring> names_; int selected_ = 0;
 class Dropdown : public Widget {
 public:
     std::function<void(int)> onSelect;
-    void setItems(std::vector<std::wstring>, int selected);   // selected -1 = shows placeholder
+    void setItems(std::vector<std::wstring>, int selected);   // selected -1 = shows placeholder; closes a menu with other lines
     std::wstring placeholder; int selected() const { return selected_; } void select(int);
     void paint(Painter&) override; bool onMouseDown(const MouseEvent&) override;   // opens a ui::Menu
-private: std::vector<std::wstring> items_; int selected_ = -1;
+private: std::vector<std::wstring> items_; int selected_ = -1; bool open_ = false;
 };
 
 class ProgressBar : public Widget { public: void setValue(double fraction); void paint(Painter&) override; private: double value_ = 0; };
 
 // Search field. Text is typed at the end; Backspace deletes, Ctrl+Backspace and Esc clear, Ctrl+V pastes one line.
-// The window routes WM_CHAR and keys to it while focused(); Left/Right are never consumed.
+// The window routes WM_CHAR and keys to it while focused(); Left/Right are never consumed. Input methods are on only then.
 class SearchField : public Widget {
 public:
     std::function<void(const std::wstring&)> onChange;

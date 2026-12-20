@@ -50,11 +50,15 @@ void SubtitleQueue::reset() {
 void SubtitleQueue::find(const std::wstring& film) {
     finding_ = true;
     std::thread([shared = shared_, round = round_, film] {
-        std::vector<FoundSubtitle> found = findSubtitles(film, displayLanguage());
-        std::erase_if(found, [&](const FoundSubtitle& file) { return shared->round != round || checkSubtitle(file.path) != SubtitleCheck::Fine; });
-        const auto best = std::ranges::min_element(found, {}, &FoundSubtitle::rank);
-        std::vector<File> files;
-        for (auto file = found.begin(); file != found.end(); ++file) files.push_back({file->path, false, file == best});
+        const std::vector<FoundSubtitle> found = findSubtitles(film, displayLanguage());
+        std::vector<const FoundSubtitle*> byRank;
+        for (const FoundSubtitle& file : found) byRank.push_back(&file);
+        std::ranges::stable_sort(byRank, {}, &FoundSubtitle::rank);
+        SubtitleText used;                      // the engine keeps them all in memory, so the best ones come first
+        std::erase_if(byRank, [&](const FoundSubtitle* file) { return shared->round != round || checkSubtitle(file->path, used) != SubtitleCheck::Fine; });
+        std::vector<File> files;                // in the order they were found
+        for (const FoundSubtitle& file : found)
+            if (std::ranges::find(byRank, &file) != byRank.end()) files.push_back({file.path, false, &file == byRank.front()});
         shared->hand({round, true, std::move(files)});
     }).detach();
 }

@@ -48,6 +48,8 @@ struct Question {
 };
 
 std::vector<std::wstring> ask(HWND owner, const Question& question) {
+    static bool asking = false;                             // the panels stay usable meanwhile, and so do their buttons
+    if (asking) return {};
     ComPtr<IFileOpenDialog> dialog;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) return {};
     FILEOPENDIALOGOPTIONS options = 0;
@@ -59,7 +61,9 @@ std::vector<std::wstring> ask(HWND owner, const Question& question) {
     if (!question.folder.empty() && SUCCEEDED(SHCreateItemFromParsingName(question.folder.c_str(), nullptr, IID_PPV_ARGS(&folder)))) dialog->SetFolder(folder.Get());
 
     SetWindowSubclass(owner, closeFirst, 0, reinterpret_cast<DWORD_PTR>(dialog.Get()));
+    asking = true;
     const HRESULT answer = dialog->Show(owner);
+    asking = false;
     RemoveWindowSubclass(owner, closeFirst, 0);
     return SUCCEEDED(answer) ? paths(dialog.Get()) : std::vector<std::wstring>();
 }

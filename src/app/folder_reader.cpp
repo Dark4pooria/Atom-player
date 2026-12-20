@@ -66,6 +66,8 @@ struct FolderReader::Job {
 void FolderReader::Job::take(const WIN32_FIND_DATAW& found) {
     const std::wstring_view name = found.cFileName;
     if (name == L"." || name == L".." || (found.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))) return;
+    // A symbolic link may lead to any computer, and just asking for its target signs the user in there.
+    if ((found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && found.dwReserved0 == IO_REPARSE_TAG_SYMLINK) return;
     if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
         const bool link = (found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(found.dwReserved0);
         if (!link || !leadsBack(listing.path + L'\\' + found.cFileName, trail)) listing.entries.push_back({FolderEntry::Kind::Folder, std::wstring(name)});

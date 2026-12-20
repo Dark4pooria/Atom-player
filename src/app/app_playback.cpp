@@ -41,8 +41,8 @@ void App::Impl::moveTo(double to, bool dragging) {
 void App::skip(double delta) { impl_->skip(delta); }
 
 void App::Impl::skip(double delta) {
-    if (file == File::None) return;
-    if (file == File::Opening) {                // its length is not known yet
+    if (stopped()) return;
+    if (file != File::Open) {                   // its length is not known yet
         earlySkip = std::max(0.0, earlySkip + delta);
         return notify(kPosition);
     }
@@ -72,8 +72,12 @@ void App::seekFraction(double fraction, bool dragging) {
 
 bool App::Impl::jumpedToEnd() const { return lastJump && state().position <= *lastJump + kEndZone; }
 
+void App::Impl::forgetRepeatedJump() {
+    if (lastJump && !seeker.pending() && state().position + kEndZone < *lastJump) lastJump.reset();
+}
+
 bool App::Impl::atLastFrame() const {
-    if (file != File::Open) return false;
+    if (file != File::Open || loop.active()) return false;
     const double duration = state().duration;
     const bool there = duration > 0 && seeker.displayPosition() >= duration - kLastFrame;
     return seeker.pending() ? there : state().atEnd || (paused && there);
@@ -83,8 +87,8 @@ bool App::Impl::atLastFrame() const {
 
 void App::togglePlay() {
     Impl& d = *impl_;
-    if (d.opener.playWaits()) return;
-    if (d.file == Impl::File::None) return d.startPlaylist();
+    if (d.stopped()) return d.startPlaylist();
+    if (d.file == Impl::File::None) return;     // what was chosen is still being looked up
     if (d.atLastFrame()) return d.playOrStop(d.playlist.nextAfterEnd());
     d.paused = !d.paused;
     d.player->setPaused(d.paused);
@@ -99,8 +103,8 @@ void App::previous() {
 
 void App::frameStep(bool forward) {
     Impl& d = *impl_;
-    if (d.file != Impl::File::Open) return;
-    d.paused = true;                            // the engine does the same
+    if (d.file != Impl::File::Open || !d.state().hasVideo) return;
+    d.paused = true;                            // the engine does the same, but not for sound
     d.player->frameStep(forward);
 }
 
@@ -145,6 +149,7 @@ void App::dragMarker(bool isA, double fraction) {
 
 void App::Impl::applyLoop() {
     const bool active = loop.active();          // the engine would already take A alone for a loop up to the end
+    if (!active) forgetRepeatedJump();
     player->setAbLoop(active ? loop.a() : std::nullopt, active ? loop.b() : std::nullopt);
     if (log::enabled()) {
         std::string fields = active ? "stage=active" : loop.a() ? "stage=a" : "stage=off";

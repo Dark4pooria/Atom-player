@@ -84,6 +84,18 @@ TEST(links_that_lead_back_are_hidden) {
     RemoveDirectoryW(aside.c_str());
 }
 
+// A link can name a folder on any computer. Windows would sign in there as soon as somebody looks at its target.
+TEST(symbolic_links_are_left_out) {
+    const std::wstring folder = sampleRoot + L"\\Videos\\Holidays", toFolder = folder + L"\\Far away", toFile = folder + L"\\Far away.mp4";
+    constexpr DWORD kPlainUser = SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE;
+    const bool made = CreateSymbolicLinkW(toFolder.c_str(), (sampleRoot + L"\\Music").c_str(), SYMBOLIC_LINK_FLAG_DIRECTORY | kPlainUser) &&
+                      CreateSymbolicLinkW(toFile.c_str(), (sampleRoot + L"\\Videos\\Harbour at dawn.mkv").c_str(), kPlainUser);
+    if (made) CHECK(names(readFolder({sampleRoot + L"\\Videos", folder})) == std::vector<std::string>({"Norway", "Packing.mov"}));
+    else std::printf("  (skipped: symbolic links need developer mode here)\n");
+    RemoveDirectoryW(toFolder.c_str());              // the links only
+    DeleteFileW(toFile.c_str());
+}
+
 TEST(double_click_and_enter_play) {
     Library lib;
     lib.doubleClick(row(2));
@@ -189,6 +201,18 @@ TEST(folders_are_entered_and_left) {
     lib.click(kPlaylistEntry);
     lib.settle();
     CHECK_EQ(lib.library->dropIndex({400, kFirstRow + 24 + 2}), size_t{1});
+}
+
+TEST(a_folder_opened_twice_while_it_is_read) {
+    Library lib;
+    lib.click(kVideosEntry);
+    lib.settle();
+    lib.doubleClick(row(0));                         // Holidays; the answer waits in the queue
+    lib.doubleClick(row(0));                         // still the old rows
+    lib.settle();
+    CHECK(lib.key(VK_BACK));
+    lib.settle();
+    CHECK(!lib.key(VK_BACK));                        // one step was enough
 }
 
 TEST(a_folder_opened_again_is_read_again) {
@@ -356,6 +380,20 @@ TEST(picture_sliders_apply_while_dragging) {
     CHECK(p.app.effects().picture.contrast > 5);
     p.clickIn(p.video, {345, 245});                                                 // Reset
     CHECK(p.app.effects().picture == PictureSettings{});
+}
+
+TEST(slow_scrolling_moves_a_picture_slider) {
+    Panels p;
+    const auto scroll = [&](int delta) {
+        const float s = p.video.scale();
+        POINT at{std::lround((kSliderMiddle + 20) * s), std::lround((69 + 42) * s)};
+        ClientToScreen(p.video.hwnd(), &at);
+        SendMessageW(p.video.hwnd(), WM_MOUSEWHEEL, MAKEWPARAM(0, delta), MAKELPARAM(at.x, at.y));
+    };
+    for (int i = 0; i < 10; ++i) scroll(12);
+    CHECK_EQ(p.app.effects().picture.brightness, 1);
+    for (int i = 0; i < 20; ++i) scroll(-12);
+    CHECK_EQ(p.app.effects().picture.brightness, -1);
 }
 
 TEST(double_click_returns_to_normal) {

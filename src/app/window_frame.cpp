@@ -25,6 +25,13 @@ MONITORINFO infoOf(HMONITOR monitor) {
     return info;
 }
 
+// Moves and shrinks a window so that all of it can be seen. The grips may hang over the edges.
+RECT fitInto(const RECT& work, RECT window, int grip) {
+    const LONG w = std::min(window.right - window.left, work.right - work.left + 2 * grip), h = std::min(window.bottom - window.top, work.bottom - work.top + grip);
+    const LONG x = std::clamp(window.left, work.left - grip, work.right + grip - w), y = std::clamp(window.top, work.top, work.bottom + grip - h);
+    return {x, y, x + w, y + h};
+}
+
 // A taskbar that hides itself comes back only if the pointer can touch the edge of the screen beneath the window.
 void leaveEdgeForTaskbar(RECT& client, HMONITOR monitor) {
     constexpr LONG kEdge = 2;
@@ -53,18 +60,14 @@ RECT WindowFrame::startBounds(const Settings& s) {
         wanted.bottom = wanted.top + s.windowH;
         monitor = MonitorFromRect(&wanted, MONITOR_DEFAULTTONULL);
     }
-    const bool known = monitor != nullptr;
-    if (!known) monitor = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
-
-    const RECT work = infoOf(monitor).rcWork;
     const auto dpi = static_cast<UINT>(GetDpiForSystem());                 // good enough for the grips
-    const int grip = gripWidth(dpi), roomW = work.right - work.left + 2 * grip, roomH = work.bottom - work.top + grip;
-    const int w = std::min(known ? s.windowW : scaled(kDefault.w, dpi) + 2 * grip, roomW);
-    const int h = std::min(known ? s.windowH : scaled(kDefault.h, dpi) + grip, roomH);
-    const int right = work.left - grip + roomW - w, bottom = work.top + roomH - h;
-    const int x = known ? std::clamp<int>(wanted.left, work.left - grip, right) : (work.left - grip + right) / 2;
-    const int y = known ? std::clamp<int>(wanted.top, work.top, bottom) : (work.top + bottom) / 2;
-    return {x, y, x + w, y + h};
+    const int grip = gripWidth(dpi);
+    if (monitor) return fitInto(infoOf(monitor).rcWork, wanted, grip);
+
+    const RECT work = infoOf(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY)).rcWork;
+    const int w = scaled(kDefault.w, dpi) + 2 * grip, h = scaled(kDefault.h, dpi) + grip;
+    const int x = (work.left + work.right - w) / 2, y = (work.top + work.bottom + grip - h) / 2;
+    return fitInto(work, {x, y, x + w, y + h}, grip);
 }
 
 void WindowFrame::attach(HWND hwnd) {
@@ -140,11 +143,23 @@ void WindowFrame::setFullscreen(bool on) {
     SetWindowLongPtrW(hwnd_, GWL_STYLE, on ? style & ~kFrameStyles : style | kFrameStyles);
     if (on) {
         GetWindowRect(hwnd_, &before_);
+        workBefore_ = infoOf(MonitorFromRect(&before_, MONITOR_DEFAULTTONEAREST)).rcWork;
         coverMonitor();
     } else {
-        SetWindowPos(hwnd_, nullptr, before_.left, before_.top, before_.right - before_.left, before_.bottom - before_.top,
-                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        const RECT r = placeAfterFullscreen();
+        SetWindowPos(hwnd_, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
+}
+
+// The same place as before, unless its monitor has gone or changed in the meantime.
+RECT WindowFrame::placeAfterFullscreen() const {
+    const HMONITOR home = MonitorFromRect(&before_, MONITOR_DEFAULTTONULL);
+    RECT work = infoOf(home ? home : MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST)).rcWork;
+    if (home && EqualRect(&work, &workBefore_)) return before_;
+    const int grip = gripWidth(dpi());
+    if (!IsZoomed(hwnd_)) return fitInto(work, before_, grip);
+    InflateRect(&work, grip, grip);                                        // as Windows does it
+    return work;
 }
 
 void WindowFrame::coverMonitor() const {

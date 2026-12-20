@@ -33,7 +33,6 @@ struct MainWindow::Impl {
     void arrange(ui::Size);
     void placeVideo();
     void setActive(bool);
-    void useTextInput();
     std::optional<LRESULT> titleMessage(UINT, WPARAM, LPARAM);   // the green button is part of the frame
     template <class P> void togglePanel(P&);
     void armTimer();
@@ -41,7 +40,7 @@ struct MainWindow::Impl {
 
     // Input (main_window_input.cpp)
     bool key(const MSG&);
-    bool libraryKey(const MSG&, bool ctrl, bool shift, bool alt);
+    bool libraryKey(WPARAM vk, bool ctrl, bool shift);
     bool menuBarKey(WPARAM vk);
     void command(Cmd);
     bool appCommand(int);

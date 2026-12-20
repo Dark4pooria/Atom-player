@@ -140,6 +140,7 @@ void ListView::modelChanged() {
     d.selected.resize(d.count);
     if (d.focus && *d.focus >= d.count) d.focus.reset();
     if (d.anchor && *d.anchor >= d.count) d.anchor.reset();
+    d.pending.reset();                                          // another file may be at that place by now
     layout();
     invalidate();
     if (!before.empty() && before.back() >= d.count && onSelectionChanged) onSelectionChanged();
@@ -150,6 +151,7 @@ void ListView::setSelection(std::vector<size_t> rows) {
     d.selected.assign(d.count, false);
     for (const size_t row : rows) if (row < d.count) d.selected[row] = true;
     d.focus = d.anchor = rows.empty() || rows.front() >= d.count ? std::nullopt : std::optional(rows.front());
+    d.pending.reset();
     invalidate();
 }
 

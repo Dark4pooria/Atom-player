@@ -62,7 +62,7 @@ void PlaylistRows::paintRow(Painter& p, size_t row, Rect r, bool selected, bool)
     const bool current = at == playlist_.current();
     Inks ink = inks(selected);
     if (item.failed) {
-        ink.name = ink.detail = selected ? theme::textSecondary : theme::textDisabled;
+        ink.name = ink.detail = selected ? theme::text : theme::textQuiet;
         paintMark(p, Icon::Warning, r, ink.name);
     } else if (current) {
         ink.name = theme::glyphOn;
@@ -77,7 +77,7 @@ void FolderRows::paintRow(Painter& p, size_t row, Rect r, bool selected, bool) {
     const Inks ink = inks(selected);
     const bool folder = entry.kind == FolderEntry::Kind::Folder;
     paintMark(p, folder ? Icon::Folder : entry.kind == FolderEntry::Kind::Sound ? Icon::Music : Icon::Film, r, folder ? theme::glyph : ink.detail);
-    p.text(entry.name, nameColumn(r), TextStyle::Body, ink.name);
+    p.text(displayName(entry.name), nameColumn(r), TextStyle::Body, ink.name);
     if (folder) p.icon(Icon::ChevronRight, Rect{r.right() - kDetailRight - 10, r.y, 10, r.h}.centered(10, 10), ink.detail);
     else p.text(sizeText(entry.size), detailColumn(r), TextStyle::Time, ink.detail, Align::Right);
 }

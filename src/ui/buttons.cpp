@@ -267,6 +267,7 @@ bool Tabs::onMouseDown(const MouseEvent& e) {
 // ---- Dropdown --------------------------------------------------------------------------------------------------
 
 void Dropdown::setItems(std::vector<std::wstring> items, int selected) {
+    if (open_ && items != items_) dismissMenus();
     items_ = std::move(items);
     selected_ = selected;
     invalidate();
@@ -294,7 +295,9 @@ bool Dropdown::onMouseDown(const MouseEvent& e) {
     std::vector<MenuItem> menu;
     for (int i = 0; i < static_cast<int>(items_.size()); ++i) menu.push_back({.id = i + 1, .text = items_[i], .checked = i == selected_});
     const RECT box = window()->toScreen(bounds_);
+    open_ = true;
     const int chosen = trackMenuBeside(window()->hwnd(), box, menu, nullptr, box.right - box.left).id - 1;
+    open_ = false;
     if (chosen < 0) return true;
     select(chosen);
     if (onSelect) onSelect(chosen);

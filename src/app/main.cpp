@@ -9,6 +9,7 @@
 #include "core/hardening.h"
 #include "core/log.h"
 #include "core/memory_cap.h"
+#include "ui/gfx.h"
 
 using namespace atom;
 
@@ -33,6 +34,7 @@ int runPlayer(CommandLine start) {
         window.openAtStart(std::move(start.paths));
         if (window.open(start.updateFeed)) code = runMessages(window);
     }
+    ui::shutdownGraphics();
     OleUninitialize();
     return code;
 }

@@ -28,7 +28,7 @@ public:
     explicit FolderReader(std::function<void(FolderListing)> onRead);
     ~FolderReader();
     // `trail`: the folders from the section down to the wanted one. Links that lead back to one of them are left out, so
-    // that nobody can walk in circles. A running read is dropped.
+    // that nobody can walk in circles, and so is every symbolic link. A running read is dropped.
     void read(std::vector<std::wstring> trail);
     void cancel();
 private:

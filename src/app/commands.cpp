@@ -77,18 +77,10 @@ void openAddress(HWND owner, Cmd cmd) {
     ShellExecuteExW(&open);
 }
 
-void installUpdate(App& app, CommandHost& host) {
-    const UpdateStatus::Stage stage = app.updater().status().stage;
-    if (stage == UpdateStatus::Stage::Available) app.updater().download();
-    if (stage != UpdateStatus::Stage::Ready) return;
-    app.restartForUpdate = true;
-    host.quit();
-}
-
 void addSubtitles(App& app, CommandHost& host) {
     if (!app.player().hasVideo || app.playlist().current() == Playlist::npos) return;
-    const std::wstring video = app.playlist().at(app.playlist().current()).path;
-    for (const std::wstring& path : chooseSubtitles(host.dialogOwner(), video)) app.addSubtitle(path);
+    const MediaItem video = app.playlist().at(app.playlist().current());                    // another one may play when the dialog closes
+    app.addSubtitles(video.id, chooseSubtitles(host.dialogOwner(), video.path));
 }
 
 template <class Edit> void change(App& app, Edit edit) {
@@ -214,7 +206,7 @@ void runCommand(Cmd cmd, App& app, CommandHost& host) {
     case Cmd::Escape: return host.escape();
     case Cmd::AutoUpdate: return app.setAutoUpdate(!app.settings().autoUpdate);
     case Cmd::CheckForUpdates: return app.updater().checkNow();
-    case Cmd::InstallUpdate: return installUpdate(app, host);
+    case Cmd::InstallUpdate: return app.installUpdate() ? host.quit() : void();
     case Cmd::ChooseDefaultApps: case Cmd::OpenWebsite: return openAddress(host.dialogOwner(), cmd);
     case Cmd::About: return host.showAbout();
     default: return selectTrack(app, static_cast<int>(cmd));

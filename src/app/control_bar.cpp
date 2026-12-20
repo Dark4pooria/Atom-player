@@ -72,7 +72,7 @@ struct ControlBar::Impl {
         volume->notch = 100;
         volume->valueText = [](double v) { return std::to_wstring(std::lround(v)) + L" %"; };
         volume->onChange = [this](double v) { app.setVolume(static_cast<int>(std::lround(v))); };
-        percent = bar.emplace<Label>(L"", TextStyle::Time, theme::textSecondary, Align::Left);
+        percent = bar.emplace<Label>(L"", TextStyle::Time, theme::textSecondary, Align::Right);
         const ButtonGroup::Item fullscreen{.id = Id::Fullscreen, .icon = Icon::FullscreenEnter, .tooltip = L"Full screen", .width = kButton};
         tools = group({{.id = Id::Effects, .icon = Icon::Sliders, .tooltip = L"Video effects", .width = kButton}, fullscreen});
         toolsNarrow = group({fullscreen});

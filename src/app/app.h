@@ -3,6 +3,7 @@
 #pragma once
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 #include "core/ab_loop.h"
@@ -29,11 +30,12 @@ struct VideoEffects {
 class App {
 public:
     App(); ~App();
-    void start(HWND videoHost, HWND notifyWnd, UINT playerMsg, UINT updaterMsg, const std::wstring& testFeed);
+    void start(HWND videoHost, HWND notifyWnd, UINT playerMsg, UINT updaterMsg, const std::wstring& testFeed,
+               std::span<const PublicKey> testKeys = {});       // see Updater::start
     void onPlayerMessage();  void onUpdaterMessage();
     void onTimer();                          // the owner calls this when nextTimerMs() passes
     std::optional<double> nextTimerMs() const;   // absolute, log::nowMs() clock; the owner arms one WM_TIMER for it
-    void shutdown();                         // saves settings, stops the engine, starts a pending update
+    void shutdown();                         // saves settings, stops the engine, starts a pending update unless updates are off
 
     int subscribe(std::function<void(uint32_t changes)>);  void unsubscribe(int);
 
@@ -60,7 +62,9 @@ public:
 
     // Picture and subtitles
     void setEffects(const VideoEffects&);  void rotateBy(int degrees);  void resetPicture();  void resetGeometry();
-    void addSubtitle(const std::wstring& path);  void selectTrack(TrackType, int id);  void cycleSubtitle();  void nudgeSubtitle(double seconds);
+    void addSubtitle(const std::wstring& path);
+    void addSubtitles(uint32_t video, const std::vector<std::wstring>& paths);      // only while this item of the playlist plays
+    void selectTrack(TrackType, int id);  void cycleSubtitle();  void nudgeSubtitle(double seconds);
 
     // Read side
     const PlayerState& player() const;  const Playlist& playlist() const;  const AbLoop& loop() const;
@@ -72,7 +76,7 @@ public:
     Settings& settings();  Updater& updater();
     const Settings& settings() const;  const Updater& updater() const;
     void setAutoUpdate(bool);
-    bool restartForUpdate = false;           // set by "Update ready": main() relaunches through the setup
+    bool installUpdate();                    // the user wants it: downloads or starts it. True: close now, the setup waits for that
 private:
     struct Impl; std::unique_ptr<Impl> impl_;
 };

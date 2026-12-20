@@ -26,7 +26,7 @@ void paintPill(Painter& p, Rect row, size_t count, bool selected) {
     const float w = std::max(24.0f, std::ceil(measureText(text, TextStyle::Heading)) + 14);
     const Rect pill{row.right() - 9 - w, row.y + 5, w, 14};
     p.fillRounded(pill, 7, selected ? theme::text : theme::pill);
-    p.text(text, pill, TextStyle::Heading, selected ? rgb(0x303030) : theme::text, Align::Center);
+    p.text(text, pill, TextStyle::Heading, selected ? rgb(0x303030) : theme::glyphOn, Align::Center);
 }
 
 }  // namespace
@@ -75,7 +75,7 @@ void LibrarySidebar::paint(Painter& p) {
     p.fill(bounds_, theme::sidebar);
     const float edge = bounds_.right() - 0.5f;
     for (const auto& [text, y] : {std::pair{L"LIBRARY", kTop}, std::pair{L"MY COMPUTER", kSecondHeading}})
-        p.text(text, {bounds_.x + 10, bounds_.y + y, bounds_.w - 20, kHeading}, TextStyle::Heading, theme::sidebarHeading);
+        p.text(text, {bounds_.x + 10, bounds_.y + y, bounds_.w - 20, kHeading}, TextStyle::Heading, theme::textQuiet);
     for (const Entry& e : kEntries) {
         const Rect row{bounds_.x, bounds_.y + e.y, bounds_.w - 1, kRow};
         const bool on = e.section == selected_, hover = hot_ == &e - kEntries;

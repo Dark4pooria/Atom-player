@@ -35,16 +35,20 @@ constexpr size_t kMaxTracks = 500;                              // hostile files
 // answers again. So every file is opened twice: the picture alone with the software decoder, which takes a few milliseconds,
 // and then for playing. Changing the decoder of an open file instead may lose its first key frame, and the picture stands still.
 constexpr const char* kPictureTest = "hwdec=no,aid=no,sid=no";
-constexpr const char* kSoftwareOnly = "hwdec=no";
-constexpr const char* kHardwareAllowed = "hwdec=auto-safe";
+constexpr const char* kSoftwareOnly = "hwdec=no,aid=auto";          // the engine would keep the number of the sound track that was
+constexpr const char* kHardwareAllowed = "hwdec=auto-safe,aid=auto";    // chosen for the last film; this one may not have so many
 
 // MPEG transport and program streams (TV recordings, camcorders, discs) do not list their key frames. The engine starts reading
 // between two of them, and the first picture is that of the next one, up to many seconds too late, or none if there is no other.
-// So it has to start earlier.
+// So it has to start earlier. In MP4 files with VVC the key frame may belong behind the target, too.
 constexpr double kLead = 3;             // seconds; enough for nearly all recordings
 constexpr double kLongLead = 12;        // if the right picture did not come all the same
 constexpr double kOffTarget = 0.1;
-bool listsKeyFrames(std::string_view format) { return format != "mpegts" && format != "mpeg"; }
+bool isRecording(std::string_view format) { return format == "mpegts" || format == "mpeg"; }
+// In an AVI file that has lost its index, every picture may pass for a key frame.
+bool mayMiss(std::string_view format) { return isRecording(format) || format == "avi"; }
+// Pictures without times, as some cameras write them. The engine would end such a file at the first jump.
+bool hasTimes(std::string_view format) { return format != "h264" && format != "hevc" && format != "vvc" && format != "mjpeg"; }
 
 constexpr const wchar_t* kEngineBroken = L"The video engine could not be started. Please reinstall Atom Player.";
 constexpr const wchar_t* kNotProtected = L"The video engine cannot be run safely. Please reinstall Atom Player.";
@@ -53,7 +57,7 @@ constexpr const char* kSubtitleUnreadable = "This subtitle file cannot be read";
 constexpr const char* kSubtitleTooLarge = "This subtitle file is too large to be shown";
 
 // Replies and property changes carry one of these in the top byte of their id; LoadGate has its own.
-enum class Tag : uint64_t { None, Property, Snapshot, FirstPicture, Load, Subtitle, Seek, Landing };
+enum class Tag : uint64_t { None, Property, Snapshot, FirstPicture, Load, Subtitle, Seek, NewPicture, Landing };
 constexpr uint64_t makeId(Tag tag, uint64_t value) { return static_cast<uint64_t>(tag) << 56 | value; }
 constexpr Tag tagOf(uint64_t id) { return static_cast<Tag>(id >> 56); }
 constexpr uint64_t valueOf(uint64_t id) { return id & 0x00FF'FFFF'FFFF'FFFF; }
@@ -136,6 +140,7 @@ struct Engine {
     HWND notifyWindow = nullptr;
     UINT notifyMessage = 0;
     std::atomic<bool> notified{false};      // a message is on its way to the window
+    std::atomic<Clock::time_point> notifiedAt{};
     std::atomic<bool> started{false};       // the start-up thread is done with the fields below
     MpvApi api;
     mpv_handle* mpv = nullptr;
@@ -143,7 +148,9 @@ struct Engine {
     std::wstring error;
 
     void notify() {
-        if (!notified.exchange(true) && !PostMessageW(notifyWindow, notifyMessage, 0, 0)) notified = false;
+        if (notified.exchange(true)) return;
+        notifiedAt = Clock::now();
+        if (!PostMessageW(notifyWindow, notifyMessage, 0, 0)) notified = false;
     }
     void observe(const Observed& property) const {
         api.observe_property(mpv, makeId(Tag::Property, static_cast<uint64_t>(property.id)), property.name, property.format);
@@ -225,7 +232,7 @@ struct Player::Impl {
     uint64_t loadSerial = 0;
     int64_t entry = -1;                                 // the engine's number for it, -1 = not known yet
     std::string url;                                    // the path as the engine wants it
-    std::string format;                                 // FFmpeg's name for the kind of file
+    std::string format, pictureCodec;                   // FFmpeg's names for the kind of file and for what the picture is made with
     bool testing = false;                               // open with kPictureTest
     bool starting = false, opened = false;
     bool loadedDue = false;                             // FileLoaded waits for the snapshot
@@ -240,6 +247,9 @@ struct Player::Impl {
     enum class Jump { Begun, Accepted, Sent } jump = Jump::Begun;
     uint64_t seekSerial = 0;
     std::optional<double> landing;                      // where the last seek() has to arrive, if that is to be checked
+    Clock::time_point newsSince;                        // nothing that pump() finds has happened before
+    Clock::time_point landedSince;
+    bool newPicture = false;                            // since the jump; if there is none, the old one stays and only the sound is there
     double lead = 0;                                    // how far before its target an exact seek starts to read
 
     SubtitleQueue subtitles{[engine = engine] { engine->notify(); }};
@@ -273,7 +283,7 @@ struct Player::Impl {
     void sendWaiting();
     void set(const char* property, std::string value) { send({"set", property, std::move(value)}); }
     void load(const std::wstring& path);
-    void open(const char* options);
+    void open(std::string options);
     void resetPerFile();
     void applyGeometry();
     void sendMirror(Mirror source);
@@ -282,6 +292,7 @@ struct Player::Impl {
     void addSubtitle(const std::wstring& path);
     void nextSubtitle();
     void seek(SeekTarget to);
+    void chooseLead();
     void setLead(double seconds);
 
     void pump();
@@ -353,10 +364,11 @@ void Player::Impl::load(const std::wstring& path) {
     set("pause", "no");
 }
 
-void Player::Impl::open(const char* options) {
+void Player::Impl::open(std::string options) {
     entry = -1;
     starting = false;
-    send({"loadfile", url, "replace", "-1", options}, makeId(Tag::Load, loadSerial));
+    if (!testing) options += subtitlesOff ? ",sid=no" : ",sid=auto";
+    send({"loadfile", url, "replace", "-1", std::move(options)}, makeId(Tag::Load, loadSerial));
 }
 
 void Player::Impl::resetPerFile() {
@@ -439,9 +451,17 @@ void Player::Impl::nextSubtitle() {
 }
 
 void Player::Impl::seek(SeekTarget to) {
+    if (!state.seekable) {
+        emit(PlayerEvent::PlaybackRestart);
+        return engine->notify();
+    }
     jump = Jump::Sent;
     landing = to.exact ? std::optional(to.seconds) : std::nullopt;
     send({"seek", decimal(to.seconds), to.exact ? "absolute+exact" : "absolute+keyframes"}, makeId(Tag::Seek, ++seekSerial));
+}
+
+void Player::Impl::chooseLead() {
+    if (lead < kLongLead) setLead(isRecording(format) || pictureCodec == "vvc" ? kLead : 0);
 }
 
 void Player::Impl::setLead(double seconds) {
@@ -451,6 +471,7 @@ void Player::Impl::setLead(double seconds) {
 // ------------------------------------------------------------------------------------------------------ events
 
 void Player::Impl::pump() {
+    newsSince = engine->notifiedAt;
     engine->notified = false;       // first, so that anything new posts another message
     if (!mpv && engine->started) adoptEngine();
     while (mpv) {
@@ -536,6 +557,9 @@ void Player::Impl::onReply(const mpv_event& event) {
     case Tag::Seek:
         if (value == seekSerial) jump = event.error < 0 ? Jump::Begun : Jump::Accepted;
         break;
+    case Tag::NewPicture:
+        if (value == seekSerial) newPicture = event.error >= 0;
+        break;
     case Tag::Landing:
         if (const auto& at = *static_cast<const mpv_event_property*>(event.data); value == seekSerial)
             onLanded(at.format == MPV_FORMAT_DOUBLE ? std::optional(*static_cast<const double*>(at.data)) : std::nullopt);
@@ -562,7 +586,6 @@ void Player::Impl::onOpened() {
         engine->api.get_property_async(mpv, id, property.name, property.format);
         ++snapshotsDue;
     }
-    if (seekWhenOpened) seek(*std::exchange(seekWhenOpened, std::nullopt));
 }
 
 void Player::Impl::reportLoaded() {
@@ -579,13 +602,17 @@ void Player::Impl::reportLoaded() {
 void Player::Impl::onRestarted() {
     reportLoaded();
     if (jump != Jump::Begun) return;
-    if (landing && lead == kLead) engine->api.get_property_async(mpv, makeId(Tag::Landing, seekSerial), "time-pos", MPV_FORMAT_DOUBLE);
-    else reportRestart();
+    if (!landing || !mayMiss(format) || lead == kLongLead) return reportRestart();
+    landedSince = newsSince;
+    engine->api.get_property_async(mpv, makeId(Tag::NewPicture, seekSerial), "estimated-vf-fps", MPV_FORMAT_DOUBLE);     // of the pictures since
+    engine->api.get_property_async(mpv, makeId(Tag::Landing, seekSerial), "time-pos", MPV_FORMAT_DOUBLE);
 }
 
 void Player::Impl::onLanded(std::optional<double> position) {
     const std::optional<double> target = std::exchange(landing, std::nullopt);
-    if (!target || !position || std::abs(*position - *target) <= kOffTarget) return reportRestart();
+    const double played = state.paused ? 0 : std::chrono::duration<double>(Clock::now() - landedSince).count() * state.speed;
+    const bool onTarget = target && position && *position >= *target - kOffTarget && *position <= *target + kOffTarget + played;
+    if (!target || !position || (onTarget && (newPicture || !state.hasVideo))) return reportRestart();
     setLead(kLongLead);
     seek({*target, true});
 }
@@ -674,10 +701,12 @@ void Player::Impl::onProperty(Property property, const mpv_event_property& chang
         state.mediaTitle = displayText(string);
         break;
     case Property::Format:
-        if (!opened || !known || format == string) return;      // it comes twice, and the lead may have grown since
+        if (!opened || !known) return;
         format = string;
-        setLead(listsKeyFrames(format) ? 0 : kLead);
-        return;
+        state.seekable = hasTimes(format);
+        chooseLead();
+        if (seekWhenOpened) seek(*std::exchange(seekWhenOpened, std::nullopt));
+        break;
     }
     emit(PlayerEvent::StateChanged);
 }
@@ -685,6 +714,7 @@ void Player::Impl::onProperty(Property property, const mpv_event_property& chang
 void Player::Impl::onTracks(const mpv_node& list) {
     state.tracks.clear();
     state.hasVideo = false;
+    pictureCodec.clear();
     if (list.format != MPV_FORMAT_NODE_ARRAY) return;
     const size_t count = std::min(static_cast<size_t>(std::max(list.u.list->num, 0)), kMaxTracks);
     for (const mpv_node& node : std::span(list.u.list->values, count)) {
@@ -703,10 +733,12 @@ void Player::Impl::onTracks(const mpv_node& list) {
         const bool selected = flag(node, "selected");
         if (info.type == TrackType::Video && selected) {
             state.hasVideo = true;
+            pictureCodec = info.codec;
             fileRotation = normalRotation(static_cast<int>(number(node, "demux-rotation")));
         }
         state.tracks.push_back({info.number, info.type, trackLabel(info), selected, flag(node, "external")});
     }
+    chooseLead();
     updatePictureState();
     applyGeometry();
 }
@@ -758,7 +790,9 @@ void Player::Impl::forgetFile() {
     entry = -1;
     seekWhenOpened.reset();
     format.clear();
+    setLead(0);
     jump = Jump::Begun;
+    landing.reset();
     ++seekSerial;
     subtitles.reset();
     subtitleChosen = false;
@@ -766,6 +800,7 @@ void Player::Impl::forgetFile() {
     state.loaded = state.atEnd = false;
     state.position = 0;
     state.duration = -1;
+    state.seekable = true;
     std::erase_if(events, [](const Event& event) {
         return event.type != PlayerEvent::Ready && event.type != PlayerEvent::StartFailed && event.type != PlayerEvent::StateChanged;
     });
@@ -853,18 +888,18 @@ void Player::stop() {
 void Player::setPaused(bool paused) { impl_->set("pause", yesNo(paused)); }
 
 void Player::seek(double seconds, bool exact) {
-    if (impl_->opened) {
+    if (impl_->format.empty()) {
+        impl_->seekWhenOpened = {seconds, exact};       // how to do it depends on the kind of file
+    } else {
         impl_->syncFilters();
         impl_->seek({seconds, exact});
-    } else {
-        impl_->seekWhenOpened = {seconds, exact};       // the engine refuses seeks until the file is open
     }
 }
 
 void Player::frameStep(bool forward) {
     impl_->syncFilters();       // a step back is a seek
     if (forward) impl_->send({"frame-step", "1", "mute"});
-    else impl_->send({"frame-back-step"});
+    else if (impl_->state.seekable) impl_->send({"frame-back-step"});
 }
 
 void Player::setSpeed(double speed) { impl_->set("speed", decimal(speed)); }

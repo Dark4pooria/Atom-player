@@ -1,9 +1,11 @@
 #include "ui/controls.h"
+#include <imm.h>
 
 namespace ui {
 namespace {
 
 constexpr float kIcon = 12, kTextLeft = 23, kClear = 14;
+constexpr size_t kLongest = 256;                 // every repaint measures the whole text
 constexpr wchar_t kPlaceholder[] = L"Search";
 
 Rect clearButton(Rect bounds) { return {bounds.right() - kClear - 4, bounds.y + (bounds.h - kClear) / 2, kClear, kClear}; }
@@ -13,7 +15,7 @@ std::wstring clipboardLine(HWND owner) {
     if (!OpenClipboard(owner)) return line;
     if (const HANDLE data = GetClipboardData(CF_UNICODETEXT)) {
         if (const auto* text = static_cast<const wchar_t*>(GlobalLock(data))) {
-            const size_t capacity = GlobalSize(data) / sizeof(wchar_t);
+            const size_t capacity = std::min(GlobalSize(data) / sizeof(wchar_t), kLongest);
             for (size_t i = 0; i < capacity && text[i] >= L' '; ++i) line += text[i];
             GlobalUnlock(data);
         }
@@ -32,6 +34,7 @@ void SearchField::setText(std::wstring t) {
 }
 
 void SearchField::edit(std::wstring t) {
+    if (t.size() > kLongest) t.resize(kLongest);
     if (t == text_) return;
     setText(std::move(t));
     if (onChange) onChange(text_);
@@ -44,6 +47,7 @@ void SearchField::setFocused(bool focused) {
     const UINT blink = GetCaretBlinkTime();       // INFINITE when the user switched blinking off
     if (!focused) stopTimer();
     else if (blink && blink != INFINITE) startTimer(static_cast<int>(blink));
+    if (window() && window()->hwnd()) ImmAssociateContextEx(window()->hwnd(), nullptr, focused ? IACE_DEFAULT : 0);
     invalidate();
 }
 
@@ -91,7 +95,7 @@ void SearchField::paint(Painter& p) {
     p.icon(Icon::Search, {left, bounds_.y + (bounds_.h - kIcon) / 2, kIcon, kIcon}, theme::textSecondary);
     const float x = resting ? left + kIcon + 5 : bounds_.x + kTextLeft;
     const Rect area{x, bounds_.y, bounds_.right() - x - (text_.empty() ? 4 : kClear + 7), bounds_.h};
-    if (text_.empty()) p.text(kPlaceholder, {area.x + (resting ? 0 : 2), area.y, hint + 2, area.h}, TextStyle::Body, theme::textDisabled);
+    if (text_.empty()) p.text(kPlaceholder, {area.x + (resting ? 0 : 2), area.y, hint + 2, area.h}, TextStyle::Body, theme::textQuiet);
 
     const float width = measureText(text_, TextStyle::Body);
     const float start = std::min(area.x, area.right() - width - 2);             // long text: the end stays in view

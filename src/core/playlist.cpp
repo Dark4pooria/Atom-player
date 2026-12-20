@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <iterator>
 
+#include "core/format.h"
+
 namespace atom {
 
 namespace {
@@ -26,7 +28,7 @@ size_t Playlist::add(const std::vector<std::wstring>& paths, size_t at) {
     at = std::min(at, items_.size());
     std::vector<MediaItem> added;
     added.reserve(paths.size());
-    for (const std::wstring& path : paths) added.push_back({.id = nextId_++, .path = path, .title = fileName(path)});
+    for (const std::wstring& path : paths) added.push_back({.id = nextId_++, .path = path, .title = displayName(fileName(path))});
     items_.insert(items_.begin() + at, std::make_move_iterator(added.begin()), std::make_move_iterator(added.end()));
     if (current_ != npos && at <= current_) current_ += paths.size();
     return at;

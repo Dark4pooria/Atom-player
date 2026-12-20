@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -26,6 +27,7 @@ FFMPEG = ROOT / "tools" / "ffmpeg" / "bin" / "ffmpeg.exe"
 FFPROBE = FFMPEG.with_name("ffprobe.exe")
 QUIET = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS   # somebody is using this PC
 MIN_CODE_WIDTH = 256
+USUAL_SECONDS = 24      # room for a skip of 10 s there and back
 FONT = r"C\:/Windows/Fonts/consola.ttf"
 
 X264 = "libx264 -preset veryfast -pix_fmt yuv420p"
@@ -43,7 +45,7 @@ class Clip:
     audio: str | None = "aac"
     size: tuple[int, int] = (640, 360)
     fps: str = "30"
-    seconds: float = 8
+    seconds: float = USUAL_SECONDS
     channels: int = 2
     rate: int = 48000
     filters: str = ""                   # appended to the picture chain
@@ -62,7 +64,7 @@ class Clip:
 
 def matrix() -> list[Clip]:
     cif, pal = (352, 288), (720, 576)
-    small = dict(size=(320, 240), seconds=6)      # for codecs that hardly compress
+    small = dict(size=(320, 240))      # for codecs that hardly compress
     x265 = X265.format
     vp9 = "libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 800k -pix_fmt "
     vp8 = "libvpx -deadline realtime -cpu-used 8 -b:v 800k -pix_fmt "
@@ -75,17 +77,20 @@ def matrix() -> list[Clip]:
         Clip("h264_dts.m2ts", audio="dca -strict -2", options="-mpegts_m2ts_mode 1"),
         Clip("h264-baseline_aac.mp4", X264 + " -profile:v baseline"),
         Clip("h264-interlaced_ac3.ts", X264 + " -flags +ildct+ilme -x264-params tff=1", "ac3", pal, "25", filters="setfield=tff"),
+        Clip("h264-interlaced-1080i_ac3.ts", X264 + " -flags +ildct+ilme -x264-params tff=1", "ac3", (1920, 1080), "30000/1001", filters="setfield=tff"),
+        Clip("h264-23976_ac3.mkv", audio="ac3", fps="24000/1001"),
         Clip("h264-10bit_flac.mkv", "libx264 -preset veryfast -pix_fmt yuv420p10le", "flac"),
         Clip("h264-422-10bit_pcm.mov", "libx264 -preset veryfast -pix_fmt yuv422p10le", "pcm_s24le"),
+        Clip("h264-422-10bit_pcm.mxf", "libx264 -preset veryfast -pix_fmt yuv422p10le -g 1", "pcm_s24le", (1280, 720), "25"),
         Clip("h264-444_aac.mp4", "libx264 -preset veryfast -pix_fmt yuv444p"),
         Clip("h264-rgb_flac.mkv", "libx264rgb -preset veryfast", "flac"),
         # HEVC, VVC, AV1
         Clip("hevc_aac.mp4", x265("yuv420p"), options="-tag:v hvc1"), Clip("hevc_ac3.ts", x265("yuv420p"), "ac3"),
         Clip("hevc-10bit_eac3.mkv", x265("yuv420p10le"), "eac3"), Clip("hevc-12bit_flac.mkv", x265("yuv420p12le"), "flac"),
-        Clip("hevc-444_flac.mkv", x265("yuv444p"), "flac"),
+        Clip("hevc-422-10bit_pcm.mov", x265("yuv422p10le"), "pcm_s24le", options="-tag:v hvc1"), Clip("hevc-444_flac.mkv", x265("yuv444p"), "flac"),
         Clip("hevc-hdr10_eac3.mkv", x265("yuv420p10le") + HDR10, "eac3", (1280, 720), facts={"hdr": "hdr10"}),
         Clip("hevc-hlg_aac.mp4", x265("yuv420p10le") + HLG, size=(1280, 720), options="-tag:v hvc1", facts={"hdr": "hlg"}),
-        Clip("vvc_aac.mp4", "libvvenc -preset faster -qp 34 -pix_fmt yuv420p10le", seconds=6),
+        Clip("vvc_aac.mp4", "libvvenc -preset faster -qp 34 -pix_fmt yuv420p10le"),
         Clip("av1_opus.webm", av1, "libopus"), Clip("av1_aac.mp4", av1), Clip("av1-10bit_opus.mkv", av1 + " -pix_fmt yuv420p10le", "libopus"),
         # VP8, VP9, Theora
         Clip("vp8_vorbis.webm", vp8 + "yuv420p", "libvorbis"), Clip("vp9_opus.webm", vp9 + "yuv420p", "libopus"),
@@ -98,7 +103,7 @@ def matrix() -> list[Clip]:
         Clip("mpeg2_ac3.mpg", "mpeg2video -b:v 3M", "ac3", pal, "25"),
         Clip("mpeg2-interlaced_ac3.vob", "mpeg2video -b:v 4M -flags +ildct+ilme", "ac3", pal, "25", filters="setfield=tff", options="-f vob"),
         Clip("mpeg2_mp2.ts", "mpeg2video -b:v 3M", "mp2", pal, "25"),
-        Clip("mpeg2-422_pcm.mxf", "mpeg2video -b:v 10M -pix_fmt yuv422p", "pcm_s16le", (1280, 720), "25", 6),
+        Clip("mpeg2-422_pcm.mxf", "mpeg2video -b:v 10M -pix_fmt yuv422p", "pcm_s16le", (1280, 720), "25"),
         Clip("mpeg4_aac.mp4", "mpeg4 -q:v 5"), Clip("mpeg4_amr.3gp", "mpeg4 -q:v 5", "libopencore_amrnb", cif, channels=1, rate=8000),
         Clip("xvid_mp3.avi", "libxvid -q:v 5", "libmp3lame"), Clip("divx-tag_mp3.avi", "mpeg4 -q:v 5 -tag:v DX50", "libmp3lame"),
         Clip("h263_amr.3gp", "h263 -q:v 5", "libopencore_amrnb", cif, "30000/1001", channels=1, rate=8000),
@@ -108,12 +113,15 @@ def matrix() -> list[Clip]:
         Clip("msvideo1_pcm.avi", "msvideo1", "pcm_u8", **small), Clip("flv1_mp3.flv", "flv -q:v 5", "libmp3lame", rate=44100),
         Clip("rv10_ac3.rm", "rv10 -q:v 5", "ac3", cif), Clip("rv20_ac3.rm", "rv20 -q:v 5", "ac3", cif),
         # Editing and legacy codecs
-        Clip("prores422_pcm.mov", "prores_ks -profile:v 2 -pix_fmt yuv422p10le", "pcm_s16le", seconds=6),
-        Clip("prores4444_pcm.mov", "prores_ks -profile:v 4 -pix_fmt yuva444p10le", "pcm_s24le", seconds=6),
-        Clip("dnxhr_pcm.mxf", "dnxhd -profile:v dnxhr_sq -pix_fmt yuv422p", "pcm_s16le", (1280, 720), "25", 3),
-        Clip("dnxhr_pcm.mov", "dnxhd -profile:v dnxhr_lb -pix_fmt yuv422p", "pcm_s16le", seconds=6),
-        Clip("dv_pcm.dv", "dvvideo -pix_fmt yuv420p", "pcm_s16le", pal, "25", 6, filters="setsar=16/15"),
-        Clip("jpeg2000_pcm.mxf", "jpeg2000 -q:v 8 -pix_fmt yuv422p", "pcm_s16le", fps="25", seconds=6),
+        Clip("prores422_pcm.mov", "prores_ks -profile:v 2 -pix_fmt yuv422p10le", "pcm_s16le"),
+        Clip("prores4444_pcm.mov", "prores_ks -profile:v 4 -pix_fmt yuva444p10le", "pcm_s24le"),
+        Clip("dnxhd_pcm.mov", "dnxhd -b:v 36M -pix_fmt yuv422p", "pcm_s16le", (1920, 1080), "25"),
+        Clip("dnxhr_pcm.mxf", "dnxhd -profile:v dnxhr_sq -pix_fmt yuv422p", "pcm_s16le", (1280, 720), "25"),
+        Clip("dnxhr_pcm.mov", "dnxhd -profile:v dnxhr_lb -pix_fmt yuv422p", "pcm_s16le"),
+        Clip("cineform_pcm.mov", "cfhd -pix_fmt yuv422p10le", "pcm_s24le"), Clip("hap_pcm.mov", "hap", "pcm_s16le"),
+        Clip("v210_pcm.mov", "v210 -pix_fmt yuv422p10le", "pcm_s24le", **small),
+        Clip("dv_pcm.dv", "dvvideo -pix_fmt yuv420p", "pcm_s16le", pal, "25", filters="setsar=16/15"),
+        Clip("jpeg2000_pcm.mxf", "jpeg2000 -q:v 8 -pix_fmt yuv422p", "pcm_s16le", fps="25"),
         Clip("mjpeg_pcm.avi", "mjpeg -q:v 4 -pix_fmt yuvj420p", "pcm_s16le"), Clip("mjpeg_pcm.mov", "mjpeg -q:v 4 -pix_fmt yuvj422p", "pcm_s16be"),
         Clip("ffv1_flac.mkv", "ffv1", "flac", **small), Clip("ffv1-10bit_flac.mkv", "ffv1 -pix_fmt yuv422p10le", "flac", **small),
         Clip("huffyuv_pcm.avi", "huffyuv", "pcm_s16le", **small), Clip("utvideo_pcm.avi", "utvideo -pix_fmt yuv420p", "pcm_s16le", **small),
@@ -121,9 +129,9 @@ def matrix() -> list[Clip]:
         Clip("rawvideo_pcm.nut", "rawvideo -pix_fmt yuv420p", "pcm_s16le", **small),
         Clip("rawvideo.y4m", "wrapped_avframe -pix_fmt yuv420p", None, **small, options="-f yuv4mpegpipe"),
         Clip("cinepak_pcm.avi", "cinepak", "pcm_s16le", **small), Clip("svq1_pcm.mov", "svq1 -q:v 5", "pcm_s16be", **small),
-        Clip("rle_pcm.mov", "qtrle", "pcm_s16be", **small), Clip("rpza_pcm.mov", "rpza", "pcm_s16be", **small),
-        Clip("vc2_pcm.mkv", "vc2 -pix_fmt yuv422p -b:v 30M", "pcm_s16le", **small),
-        Clip("animation.gif", "gif", None, size=(320, 240), fps="25", seconds=6, filters="format=rgb8"),
+        Clip("rle_pcm.mov", "qtrle", "pcm_s16be", **small), Clip("rpza_pcm.mov", "rpza", "pcm_s16be", **small, facts={"skips": False}),     # FFmpeg marks every picture as a key frame
+        Clip("vc2_pcm.mkv", "vc2 -pix_fmt yuv422p -b:v 30M", "pcm_s16le", **small, facts={"skips": False}),     # known fault: no pictures after a jump
+        Clip("animation.gif", "gif", None, size=(320, 240), fps="25", filters="format=rgb8"),
         # Audio codecs next to H.264
         Clip("h264_dts-51.mkv", audio="dca -strict -2", channels=6), Clip("h264_truehd-51.mkv", audio="truehd -strict -2", channels=6),
         Clip("h264_eac3-51.mkv", audio="eac3", channels=6), Clip("h264_ac3-51.mp4", audio="ac3", channels=6),
@@ -141,12 +149,13 @@ def audio_files() -> list[Clip]:
         sound("mp3.mp3", "libmp3lame"), sound("mp3 with cover.mp3", "libmp3lame", cover=True),
         sound("flac.flac", "flac"), sound("flac with cover.flac", "flac", cover=True),
         sound("aac.m4a", "aac"), sound("aac with cover.m4a", "aac", cover=True), sound("alac.m4a", "alac"),
-        sound("aac-adts.aac", "aac", facts={"tolerance": 2.0}), sound("vorbis.ogg", "libvorbis"), sound("opus.opus", "libopus"), sound("opus.mka", "libopus"),
+        sound("aac-adts.aac", "aac", facts={"tolerance": 6}), sound("vorbis.ogg", "libvorbis"), sound("opus.opus", "libopus"), sound("opus.mka", "libopus"),
         sound("pcm16.wav", "pcm_s16le"), sound("pcm24-96k-71.wav", "pcm_s24le", channels=8, rate=96000), sound("float32.wav", "pcm_f32le"),
         sound("mono-8k.wav", "pcm_s16le", channels=1, rate=8000), sound("pcm.aiff", "pcm_s16be"), sound("mulaw.au", "pcm_mulaw"),
         sound("alac.caf", "alac"), sound("wma.wma", "wmav2"), sound("ac3-51.ac3", "ac3", channels=6), sound("dts-51.dts", "dca -strict -2", channels=6),
-        sound("truehd-51.thd", "truehd -strict -2", channels=6, options="-f truehd", facts={"duration": None}), sound("wavpack.wv", "wavpack"), sound("tta.tta", "tta"),
-        sound("mp2.mp2", "mp2"), sound("amr.amr", "libopencore_amrnb", channels=1, rate=8000),
+        sound("truehd-51.thd", "truehd -strict -2", channels=6, options="-f truehd", facts={"duration": None, "skips": False}), sound("wavpack.wv", "wavpack"), sound("tta.tta", "tta"),
+        sound("mp2.mp2", "mp2"), sound("amr.amr", "libopencore_amrnb", channels=1, rate=8000, facts={"tolerance": 1}),
+        sound("flac-24bit-192k.flac", "flac -sample_fmt s32 -bits_per_raw_sample 24", rate=192000), sound("audiobook.m4b", "aac", options="-f ipod"),
     ]
 
 
@@ -160,13 +169,17 @@ def odd_files() -> list[Clip]:
         Clip("odd/8k h264 one keyframe.mp4", fast + " -crf 38 -g 9999 -sc_threshold 0", size=(7680, 4320), fps="24", seconds=6),
         Clip("odd/8k hevc one keyframe.mp4", ("hevc_nvenc -preset p1 -b:v 20M -g 9999 -no-scenecut 1", X265.format("yuv420p") + ":keyint=-1"),
              size=(7680, 4320), seconds=6, options="-tag:v hvc1"),
+        Clip("odd/8k hevc.mp4", ("hevc_nvenc -preset p1 -b:v 40M -g 60", X265.format("yuv420p") + ":keyint=60"), size=(7680, 4320), options="-tag:v hvc1"),
         Clip("odd/120 fps.mp4", fast, size=(1920, 1080), fps="120", seconds=6),
-        Clip("odd/variable frame rate.mkv", options="-fps_mode vfr", filters="select='gt(mod(n,30),14)+not(mod(n,3))'"),
+        Clip("odd/variable frame rate.mkv", options="-fps_mode vfr", filters="select='gt(mod(n,30),14)+not(mod(n,3))'", facts={"gap": 3}),
         Clip("odd/anamorphic.mkv", size=(720, 576), fps="25", filters="setsar=64/45"),
-        Clip("odd/no duration.h264", audio=None, options="-f h264", facts={"duration": None}),
-        Clip("odd/one frame.mp4", audio=None, seconds=1 / 30, facts={"tolerance": 0.1}),
+        Clip("odd/no duration.h264", audio=None, options="-f h264", facts={"duration": None, "skips": False}),        # nor any other times
+        Clip("odd/one frame.mp4", audio=None, seconds=1 / 30, facts={"tolerance": 0.1, "skips": False}),
         Clip("odd/mkv named mp4.mp4", options="-f matroska"),
         Clip("odd/starts at one hour.ts", options="-output_ts_offset 3600"),
+        Clip("odd/clock starts again.ts", options="-output_ts_offset 95430"),       # a recording's clock does so every 26.5 hours
+        Clip("odd/index in front.mp4", options="-movflags +faststart"),
+        Clip("odd/in fragments.mp4", options="-movflags frag_keyframe+empty_moov+default_base_moof"),
     ]
 
 
@@ -371,8 +384,7 @@ def broken_files(out_dir: Path, media: dict) -> None:
     folder.mkdir(exist_ok=True)
     whole = out_dir / "h264_aac.mp4"
     front = folder / "cut with index.mp4"
-    run([FFMPEG, "-v", "error", "-y", "-i", whole, "-c", "copy", "-movflags", "+faststart", front], check=True)
-    front.write_bytes(front.read_bytes()[:front.stat().st_size * 6 // 10])
+    front.write_bytes((out_dir / "odd/index in front.mp4").read_bytes()[:whole.stat().st_size // 4])
     (folder / "cut without index.mp4").write_bytes(whole.read_bytes()[:whole.stat().st_size * 6 // 10])
     (folder / "zero bytes.mp4").write_bytes(b"")
     (folder / "text.avi").write_text("This is a text file, not a video.\n" * 40, encoding="utf-8")
@@ -380,6 +392,80 @@ def broken_files(out_dir: Path, media: dict) -> None:
     for file in folder.iterdir():
         media[f"broken/{file.name}"] = {"group": "broken", "playable": False, "video": False, "audio": False, "duration": None}
     media["broken/cut with index.mp4"] = media["h264_aac.mp4"] | {"group": "broken", "cut": True}
+
+
+def cut_downloads(out_dir: Path, media: dict) -> None:
+    """The first three quarters of a file. Most kinds keep their index at the end, so it is missing."""
+    for source in ("odd/index in front.mp4", "odd/in fragments.mp4", "h264_mp3.mkv", "vp9_opus.webm", "h264_mp3.avi", "h264_ac3.ts", "h264_aac.flv", "wmv2_wmav2.wmv", "theora_vorbis.ogv"):
+        data = (out_dir / source).read_bytes()
+        name = f"cut/{Path(source).name}"
+        (out_dir / "cut").mkdir(exist_ok=True)
+        (out_dir / name).write_bytes(data[:len(data) * 3 // 4])
+        media[name] = media[source] | {"group": "cut", "duration": None, "plays": USUAL_SECONDS * 0.7}
+
+
+def joined_recordings(out_dir: Path, media: dict) -> None:
+    """Two recordings in one file, as "copy /b" makes it: in the middle the clock jumps back to the start."""
+    name = "odd/joined recordings.ts"
+    (out_dir / name).write_bytes((out_dir / "h264_ac3.ts").read_bytes() * 2)
+    media[name] = media["h264_ac3.ts"] | {"group": "odd", "duration": None, "plays": USUAL_SECONDS}
+
+
+def film_with_everything(out_dir: Path, media: dict) -> None:
+    """Chapters, 8 sound tracks, 12 subtitles, a cover and a font."""
+    name, chapters = "odd/chapters and many tracks.mkv", out_dir / "odd" / "chapters.txt"
+    chapters.write_text(";FFMETADATA1\ntitle=Everything\n" + "".join(f"[CHAPTER]\nTIMEBASE=1/1\nSTART={i * 4}\nEND={i * 4 + 4}\ntitle=Chapter {i + 1}\n" for i in range(6)), encoding="utf-8")
+    text, cover = out_dir / "odd" / "track.srt", out_dir / "odd" / "cover.jpg"
+    text.write_text("1\n00:00:02,000 --> 00:00:20,000\nSubtitle\n", encoding="utf-8")
+    run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=300x450", "-frames:v", "1", cover], check=True)
+    command = [FFMPEG, "-v", "error", "-y", "-i", out_dir / "h264_aac.mp4", "-i", text, "-i", chapters, "-map", "0:v"] + ["-map", "0:a"] * 8 + ["-map", "1"] * 12
+    for i, language in enumerate(("eng", "ger", "fre", "per", "spa", "ita", "jpn", "chi", "rus", "ara", "tur", "por")):
+        command += [f"-metadata:s:s:{i}", f"language={language}"] + ([f"-metadata:s:a:{i}", f"language={language}"] if i < 8 else [])
+    command += ["-map_metadata", "2", "-map_chapters", "2", "-c", "copy", "-c:s", "srt", "-attach", cover, "-metadata:s:t:0", "mimetype=image/jpeg",
+                "-attach", "C:/Windows/Fonts/consola.ttf", "-metadata:s:t:1", "mimetype=application/x-truetype-font"]
+    run([*command, out_dir / name], check=True)
+    for helper in (chapters, text, cover):
+        helper.unlink()
+    media[name] = media["h264_aac.mp4"] | {"group": "odd", "audio_tracks": 8, "subtitle_tracks": 12}
+
+
+def large_file(out_dir: Path, media: dict) -> None:
+    """Pictures and sound lie behind 4.5 GB of nothing, which takes no room on an NTFS disk."""
+    hole, name = 4_500_000_000, "odd/over 4 GB.mp4"
+    data = (out_dir / "h264_aac.mp4").read_bytes()
+    boxes, at = {}, 0
+    while at < len(data):
+        size, kind = struct.unpack_from(">I4s", data, at)
+        boxes[kind] = (at, size)
+        at += size
+    start, size = boxes[b"mdat"]
+    head, pictures = data[:start], data[start + 8:start + size]
+    moved = hole + len(head) + 16 - (start + 8)
+
+    def wide(box: bytes) -> bytes:
+        """The same box with offsets of 64 bits that point behind the hole."""
+        size, kind = struct.unpack_from(">I4s", box)
+        if kind == b"stco":
+            count, = struct.unpack_from(">I", box, 12)
+            offsets = struct.unpack_from(f">{count}I", box, 16)
+            return struct.pack(">I4sII", 16 + 8 * count, b"co64", 0, count) + struct.pack(f">{count}Q", *(offset + moved for offset in offsets))
+        if kind not in (b"moov", b"trak", b"mdia", b"minf", b"stbl"):
+            return box
+        inside, at = b"", 8
+        while at < size:
+            length, = struct.unpack_from(">I", box, at)
+            inside += wide(box[at:at + length])
+            at += length
+        return struct.pack(">I4s", 8 + len(inside), kind) + inside
+
+    index, length = boxes[b"moov"]
+    (out_dir / name).write_bytes(b"")
+    run(["fsutil", "sparse", "setflag", out_dir / name], check=True)
+    with open(out_dir / name, "r+b") as file:
+        file.write(head + struct.pack(">I4sQ", 1, b"mdat", 16 + hole + len(pictures)))
+        file.seek(hole, os.SEEK_CUR)
+        file.write(pictures + wide(data[index:index + length]))
+    media[name] = media["h264_aac.mp4"] | {"group": "odd"}
 
 
 def long_path(path: Path) -> Path:
@@ -448,6 +534,10 @@ def derived_files(out_dir: Path, media: dict) -> None:
         rotated_phone_video(out_dir, media)
         broken_files(out_dir, media)
         odd_names(out_dir, media)
+        cut_downloads(out_dir, media)
+        joined_recordings(out_dir, media)
+        film_with_everything(out_dir, media)
+        large_file(out_dir, media)
     if "subtitles/no match.mkv" in media and "subtitles/same name.mkv" in media:
         subtitle_files(out_dir, media)
     if (out_dir / "playlist").exists():

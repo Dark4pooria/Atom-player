@@ -570,6 +570,17 @@ TEST(playlist_add) {
     CHECK_EQ(list.at(0).duration, -1.0);
 }
 
+// "Holiday<turn the text round>4pm.trailer.mkv" looks like another name with another ending.
+TEST(playlist_shows_names_as_they_are) {
+    Playlist list;
+    const std::wstring tricky = L"C:\\v\\Holiday\u202E4pm\u2066.trailer\u2028.mkv", persian = L"\u0645\u06CC\u200C\u0631\u0648\u0645.mkv", longName = std::wstring(250, L'a') + L".mkv";
+    list.add({tricky, L"C:\\v\\" + persian, L"C:\\v\\" + longName});
+    CHECK_EQ(list.at(0).title, L"Holiday4pm.trailer.mkv");
+    CHECK_EQ(list.at(0).path, tricky);                   // opened by its real name
+    CHECK_EQ(list.at(1).title, persian);                 // real languages need some of these characters
+    CHECK_EQ(list.at(2).title, longName);
+}
+
 TEST(playlist_ids_are_never_reused) {
     auto list = letters(L"ab");
     const uint32_t b = list.at(1).id;

@@ -16,7 +16,7 @@ bool Surface::ensureTarget() {
     return true;
 }
 
-bool Surface::createChain(SIZE size) {
+HRESULT Surface::createChain(SIZE size) {
     DXGI_SWAP_CHAIN_DESC1 desc{};
     desc.Width = size.cx;
     desc.Height = size.cy;
@@ -29,35 +29,39 @@ bool Surface::createChain(SIZE size) {
     desc.AlphaMode = transparent_ ? DXGI_ALPHA_MODE_PREMULTIPLIED : DXGI_ALPHA_MODE_IGNORE;
     const Devices* d = devices();
     shown_ = false;
-    return SUCCEEDED(d->factory->CreateSwapChainForComposition(d->d3d.Get(), &desc, nullptr, &chain_));
+    return d->factory->CreateSwapChainForComposition(d->d3d.Get(), &desc, nullptr, &chain_);
 }
 
-bool Surface::prepare(SIZE client, bool roomy) {
+HRESULT Surface::prepare(SIZE client, bool roomy) {
     const Devices* d = devices();
-    if (!d || !ensureTarget()) return false;
+    if (!d || !ensureTarget()) return E_FAIL;
     if (generation_ != d->generation) {
         releaseBuffers();
         generation_ = d->generation;
     }
-    if (chain_ && (exactFor(client) || (roomy && size_.cx >= client.cx && size_.cy >= client.cy))) return true;
+    if (chain_ && (exactFor(client) || (roomy && size_.cx >= client.cx && size_.cy >= client.cy))) return S_OK;
 
     const auto roundUp = [](LONG v) { return (v + 255) / 256 * 256; };
     const SIZE size = roomy ? SIZE{std::max(size_.cx, roundUp(client.cx)), std::max(size_.cy, roundUp(client.cy))} : client;
     bitmap_.Reset();
     if (chain_ && FAILED(chain_->ResizeBuffers(0, size.cx, size.cy, DXGI_FORMAT_UNKNOWN, 0))) chain_.Reset();
-    if (!chain_ && !createChain(size)) return false;
+    HRESULT hr = chain_ ? S_OK : createChain(size);
+    if (FAILED(hr)) return hr;
 
     ComPtr<IDXGISurface> back;
     const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
                                                {DXGI_FORMAT_B8G8R8A8_UNORM, transparent_ ? D2D1_ALPHA_MODE_PREMULTIPLIED : D2D1_ALPHA_MODE_IGNORE});
-    if (FAILED(chain_->GetBuffer(0, IID_PPV_ARGS(&back))) || FAILED(d->context->CreateBitmapFromDxgiSurface(back.Get(), &props, &bitmap_))) return false;
+    hr = chain_->GetBuffer(0, IID_PPV_ARGS(&back));
+    if (SUCCEEDED(hr)) hr = d->context->CreateBitmapFromDxgiSurface(back.Get(), &props, &bitmap_);
+    if (FAILED(hr)) return hr;
     size_ = size;
     fresh_ = true;
-    return true;
+    return S_OK;
 }
 
 HRESULT Surface::draw(SIZE client, bool roomy, float scale, RECT dirty, UINT vsyncs, const std::function<void(Painter&, Rect)>& paint) {
-    if (!prepare(client, roomy)) return E_FAIL;
+    HRESULT hr = prepare(client, roomy);
+    if (FAILED(hr)) return hr;
     const RECT whole{0, 0, size_.cx, size_.cy};
     if (fresh_) dirty = previous_ = whole;
     RECT area;
@@ -76,7 +80,7 @@ HRESULT Surface::draw(SIZE client, bool roomy, float scale, RECT dirty, UINT vsy
     Canvas canvas(d, scale, clip);
     paint(canvas, clip);
     context->PopAxisAlignedClip();
-    HRESULT hr = context->EndDraw();
+    hr = context->EndDraw();
     context->SetTarget(nullptr);
     if (FAILED(hr)) return hr;
 

@@ -109,7 +109,7 @@ struct App::Impl {
 
 App::App() : impl_(std::make_unique<Impl>()) {}
 App::~App() = default;
-void App::start(HWND, HWND, UINT, UINT, const std::wstring&) { impl_->state.ready = true; impl_->notify(kAll); }
+void App::start(HWND, HWND, UINT, UINT, const std::wstring&, std::span<const PublicKey>) { impl_->state.ready = true; impl_->notify(kAll); }
 void App::onPlayerMessage() {}
 void App::onUpdaterMessage() {}
 void App::onTimer() {}

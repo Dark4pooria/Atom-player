@@ -88,7 +88,7 @@ class Player:
     Waiting looks at log lines written since the last input (mark). Inputs set the mark themselves.
     """
 
-    def __init__(self, exe: Path, files=(), folder: Path = Path("."), arguments=(), new_window=True, size=(800, 520)):
+    def __init__(self, exe: Path, files=(), folder: Path = Path("."), arguments=(), new_window=True, size=(800, 520), sound="null"):
         folder.mkdir(parents=True, exist_ok=True)
         self.folder, self.size = folder, size
         self.log_file = folder / "player.log"
@@ -99,7 +99,8 @@ class Player:
         self._main = 0
         self._modifiers: set[str] = set()       # that the test has pressed
         self.command = [sys.executable, str(exe)] if exe.suffix == ".py" else [str(exe)]
-        self.environment = os.environ | {"ATOM_AO": "null"}
+        self.environment = os.environ | {"ATOM_AO": sound}
+        self._work = folder if sound == "pcm" else None         # the engine writes audiodump.wav into the current folder
         self.process = self._start([*map(str, files), NO_UPDATES, *arguments, *(["--new-window"] if new_window else [])])
         self._job = win32.kill_with_me(int(self.process._handle))
         self._started = win32.start_time(int(self.process._handle))
@@ -107,7 +108,7 @@ class Player:
     def _start(self, arguments: list[str]) -> subprocess.Popen:
         show = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=4)     # show without activating
         return subprocess.Popen([*self.command, *arguments, f"--log={self.log_file}", f"--data-dir={self.folder / 'data'}"],
-                                startupinfo=show, env=self.environment)
+                                startupinfo=show, env=self.environment, cwd=self._work)
 
     def __enter__(self) -> "Player":
         try:

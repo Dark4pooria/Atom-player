@@ -9,12 +9,14 @@
 #include <propkey.h>
 #include <wrl/client.h>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <random>
+#include <thread>
 #include "check.h"
 #include "core/format.h"
 #include "core/hardening.h"
@@ -699,6 +701,53 @@ TEST(an_interrupted_update_is_repaired) {
     CHECK(get(box.app() / L"AtomPlayer.exe") == bytesOf("player 2"));
 }
 
+// Another program holds one file after the other, so the new ones stop being placed there for a second.
+TEST(an_update_cut_off_anywhere_leaves_a_player_that_fits_its_engine) {
+    Sandbox box;
+    const auto older = programFiles("1");
+    auto newer = programFiles("2");
+    const Bytes newEngine = newer[L"engine\\libmpv-2.dll"] = noise(100'000, 8), newPlayer = newer[L"AtomPlayer.exe"];
+    CHECK(installDefault(pack(box, older)));
+    const Bytes payload = pack(box, newer);
+    for (const auto& [name, content] : older) {
+        const Handle inUse(CreateFileW((box.app() / name).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr));
+        bool done = true, mismatch = false;
+        std::atomic<bool> finished{false};
+        std::thread setup([&] {
+            std::wstring error;
+            done = install(defaultOptions(), payload, kNoProgress, error);
+            finished = true;
+        });
+        for (; !finished; Sleep(5)) mismatch |= get(box.app() / L"AtomPlayer.exe") == newPlayer && get(box.app() / L"engine" / L"libmpv-2.dll") != newEngine;
+        setup.join();
+        CHECK(!done);
+        if (mismatch) test::fail(__FILE__, __LINE__, "new player with the old engine while waiting for " + toUtf8(name));
+    }
+    for (const auto& [name, content] : older) CHECK(get(box.app() / name) == content);
+    CHECK(installDefault(payload));
+    for (const auto& [name, content] : newer) CHECK(get(box.app() / name) == content);
+}
+
+TEST(an_update_needs_an_installed_copy) {
+    Sandbox box;
+    const Bytes payload = pack(box, programFiles("1"));
+    const auto refuses = [&] {
+        InstallOptions options = defaultOptions();
+        options.update = true;
+        std::wstring error;
+        CHECK(!install(options, payload, kNoProgress, error));
+        CHECK(!error.empty());
+        CHECK(!fs::exists(box.app()) && !fs::exists(box.desktopLink()) && !fs::exists(box.startLink()));
+    };
+    refuses();
+    CHECK(box.registryEntries().empty());
+    CHECK(installDefault(payload));
+    std::wstring error;
+    CHECK(uninstall(box.app().wstring(), false, kNoProgress, error));               // a setup that comes too late brings nothing back
+    refuses();
+    CHECK(box.registryEntries() == Snapshot({{L"Software", "key"}}));
+}
+
 TEST(an_update_never_goes_back_a_version) {
     Sandbox box;
     const Bytes payload = pack(box, programFiles("1"));
@@ -755,6 +804,23 @@ TEST(a_player_that_stays_open_stops_the_install) {
     CHECK(isRunning(player));                              // never killed
     CHECK(filesIn(box.app()) == before);
     stop(player);
+}
+
+TEST(an_open_player_is_left_alone_if_asked) {
+    Sandbox box;
+    const Bytes payload = pack(box, programFiles("2"));
+    CHECK(installDefault(pack(box, programFiles("1"))));
+    const Handle player(startPlayer(box.app() / L"AtomPlayer.exe", L"polite"));
+    InstallOptions options = defaultOptions();
+    options.update = true;
+    options.closePlayer = false;
+    std::wstring error;
+    CHECK(!install(options, payload, kNoProgress, error));
+    CHECK(error.find(L"still open") != error.npos);
+    CHECK(isRunning(player));
+    stop(player);
+    CHECK(install(options, payload, kNoProgress, error));
+    CHECK(get(box.app() / L"AtomPlayer.exe") == bytesOf("player 2"));
 }
 
 TEST(a_running_helper_does_not_stop_an_update) {

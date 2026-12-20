@@ -134,7 +134,7 @@ struct Updater::Impl {
     // ---- fixed before the worker starts ----
     std::vector<PublicKey> keys;
     std::string feed;
-    bool loopback = false;
+    bool loopback = false, tellsOnly = false;
     int64_t firstCheck = 0;
     Handle cancel{CreateEventW(nullptr, TRUE, FALSE, nullptr)}, wake{CreateEventW(nullptr, FALSE, FALSE, nullptr)};
 
@@ -167,7 +167,7 @@ void Updater::Impl::run() {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     const HANDLE events[] = {cancel.get(), wake.get()};
     if (WaitForMultipleObjects(2, events, FALSE, kStoredSetupDelayMs) == WAIT_OBJECT_0) return;
-    findStored();
+    if (!tellsOnly) findStored();
     int64_t nextCheck = firstCheck;
     while (const auto work = waitForWork(nextCheck)) {
         if (work->check) nextCheck = check(work->asked);
@@ -345,7 +345,7 @@ void Updater::Impl::wish(Wishes wanted) {
 
 void Updater::Impl::apply(Report report) {
     UpdateStatus& news = report.status;
-    const bool mayTry = report.asked || !failedTooOften(news.newVersion);
+    const bool mayTry = !tellsOnly && (report.asked || !failedTooOften(news.newVersion));
     if (news.stage == Stage::Ready && !mayTry) {
         news = {.stage = Stage::Available, .newVersion = news.newVersion};
     } else if (news.stage == Stage::Available && settings->autoUpdate && mayTry) {
@@ -362,6 +362,8 @@ void Updater::Impl::apply(Report report) {
 
 Updater::Updater() : impl_(std::make_unique<Impl>()) {}
 Updater::~Updater() = default;
+
+void Updater::onlyTell() { impl_->tellsOnly = true; }
 
 void Updater::start(HWND notifyWnd, UINT notifyMsg, Settings* settings, std::function<void()> onChange, const std::wstring& testFeed,
                     std::span<const PublicKey> keys) {
@@ -399,7 +401,7 @@ void Updater::pump() {
 
 const UpdateStatus& Updater::status() const { return impl_->status; }
 void Updater::checkNow() { impl_->wish({.check = true, .asked = true}); }
-void Updater::download() { impl_->wish({.download = true, .asked = true}); }
+void Updater::download() { if (!impl_->tellsOnly) impl_->wish({.download = true, .asked = true}); }
 
 bool Updater::launchInstaller(bool relaunch) {
     Impl& m = *impl_;

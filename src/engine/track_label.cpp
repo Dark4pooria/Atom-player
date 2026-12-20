@@ -68,11 +68,7 @@ std::string_view shortLanguageCode(std::string_view code) {
 }
 
 std::wstring displayText(std::string_view utf8) {
-    std::wstring text = fromUtf8(utf8.substr(0, kMaxText * 4));
-    std::ranges::replace_if(text, [](wchar_t c) { return c == L'\n' || c == L'\t'; }, L' ');
-    std::erase_if(text, [](wchar_t c) {
-        return c < 0x20 || (c >= 0x7F && c < 0xA0) || (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069);
-    });
+    std::wstring text = displayName(fromUtf8(utf8.substr(0, kMaxText * 4)));
     if (text.size() > kMaxText) text.resize(kMaxText);
     return text;
 }

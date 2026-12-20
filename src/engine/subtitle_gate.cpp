@@ -22,6 +22,9 @@ constexpr size_t kMaxLine = 256 * 1024;             // 0.2 s and 0.35 GB; 1 MB t
 constexpr size_t kMaxAtOnce = 5'000;                // 10,000 cues at the same moment stop the picture for 0.3 s, 30,000 for 18 s
 
 constexpr size_t kHead = 80;                        // the times are at the start of a line
+constexpr std::string_view kDigits = "0123456789", kSpaces = " \t\v\f";
+
+bool isDigit(char c) { return c >= '0' && c <= '9'; }
 
 bool take(std::string_view& text, std::string_view expected) {
     if (!text.starts_with(expected)) return false;
@@ -29,44 +32,53 @@ bool take(std::string_view& text, std::string_view expected) {
     return true;
 }
 
-void skipSpaces(std::string_view& text) {
-    while (take(text, " ")) {}
+void skip(std::string_view& text, std::string_view characters) {
+    text.remove_prefix(std::min(text.find_first_not_of(characters), text.size()));
 }
 
-// "0:01:02.50", or the plain number of a frame.
-bool takeTime(std::string_view& text, double& time) {
-    time = 0;
-    do {
-        double part;
-        if (text.empty() || text[0] < '0' || text[0] > '9') return false;
-        const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), part, std::chars_format::fixed);
-        if (error != std::errc()) return false;
-        text.remove_prefix(end - text.data());
-        time = time * 60 + part;
-    } while (take(text, ":"));
+bool takeNumber(std::string_view& text, int& number) {
+    constexpr size_t kMaxDigits = 7;
+    const size_t digits = std::min(text.find_first_not_of(kDigits), text.size());
+    if (digits == 0 || digits > kMaxDigits) return false;
+    std::from_chars(text.data(), text.data() + digits, number);
+    text.remove_prefix(digits);
     return true;
 }
 
-// Collects when cues begin and end, whatever the format: "0:01:02,500 --> 0:01:04,000", "Dialogue: 0,0:01:02.50,0:01:04.00,"
-// "0:01:02.50,0:01:04.00", "{1500}{1600}" and "[15][16]".
+// "0:01:02.50", or the plain number of a frame. What is behind the point counts in `fraction`, as in the engine: ".5" may be 5 ms.
+bool takeTime(std::string_view& text, double fraction, double& time) {
+    int part = 0;
+    time = 0;
+    do {
+        if (!takeNumber(text, part)) return false;
+        time = time * 60 + part;
+    } while (take(text, ":"));
+    if (!take(text, ".")) return true;
+    if (!takeNumber(text, part)) return false;
+    time += part * fraction;
+    return true;
+}
+
+// Finds out how many cues there are at the same moment, whatever the format. The engine reads times in many more ways than
+// programs write them: signs, spaces, a unit that the file defines, times relative to the cue before. Cues that are not
+// written in the usual way therefore count as being there all the time.
 class Timing {
 public:
     void read(std::string line) {
-        if (line.find("-->") != line.npos) std::ranges::replace(line, ',', '.');
+        const bool arrow = line.find("-->") != line.npos;
+        if (arrow) std::ranges::replace(line, ',', '.');
         std::string_view text = line;
-        skipSpaces(text);
-        if (take(text, "Dialogue:")) text.remove_prefix(std::min(text.find(',') + 1, text.size()));
-        skipSpaces(text);
-        const bool frames = take(text, "{") || take(text, "[");
+        const bool script = take(text, "Dialogue:");
+        if (script) text.remove_prefix(std::min(text.find(',') + 1, text.size()));
         double from, to;
-        if (!takeTime(text, from)) return;
-        skipSpaces(text);
-        if (frames ? !take(text, "}{") && !take(text, "][") : !take(text, ",") && !take(text, "-->")) return;
-        skipSpaces(text);
-        if (!takeTime(text, to)) return;
-        begins_.push_back(from);
-        ends_.push_back(std::max(from, to));
+        if (takeCue(text, arrow ? .001 : .01, from, to)) {
+            begins_.push_back(from);
+            ends_.push_back(std::max(from, to));
+        } else if (arrow || script || startsWithTwoNumbers(line)) {
+            ++unclear_;
+        }
     }
+    void addUnclear() { ++unclear_; }
 
     size_t mostAtOnce() {
         std::ranges::sort(begins_);
@@ -76,51 +88,117 @@ public:
             while (ends_[ended] < begins_[begun]) ++ended;
             most = std::max(most, begun + 1 - ended);
         }
-        return most;
+        return most + unclear_;
     }
 
 private:
+    // "0:01:02,500 --> 0:01:04,000", "0:01:02.50,0:01:04.00", "{1500}{1600}" and "[15][16]".
+    static bool takeCue(std::string_view text, double fraction, double& from, double& to) {
+        skip(text, kSpaces);
+        const bool frames = take(text, "{") || take(text, "[");
+        if (!takeTime(text, fraction, from)) return false;
+        skip(text, kSpaces);
+        if (frames ? !take(text, "}{") && !take(text, "][") : !take(text, ",") && !take(text, "-->")) return false;
+        skip(text, kSpaces);
+        return takeTime(text, fraction, to);
+    }
+
+    static bool startsWithTwoNumbers(std::string_view text) {
+        const bool cut = text.size() == kHead;          // what is missing may be the second one
+        skip(text, " \t\v\f+-@{[");
+        if (text.empty() || !isDigit(text[0])) return false;
+        skip(text, "0123456789:.");
+        skip(text, " \t\v\f+-@{}[],");
+        return text.empty() ? cut : isDigit(text[0]);
+    }
+
     std::vector<double> begins_, ends_;
+    size_t unclear_ = 0;
+};
+
+// Lyrics: "[00:12.00][00:47.30]Text". The engine keeps a copy of the text for every time in front of it.
+class Copies {
+public:
+    void add(char c) {
+        if (!inFront_) return;
+        if (c == '[') opened_ = true;
+        else if (kSpaces.find(c) == kSpaces.npos && !(opened_ && (isDigit(c) || c == ']' || c == ':' || c == '.' || c == '-'))) inFront_ = false;
+        times_ += inFront_ && c == ':';
+    }
+    bool inFront() const { return inFront_; }
+    size_t count() const { return std::max<size_t>(times_, 1); }
+
+private:
+    bool inFront_ = true, opened_ = false;
+    size_t times_ = 0;
 };
 
 class TextCheck {
 public:
-    bool add(std::string_view piece) {          // false: too long or too many lines
+    explicit TextCheck(SubtitleText used) : used_(used) {}
+
+    bool add(std::string_view piece) {          // false: too long, too many lines or too much text
         for (const char c : piece) {
             if (c == '\n' || c == '\r') {
                 if (!endLine()) return false;
-            } else {
-                if (++length_ > kMaxLine) return false;
-                if (c && head_.size() < kHead) head_ += c;      // without the zeros of UTF-16
+                continue;
             }
+            if (++length_ > kMaxLine) return false;
+            if (!c) continue;                   // half of UTF-16
+            if (head_.size() < kHead && (!head_.empty() || kSpaces.find(c) == kSpaces.npos)) head_ += c;
+            copies_.add(c);
+            repeated_ += !copies_.inFront();
+            readTag(c);
         }
         return true;
     }
     bool finish() { return endLine() && timing_.mostAtOnce() <= kMaxAtOnce; }
+    SubtitleText used() const { return used_; }
 
 private:
     bool endLine() {
-        lines_ += length_ > 0;
+        const size_t more = copies_.count() - 1;
+        used_.bytes += length_ + 1 + more * repeated_;
+        used_.lines += length_ ? 1 + more : 0;
         timing_.read(head_);
         head_.clear();
-        length_ = 0;
-        return lines_ <= kMaxLines;
+        copies_ = {};
+        length_ = repeated_ = 0;
+        return used_.lines <= kMaxLines && used_.bytes <= kMaxText;
+    }
+
+    // RealText: <time begin="0:01:02.5" end="0:01:04"/>, any number of them in a line.
+    void readTag(char c) {
+        constexpr std::string_view kTag = "<time";
+        if (c == '<') tagRead_ = 1;
+        else if (tagRead_) tagRead_ = (c | 0x20) == kTag[tagRead_] ? tagRead_ + 1 : 0;
+        if (tagRead_ < kTag.size()) return;
+        tagRead_ = 0;
+        timing_.addUnclear();
     }
 
     Timing timing_;
+    SubtitleText used_;
     std::string head_;
-    size_t lines_ = 0, length_ = 0;
+    Copies copies_;
+    size_t length_ = 0, repeated_ = 0, tagRead_ = 0;
 };
 
-bool isPictures(std::string_view start) {       // Blu-ray, DVD and Matroska files
-    return start.starts_with("PG") || start.starts_with(std::string_view("\0\0\1\xBA", 4)) || start.starts_with("\x1A\x45\xDF\xA3");
+// Blu-ray, DVD and Matroska files. Behind a false signature the engine still finds text, but only up to the first zero.
+bool isPictures(std::string_view start) {
+    constexpr size_t kMatroskaHead = 2048;
+    if (start.starts_with("PG")) return start.size() > 11 && start[10] == 0x16 && start[11] == 0;      // how every picture begins
+    if (start.starts_with(std::string_view("\0\0\1\xBA", 4))) return true;
+    if (!start.starts_with("\x1A\x45\xDF\xA3")) return false;
+    const std::string_view front = start.substr(0, std::min(start.find('\0'), start.size()));
+    return front.size() < kMatroskaHead && front.find("START SCRIPT") == front.npos && front.find("FORMAT=") == front.npos;
 }
 
 using File = std::unique_ptr<void, decltype(&CloseHandle)>;
 
 }  // namespace
 
-SubtitleCheck checkSubtitle(const std::wstring& path) {
+SubtitleCheck checkSubtitle(const std::wstring& path, SubtitleText& used) {
     const HANDLE opened = CreateFileW(longPath(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                                       OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (opened == INVALID_HANDLE_VALUE) return SubtitleCheck::Unreadable;
@@ -130,16 +208,17 @@ SubtitleCheck checkSubtitle(const std::wstring& path) {
     if (static_cast<uint64_t>(size.QuadPart) > kMaxPictures) return SubtitleCheck::TooLarge;
 
     std::vector<char> buffer(1 << 18);
-    TextCheck text;
-    uint64_t total = 0;
-    for (DWORD read = 1; read;) {
+    TextCheck text(used);
+    bool first = true;
+    for (DWORD read = 1; read; first = false) {
         if (!ReadFile(opened, buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr)) return SubtitleCheck::Unreadable;
         const std::string_view piece(buffer.data(), read);
-        if (total == 0 && isPictures(piece)) return SubtitleCheck::Fine;
-        total += read;
-        if (total > kMaxText || !text.add(piece)) return SubtitleCheck::TooLarge;
+        if (first && isPictures(piece)) return SubtitleCheck::Fine;
+        if (!text.add(piece)) return SubtitleCheck::TooLarge;
     }
-    return text.finish() ? SubtitleCheck::Fine : SubtitleCheck::TooLarge;
+    if (!text.finish()) return SubtitleCheck::TooLarge;
+    used = text.used();
+    return SubtitleCheck::Fine;
 }
 
 }  // namespace atom

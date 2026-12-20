@@ -31,4 +31,8 @@ std::wstring fileTitle(const std::wstring& path);           // name with extensi
 // The \\?\ form when a path is too long for plain Win32 calls, else the path unchanged.
 std::wstring longPath(const std::wstring& path);
 
+// Such a link can lead to another PC, and Windows would log in there with the user's account. So only those that the user
+// has named are followed, not those that lie in a folder.
+bool isSymbolicLink(const std::wstring& path);
+
 }  // namespace atom
