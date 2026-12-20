@@ -84,6 +84,7 @@ class Engine:
         self.mpv.mpv_request_log_messages(self.handle, b"warn")
         self._check(self.mpv.mpv_initialize(self.handle), "start")
         self.log: list[str] = []
+        self.decoder = options.get("hwdec", "no")
 
     def refuse_formats(self, refused: set[str]) -> None:
         allowed = ",".join(name for name in self.get("demuxer-lavf-list").split(",") if name not in refused)
@@ -125,9 +126,12 @@ class Engine:
             ctypes.windll.user32.DispatchMessageW(ctypes.byref(message))
 
     def load(self, path: str, timeout: float) -> tuple[bool, str]:
-        self.command("loadfile", path, "replace")
+        """Like Player::load: the graphics card may only take over once the file is open (kSoftwareOnly in player.cpp)."""
+        self.command("loadfile", path, "replace", "-1", "hwdec=no")
         while True:
             event, error = self.wait(FILE_LOADED, END_FILE, timeout=timeout)
+            if event == FILE_LOADED:
+                self.command("set", "hwdec", self.decoder)
             if event != END_FILE or error:          # without an error it is the end of the file before
                 return event == FILE_LOADED, error if event else "no answer"
 

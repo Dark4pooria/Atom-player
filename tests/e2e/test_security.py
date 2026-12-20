@@ -21,7 +21,8 @@ from support import Env, Skip, check
 from win32 import VK_LEFT, VK_RIGHT
 
 ANSWER_SECONDS = 10                 # in which a file has to open or be refused
-MEMORY_MB, MEMORY_STOP_MB = 2000, 6000      # a finding; Windows gives the player no more than the second
+# The largest pictures that the player allows (max_pixels) need 3.5 GB. Windows gives it no more than the second limit.
+MEMORY_MB, MEMORY_STOP_MB = 4000, 6000
 SUBTITLES = {".ass", ".idx", ".smi", ".srt", ".sub", ".sup", ".vtt"}
 ENGINE = Path("engine") / "libmpv-2.dll"
 ENGINE_REFUSED = "The video engine file was changed or is damaged. Please reinstall Atom Player."
