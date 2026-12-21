@@ -78,6 +78,11 @@ This builds, tests and signs the installer. After you confirm, it puts the sourc
 It needs the signing key, which is never in this repository, and for the tests Python and FFmpeg: `ffmpeg.exe` and `ffprobe.exe` in
 `tools\ffmpeg\bin`. The first time it also makes the test clips in `build\media` (3 GB, or 7 GB on an exFAT drive), which takes about five minutes.
 
+## Licence
+
+Atom Player is under the [MIT licence](LICENSE). The video engine in `third_party` and in the installer belongs to others and keeps
+its own licences: see [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
+
 ## Credits
 
 Plays media with [mpv](https://mpv.io) (libmpv, LGPL) and [FFmpeg](https://ffmpeg.org). See `THIRD-PARTY-NOTICES.txt`.
