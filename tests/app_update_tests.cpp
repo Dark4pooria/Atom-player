@@ -209,7 +209,7 @@ TEST(a_copy_that_is_not_installed_only_tells) {
     CHECK_EQ(host.quits, 0);
     CHECK(s.all & kNotice);
     CHECK(s.app.notice().find(L"not installed") != std::wstring::npos);
-    CHECK(s.app.notice().find(L"github.com/Dark4pooria/atomplayer/releases") != std::wstring::npos);
+    CHECK(s.app.notice().find(L"github.com/Dark4pooria/Atom-player/releases") != std::wstring::npos);
     CHECK(!s.wait([&] { return s.app.updater().status().stage != Step::Available; }, 1000));
     s.shutDown();
     CHECK(update.launches(0).empty());

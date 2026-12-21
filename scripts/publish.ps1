@@ -3,7 +3,7 @@
 # Builds, tests and signs on this PC. After you confirm, it puts the source and the release on GitHub.
 param([Parameter(Mandatory)][ValidatePattern('^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$')][string]$Version, [switch]$UpdateEngine)
 $ErrorActionPreference = 'Stop'
-$page = 'https://github.com/Dark4pooria/atomplayer'
+$page = 'https://github.com/Dark4pooria/Atom-player'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 . "$PSScriptRoot\release-source.ps1"
 & "$PSScriptRoot\signing-key.ps1"      # stops here if the key is missing or wrong

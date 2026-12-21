@@ -56,7 +56,7 @@ bool App::installUpdate() {
     const Stage stage = d.updater.status().stage;
     if (stage != Stage::Available && stage != Stage::Ready) return false;
     if (!d.installed) {
-        d.announce(L"This copy of Atom Player is not installed, so it cannot update itself. New versions are at github.com/Dark4pooria/atomplayer/releases.");
+        d.announce(L"This copy of Atom Player is not installed, so it cannot update itself. New versions are at github.com/Dark4pooria/Atom-player/releases.");
         return false;
     }
     d.updateWanted = true;

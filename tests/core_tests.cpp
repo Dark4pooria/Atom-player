@@ -892,7 +892,7 @@ TEST(release_pick) {
     CHECK(release->version == (Version{1, 2, 0}));
     CHECK_EQ(release->setupName, "AtomPlayer-Setup-1.2.0.exe");
     CHECK_EQ(release->setupSize, uint64_t{31457280});
-    const std::string folder = "https://github.com/Dark4pooria/atomplayer/releases/download/v1.2.0/";
+    const std::string folder = "https://github.com/Dark4pooria/Atom-player/releases/download/v1.2.0/";
     CHECK_EQ(release->setupUrl, folder + "AtomPlayer-Setup-1.2.0.exe");
     CHECK_EQ(release->manifestUrl, folder + "AtomPlayer-1.2.0.update");
     CHECK(!pickRelease(json, {1, 2, 0}));
@@ -918,7 +918,7 @@ TEST(release_refuses_unusable_ones) {
     CHECK(!works(setup, "\"AtomPlayer-Setup-1.2.0.msi\""));
     CHECK(!works(setup, "\"../AtomPlayer-Setup-1.2.0.exe\""));
     for (const char* file : {"AtomPlayer-Setup-1.2.0.exe", "AtomPlayer-1.2.0.update"}) {
-        const std::string url = "\"https://github.com/Dark4pooria/atomplayer/releases/download/v1.2.0/" + std::string(file) + "\"";
+        const std::string url = "\"https://github.com/Dark4pooria/Atom-player/releases/download/v1.2.0/" + std::string(file) + "\"";
         CHECK(works(url, "\"https://objects.githubusercontent.com/x\""));
         CHECK(!works(url, "\"https://evil.example/x\""));
         CHECK(!works(url, "\"http://github.com/x\""));

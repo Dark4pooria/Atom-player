@@ -16,7 +16,7 @@ The user likes VLC's dark macOS skin but is on Windows. They want a VLC-class pl
 8. **A-B repeat.** One button (and key B): sets A, then B, then clears. Both points show on the timeline and can be dragged. Only that section repeats.
 9. **UI** like VLC on macOS, in dark grey and black. The user sent `docs/reference/vlc-mac-library-layout.png` and said they like this layout; build that layout in the dark palette of the other references. See "Window layout".
 10. **Engine updates** (added by the user on 2026-12-20): new mpv versions reach players by themselves, inside signed Atom Player releases. See "Updates".
-11. **App updates from GitHub** (added by the user on 2026-12-20): Atom Player updates itself whenever the user publishes a signed version at https://github.com/Dark4pooria/atomplayer. See "Updates".
+11. **App updates from GitHub** (added by the user on 2026-12-20): Atom Player updates itself whenever the user publishes a signed version at https://github.com/Dark4pooria/Atom-player. See "Updates".
 12. **Installer**: one file, same UI language, with an uninstaller.
 13. **Secure** (added by the user on 2026-12-20): malware must not be able to use the player to get in. See "Security".
 
@@ -98,7 +98,7 @@ Two ways in matter for a player like this: a booby-trapped media file, and the u
 ## Updates (signed; chosen by the user on 2026-12-20: "Only updates I sign")
 - The player accepts an update only if it is signed with the user's private key. The public key is compiled in (`src/core/update_keys.h`, a list so that keys can be replaced later). GitHub is only the delivery van: a hacked account cannot push anything to players.
 - **The mpv engine is updated inside Atom Player releases**, never downloaded by players directly. The user's publish command can fetch and test a newer engine.
-- Source: `https://api.github.com/repos/Dark4pooria/atomplayer/releases/latest` (public, no token). 404 means no release yet: up to date.
+- Source: `https://api.github.com/repos/Dark4pooria/Atom-player/releases/latest` (public, no token). 404 means no release yet: up to date.
 - A release counts when its tag is `v<major>.<minor>.<patch>`, higher than the running version, not a draft or pre-release, and has the assets `AtomPlayer-Setup-<version>.exe` and `AtomPlayer-<version>.update`.
 - **`.update` file** (ASCII, LF, at most 4 KB):
   ```

@@ -30,7 +30,7 @@ using update::Handle;
 using update::Store;
 using Stage = UpdateStatus::Stage;
 
-constexpr const char* kLatestRelease = "https://api.github.com/repos/Dark4pooria/atomplayer/releases/latest";
+constexpr const char* kLatestRelease = "https://api.github.com/repos/Dark4pooria/Atom-player/releases/latest";
 constexpr int64_t kHour = 3600, kDay = 24 * kHour;           // seconds
 constexpr int64_t kFirstCheckDelay = 20;                     // start-up and the first video come first
 constexpr DWORD kStoredSetupDelayMs = 3000;

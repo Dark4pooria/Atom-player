@@ -16,7 +16,7 @@ A light, fast video player for 64-bit Windows 10 and 11 in dark grey and black, 
 
 ## Install
 
-Download `AtomPlayer-Setup-<version>.exe` from [Releases](https://github.com/Dark4pooria/atomplayer/releases/latest) and run it.
+Download `AtomPlayer-Setup-<version>.exe` from [Releases](https://github.com/Dark4pooria/Atom-player/releases/latest) and run it.
 No administrator rights needed. Windows may show an "unknown publisher" warning, because the installer has no paid certificate.
 
 ## Keys

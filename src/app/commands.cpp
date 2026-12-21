@@ -72,7 +72,7 @@ void openAddress(HWND owner, Cmd cmd) {
     SHELLEXECUTEINFOW open{sizeof open};
     open.fMask = SEE_MASK_ASYNCOK;
     open.hwnd = owner;
-    open.lpFile = website ? L"https://github.com/Dark4pooria/atomplayer" : L"ms-settings:defaultapps?registeredAppUser=Atom%20Player";
+    open.lpFile = website ? L"https://github.com/Dark4pooria/Atom-player" : L"ms-settings:defaultapps?registeredAppUser=Atom%20Player";
     open.nShow = SW_SHOWNORMAL;
     ShellExecuteExW(&open);
 }
