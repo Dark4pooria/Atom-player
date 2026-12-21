@@ -1,10 +1,12 @@
 # Formats
 
-Tested on 20 December 2026 with the real `AtomPlayer.exe`: `python tests/e2e/run.py <exe> <media> -k formats:` on the clips that
+Tested on 20 and 21 December 2026 with the real `AtomPlayer.exe`: `python tests/e2e/run.py <exe> <media> -k formats:` on the clips that
 `python tests/make_media.py <media>` makes (FFmpeg on this PC, mostly 24 s each). For every clip the test checks that it opens with
 the right length, that the picture moves and has the right shape (the frame number is read off the screen), that every 10 s skip
 forward and back lands on the right frame while paused, and that it plays on afterwards. Files with sound play a second time with
-the sound written to a file: a 440 Hz tone at the expected level. **152 of 153 passed**; the failure is the first known fault below.
+the sound written to a file: a 440 Hz tone at the expected level. **All 153 passed** with the player that is in the 1.0.0 installer.
+Five clips are tested without the skips: raw TrueHD, VC-2 and raw H.264 because of the known faults below, RPZA because FFmpeg marks
+its key frames wrongly, and a film of a single frame.
 
 | | Tested |
 |---|---|
