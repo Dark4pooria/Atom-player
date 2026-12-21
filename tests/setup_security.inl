@@ -534,8 +534,8 @@ TEST(link_in_place_of_a_shortcut_is_replaced) {
     put(precious, "mine");
     fs::create_directories(shortcut.parent_path());
     if (!CreateSymbolicLinkW(shortcut.c_str(), precious.c_str(), SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) {
-        std::printf("  symbolic links need developer mode here: skipped\n");
-        return;
+        std::printf("  symbolic links need developer mode here\n");
+        throw test::Skip{};
     }
     InstallOptions options = defaultOptions();
     options.desktopShortcut = true;

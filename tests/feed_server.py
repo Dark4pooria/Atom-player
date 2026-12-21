@@ -17,6 +17,7 @@ import pathlib
 import re
 import socketserver
 import sys
+import threading
 import time
 import urllib.parse
 
@@ -27,11 +28,12 @@ REDIRECTS = {"foreign": "https://evil.example/x", "plain": "http://github.com/x"
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     folder: pathlib.Path
+    log_lock = threading.Lock()                  # on Windows, lines that are added at the same moment overwrite each other
 
     def do_GET(self):
         address = urllib.parse.urlsplit(self.path)
         self.query = dict(urllib.parse.parse_qsl(address.query))
-        with open(self.folder / "requests.log", "a", encoding="utf-8") as log:
+        with self.log_lock, open(self.folder / "requests.log", "a", encoding="utf-8") as log:
             log.write(" | ".join([self.path, *(f"{name}: {value}" for name, value in self.headers.items())]) + "\n")
         name = address.path.rsplit("/", 1)[-1]
         try:

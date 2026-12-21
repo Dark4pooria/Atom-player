@@ -111,9 +111,12 @@ public:
     void run(int ms) { wait([] { return false; }, ms); }
 
     // ---- files ----
-    static std::wstring clip(const char* name) {                // a test that asks for one is skipped without them
+    static bool hasClips() {
         static const bool there = fs::exists(media() / "media.json");
-        if (!there) throw atom::test::Skip{};
+        return there;
+    }
+    static std::wstring clip(const char* name) {                // a test that asks for one is skipped without them
+        if (!hasClips()) throw atom::test::Skip{};
         return (media() / fs::path(atom::fromUtf8(name))).make_preferred().wstring();
     }
     void open(std::initializer_list<const char*> names, App::Open how = App::Open::PlayNow) {

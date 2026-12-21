@@ -45,9 +45,11 @@ atom_test(updater_tests LIBS atom_engine atom_core)
 atom_test(app_tests SOURCES src/app/app.cpp src/app/app_playback.cpp src/app/app_effects.cpp src/app/app_updates.cpp src/app/path_opener.cpp
                             src/app/incoming_files.cpp src/app/commands.cpp src/app/file_dialogs.cpp tests/app_command_tests.cpp tests/app_update_tests.cpp
           LIBS atom_engine atom_ui atom_core comdlg32 shell32 ole32 oleaut32 uuid comctl32 shcore propsys)
-if(TARGET app_tests)
-  set_tests_properties(app_tests PROPERTIES SKIP_RETURN_CODE 77)   # no clips, so only a part ran: see the head of app_tests.cpp
-endif()
+foreach(name app_tests updater_tests)   # no clips, so only a part ran (see the head of app_tests.cpp); no Python, so nothing ran
+  if(TARGET ${name})
+    set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77)
+  endif()
+endforeach()
 atom_test(ui_gallery LIBS atom_ui atom_core)
 atom_test(setup_tests LIBS atom_setup atom_core)
 if(TARGET ui_gallery)

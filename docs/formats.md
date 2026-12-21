@@ -17,6 +17,10 @@ the sound written to a file: a 440 Hz tone at the expected level. **152 of 153 p
 The engine tests (`player_tests`) add subtitles beside the film (SRT shown on the picture; ASS, WebVTT, MicroDVD, LRC and VobSub
 found and checked before they are loaded), MPEG-TS with far key frames, cut-off AVI without an index and hostile files.
 
+**Refused on purpose**: subtitle files with more than 5,000 lines on the screen at the same moment (a film has about 2,000 in all),
+because they would freeze the picture; times that are not written in the usual way count as "always on the screen". SubViewer 1 and
+TED caption files are refused too: hardly anybody has them, and they are not checked.
+
 **Known faults**
 
 - Raw TrueHD (`.thd`, without a container): skips land about 0.2 s off, and right after a skip while paused the position can show

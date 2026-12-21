@@ -48,8 +48,11 @@ struct SlowFolder {
         std::error_code ignored;                                // the lookup may still hold a folder
         stage::fs::remove_all(path, ignored);
     }
-    void tooFast() const { std::printf("  the folder was too fast to test anything\n"); }
 };
+[[noreturn]] void tooFast() {
+    std::printf("  the folder was too fast to test anything\n");
+    throw atom::test::Skip{};
+}
 
 }  // namespace
 
@@ -270,7 +273,7 @@ TEST(taps_count_while_a_chosen_folder_is_looked_up) {
     Stage s;
     s.mark();
     s.app.openPaths(folder.choice(), Open::PlayNow);
-    if (!s.app.playlist().empty()) return folder.tooFast();
+    if (!s.app.playlist().empty()) tooFast();
     for (int i = 0; i < 3; ++i) s.app.skip(10);
     CHECK(s.all & kPosition);
     CHECK_NEAR(s.app.displayPosition(), 30, 1e-9);
@@ -284,7 +287,7 @@ TEST(taps_count_while_a_chosen_folder_is_looked_up) {
         s.app.stop();
         s.mark();
         s.app.openPaths(folder.choice(), Open::PlayNow);
-        if (!s.app.stopped() && s.count("load")) return folder.tooFast();
+        if (!s.app.stopped() && s.count("load")) tooFast();
         s.app.skip(10);
         otherFolder ? s.open({"playlist"}) : s.app.playIndex(0);
         CHECK_NEAR(s.app.displayPosition(), 0, 1e-9);
@@ -664,11 +667,12 @@ TEST(a_file_to_play_does_not_wait_for_a_slow_folder) {
     const stage::fs::path root = stage::scratch() / "slow";
     for (int i = 0; i < 2500; ++i) stage::fs::create_directories(root / std::to_wstring(i));
     std::ofstream(root / "late.mp4");
+    bool late;
     {
         Stage s;
         s.app.openPaths({root.wstring()}, Open::PlayNow);
         CHECK(!s.app.stopped());                                // chosen, even if nothing is known about it yet
-        std::printf("  the folder was %s\n", s.app.playlist().empty() ? "late, as intended" : "too fast to test anything");
+        late = s.app.playlist().empty();
         s.open({kShort});
         CHECK(s.wait([&] { return s.app.player().loaded; }));
         CHECK(s.wait([&] { return s.app.playlist().size() == 2; }, 30'000));
@@ -676,6 +680,7 @@ TEST(a_file_to_play_does_not_wait_for_a_slow_folder) {
         CHECK_EQ(s.app.title(), std::wstring(L"360p 60s.mp4")); // what was asked for last goes on
     }
     stage::fs::remove_all(root);
+    if (!late) tooFast();
 }
 
 TEST(a_film_can_be_paused_while_a_slow_folder_is_looked_up) {
@@ -687,7 +692,7 @@ TEST(a_film_can_be_paused_while_a_slow_folder_is_looked_up) {
     s.app.skip(10);
     CHECK(s.app.displayPosition() >= 10);                       // the keys still belong to it
     CHECK(s.wait([&] { return s.app.player().paused; }, 100) || s.app.playlist().size() > 1);
-    if (s.app.playlist().size() > 1) folder.tooFast();
+    if (s.app.playlist().size() > 1) tooFast();
 }
 
 TEST(a_folder_without_media_is_answered) {
@@ -1028,7 +1033,7 @@ int main(int argc, char** argv) {
     const int result = withEngine ? atom::test::run(argc, argv) : withoutEngine();
     log::open(L"");
     stage::fs::remove_all(stage::scratch());
-    if (result || !atom::test::skipped) return result;
+    if (result || !atom::test::skipped || Stage::hasClips()) return result;
     std::printf("The skipped tests need clips: set ATOM_MEDIA to the folder that tests/make_media.py has filled.\n");
     return 77;
 }

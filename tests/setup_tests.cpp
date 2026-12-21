@@ -380,7 +380,7 @@ TEST(payload_locked_file_rolls_back) {
 
 TEST(the_real_engine_packs_small_and_unpacks_fast) {
     const fs::path engine = fs::path(ATOM_ROOT) / "third_party" / "mpv" / "libmpv-2.dll";
-    if (!fs::exists(engine)) { std::puts("  skipped: no engine in third_party/mpv"); return; }
+    if (!fs::exists(engine)) { std::puts("  no engine in third_party/mpv"); throw test::Skip{}; }
     Sandbox box;
     const Bytes original = get(engine), payload = pack(box, {{L"engine\\libmpv-2.dll", original}});
     CHECK(payload.size() < 36u << 20);                     // leaves room for the programs in a 45 MB setup

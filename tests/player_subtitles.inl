@@ -79,11 +79,11 @@ TEST(links_are_not_followed) {
         CHECK_EQ(found(in / "film.mkv"), L"film.de.srt|");
         CHECK(expandPaths({in}).media == std::vector<std::wstring>{in / "film.mkv"});
         CHECK_EQ(expandPaths({in / "Season 2"}).media.size(), size_t{1});       // named by the user
-    } else {
-        std::printf("  skipped: this account may not create symbolic links\n");
     }
     CHECK(!isSymbolicLink(in / "film.mkv") && !isSymbolicLink(in) && !isSymbolicLink(in / "missing"));
     for (const fs::path& path : {in, outside}) fs::remove_all(path);
+    if (!made) std::printf("  symbolic links need developer mode here\n");
+    if (!made) throw atom::test::Skip{};
 }
 
 TEST(the_right_subtitle_comes_first) {
@@ -129,13 +129,13 @@ TEST(the_subtitle_gate) {
         waits += std::format("{} 2.5\nLine\n\n", i % 3 * 0.5);
         units += std::format("@{} @{} D Line\n", i * 50, i * 50 + 40);
     }
-    for (const std::string& real : {jacosub, "#TIMERES 100\n" + jacosub, "#t100\n" + jacosub, "#D 1\n" + units, marks, waits}) CHECK(check(real) == fine);
+    for (const std::string& real : {jacosub, "#TIMERES 100\n" + jacosub, "#TITLE film\n#TIMERES 100\n" + jacosub, "#TIMERES 100\n#Title\n" + jacosub, "#T\n" + jacosub, "#t100\n" + jacosub, "#D 1\n" + units, marks, waits}) CHECK(check(real) == fine);
     CHECK(check("#TeamAtom\n" + film + "#Tomorrow\n") == fine);       // no JACOsub
     // Hostile ones. Units behind the point may add minutes, the size of a unit may stand anywhere, and huge ones start at 0 again.
     std::string late;
     for (int i = 0; i < 5'001; ++i) late += std::format("0:00:01.{} 0:00:01.900000 D x\n", i);
     CHECK(check(late) == large);
-    for (const char* unit : {"#T 1\n", "#TIMERES 0\n", "#t -1\n", "#TIMERES 2147483648\n", "#T 9999999\n", "#T\n"}) CHECK(check(unit + jacosub) == (std::string_view(unit) == "#T 1\n" ? fine : large));
+    for (const char* unit : {"#T 1\n", "#TIMERES 0\n", "#t -1\n", "#TIMERES 2147483648\n", "#T 9999999\n"}) CHECK(check(unit + jacosub) == (std::string_view(unit) == "#T 1\n" ? fine : large));
     CHECK(check(jacosub + "#T 1\n") == large);
     CHECK(check(cues(2'501, "-->> 0\nx\n-->> 100000\n\n")) == large);
     CHECK(check(cues(5'001, "-->> 0\nx\n-->>+100000\n\n")) == large);
@@ -144,9 +144,101 @@ TEST(the_subtitle_gate) {
     CHECK(check(cut) == large);
     for (const char* text : {"1\n", "- 3 men and 4 women\n", "{\\an8}text\n", "[music] 1 2\n", "<i>1 2</i>\n", "0:00:01:text\n", "[00:01.00]text\n"}) CHECK(check(cues(20'000, text)) == fine);
 
-    std::string wide;                                       // UTF-16
-    for (const char c : "\xFF\xFE" + cues(5'001, moment, "x\n\n")) (wide += c) += '\0';
-    CHECK(check(wide) == large);
+    // The engine ends a line at a zero too. In UTF-16 that is a whole zero, or half a pair, but not the zero half of a letter.
+    const std::string zero(1, '\0');
+    const auto joined = [](const std::string& times, const std::string& end) {
+        std::string all;
+        for (int i = 0; i < 5'001; ++i) all.append(times).append(i % 1'000 ? end : "\n");
+        return all;
+    };
+    for (const std::string& times : {std::string(ass) + "x", std::string("{10}{20}x"), std::string("0:00:01.0 0:00:30.0 D x")}) CHECK(check(joined(times, zero)) == large);
+    std::string minutes;                                    // a second has 30 units, or only one: 90,000 of them are 50 minutes or a day
+    for (int i = 0; i < 8'000; ++i) minutes += std::format("{}:{:02}:{:02}.0 {}:{:02}:{:02}.90000 D x\n", i / 3600, i / 60 % 60, i % 60, i / 3600, i / 60 % 60, i % 60);
+    CHECK(check(minutes) == fine);
+    CHECK(check("#x" + zero + "#T 1\n" + minutes) == large);
+    const auto utf16 = [](std::u16string_view text, bool highFirst = false) {
+        std::string bytes;
+        for (const char16_t c : text) {
+            const char low = static_cast<char>(c & 0xFF), high = static_cast<char>(c >> 8);
+            (bytes += highFirst ? high : low) += highFirst ? low : high;
+        }
+        return bytes;
+    };
+    const auto letters = [](const std::string& text) { return std::u16string(text.begin(), text.end()); };
+    for (const bool highFirst : {false, true}) {
+        const std::string mark = highFirst ? "\xFE\xFF" : "\xFF\xFE";
+        CHECK(check(mark + utf16(letters(cues(5'000, moment, "x\n\n")), highFirst)) == fine);
+        CHECK(check(mark + utf16(letters(cues(5'001, moment, "x\n\n")), highFirst)) == large);
+        CHECK(check(mark + utf16(letters(joined(std::string(ass) + "x", zero)), highFirst)) == large);
+        std::u16string broken, foreign;                     // half a pair ends the line; letters like U+0D0A do not
+        for (int i = 0; i < 5'001; ++i) {
+            broken += letters(ass) + u"x" + (i % 1'000 ? std::u16string{0xD800, u'x'} : u"\n");
+            foreign += u"Dialogue: \u0D0A" + letters(ass + 10) + u"x\n";
+        }
+        CHECK(check(mark + utf16(broken, highFirst)) == large);
+        CHECK(check(mark + utf16(foreign, highFirst)) == large);
+        CHECK(check(mark + utf16(letters(film), highFirst)) == fine);
+    }
+
+    // The engine cuts the lines of SRT files after 4,095 letters and reads the rest as lines of their own.
+    CHECK(check(cues(5'001, (std::string(4'095, 'z') + "00:00:01,000 --> 00:00:30,000\n").c_str(), "x\n\n")) == large);
+    CHECK(check(cues(2'501, (std::string(4'078, ' ') + "0:0:1,0-->0:0:9,00:0:1,0-->0:0:9,0\n").c_str(), "x\n\n")) == large);
+    const std::string drawing = cues(1'000, "m 100 200 l 300 400 ");      // as effects have them, with numbers wherever a line would be cut
+    std::string drawings = "[Script Info]\n\n[Events]\n";
+    for (int i = 0; i < 1'500; ++i) drawings += std::format("Dialogue: 0,0:{:02}:{:02}.00,0:{:02}:{:02}.90,Default,,0,0,0,,{{\\p1}}{}\n", i / 60, i % 60, i / 60, i % 60, drawing);
+    CHECK(check(drawings) == fine);
+
+    // What stands behind the seconds: hundredths in Spruce STL, a decimal fraction in SubViewer.
+    std::string hundredths, fractions, captions = "Scenarist_SCC V1.0\n\n", sbv;
+    for (int i = 0; i < 20'000; ++i) {
+        hundredths += std::format("0:0:0:{} , 0:0:1:0 , x\n", 60 + i % 40);
+        fractions += std::format("0:0:1.9{:02},0:0:2.00\nx\n\n", i % 100);
+        captions += std::format("{:02}:{:02}:{:02}{}00\t9420 9420 94ae 94ae\n\n", i / 3600, i / 60 % 60, i % 60, i % 2 ? ';' : ':');
+        sbv += std::format("{}:{:02}:{:02}.050,{}:{:02}:{:02}.999\nx\n\n", i / 3600, i / 60 % 60, i % 60, i / 3600, i / 60 % 60, i % 60);
+    }
+    CHECK(check("$FontName=Arial\n" + hundredths) == large);
+    CHECK(check(fractions) == large);
+    CHECK(check(sbv) == fine);
+    CHECK(check(captions) == fine);                         // for television: each takes the place of those that began before it
+    for (const char* times : {"00:00:01:00\t9420 9420\n", "00:00:01;00\t9420 9420\n", "00:00:01:00\tT52S524F67\n"}) {
+        const std::string name = times[12] == 'T' ? "File Format=MacCaption_MCC V1.0\n\n" : "Scenarist_SCC V1.0\n\n";
+        CHECK(check(name + cues(5'000, times, "")) == fine);
+        CHECK(check(name + cues(5'001, times, "")) == large);
+    }
+    for (const char* times : {"+0:00:01:00\tadea\n", "0:0:0001::0\tadea\n", "00:00:01:00:adea\n", "00:00:01:00xadea\n", "00:00:01:00.5\tadea\n"}) CHECK(check("Scenarist_SCC V1.0\n\n" + cues(5'001, times, "")) == large);
+    const std::string captionInLongLine = "00:00:01:00\tadea" + std::string(4'095 - 16, ' ');            // the engine cuts them into 5,002 lines
+    CHECK(check("Scenarist_SCC V1.0\n\n" + cues(82, (cues(61, captionInLongLine.c_str(), "") + "\n").c_str(), "")) == large);
+    CHECK(check(cues(5'001, "\xEF\xBB\xBF{10}{20}", "x\n")) == large);     // a mark at the start of every line
+    std::string longCues;                                   // the engine knows the unit of time only at the very start of a line
+    for (int i = 0; i < 8'000; ++i) longCues += std::format("{}:{:02}:{:02}.00 {}:{:02}:{:02}.199999 D x\n", i / 3600, i / 60 % 60, i % 60, i / 3600, i / 60 % 60, i % 60);
+    CHECK(check("#T 200000\n" + longCues) == fine);
+    for (const std::string& start : {std::string("\xEF\xBB\xBF"), std::string("#C x\n "), std::string("#C x\n") + std::string(600, '\t')}) CHECK(check(start + "#T 200000\n" + longCues) == large);
+    for (const char* time : {"[0:1.0]", "[0:1e0]", "[+0:1]", "[0:0x1]"}) {      // lyrics: a copy of the text for every time
+        CHECK(check("[00:01.00]a\n[00:02.00]b\n" + cues(3'000, time, "") + std::string(60'000, 'z') + "\n") == large);
+        CHECK(check("[00:01.00]a\n[00:02.00]b\n" + cues(3'000, time, "") + "z\n") == fine);
+        for (const char* text : {"[", "[zz][zz]", "[a:b]"}) CHECK(check("[00:01.00]a\n[00:02.00]b\n" + cues(3'000, time, "") + text + std::string(60'000, 'z') + "\n") == large);
+    }
+    std::string spruce;                                     // no captions, whatever a line says
+    for (int i = 0; i < 5'001; ++i) spruce += std::format("{}:{:02}:{:02}:0 , +9:0:0:0 , x\n", i / 3600, i / 60 % 60, i % 60);
+    for (const char* start : {"", "$FontName=Arial\n", "$FontName=Arial\nScenarist_SCC V1.0\n", "Scenarist_SCC V1.0\n"}) CHECK(check(start + spruce) == large);
+
+    // Times that no program writes, but the engine reads. All of these were at the same moment on screen, or could be.
+    std::string point, comma, twice, late1, turned, captioned, lettered;
+    for (int i = 0; i < 5'001; ++i) {
+        const std::string at = std::format("{}:{:02}:{:02}", i / 3600, i / 60 % 60, i % 60);
+        point += std::format("Dialogue: 0,{}.00,{}x9999999,Default,,0,0,0,,x\n", at, at);              // any sign will do for the point
+        comma += std::format("Dialogue: 0,{}.00,{},9999999,Default,,0,0,0,,x\n", at, at);
+        twice += std::format("Dialogue: 0,{}.00,{}\r9999999,Default,,0,0,0,,x\n", at, at);
+        late1 += std::format("Dialogue: 0,3314:{:02}:{:02}.00,3314:{:02}:{:02}.50,Default,,0,0,0,,x\n", i / 60 % 60, i % 60, i / 60 % 60, i % 60);      // too long for the engine's numbers
+        turned += std::format("Dialogue: 0,{}.90,{}.00,Default,,0,0,0,,x\n", at, at);                   // ends before it begins
+        captioned += std::format("0:0:{}:{}\t9420 942f\n", 330'000 - 33 * i, 1000 * i);                // every one at the same moment
+        lettered += std::format("0:0:{}:{}\tfc20 942f\n", 330'000 - 33 * i, 1000 * i);
+    }
+    for (std::string* caption : {&captioned, &lettered}) caption->insert(0, "Scenarist_SCC V1.0\n\n");
+    CHECK(check(turned) == fine);                           // the engine leaves them out
+    for (const std::string& odd : {point, comma, twice, late1, captioned, lettered}) CHECK(check(odd) == large);
+    std::string waiting = "FORMAT=TIME\n29 29\nx\n\n" + cues(5'001, "-29 29\n", "x\n\n");
+    for (const char* mark : {"\xFF\xFE\n", "\xFE\xFF\n", "\xFF\xFE\n\n"}) CHECK(check(mark + waiting) == large);      // a false mark: MPSub is read byte by byte
 
     CHECK(check(moment + std::string(256 * 1024, 'x') + "\n") == fine);
     CHECK(check(moment + std::string(256 * 1024 + 1, 'x')) == large);
@@ -186,6 +278,22 @@ TEST(the_subtitle_gate) {
     CHECK(checkSubtitle(folder() / "no such file.srt") == SubtitleCheck::Unreadable);
     CHECK(checkSubtitle(folder()) == SubtitleCheck::Unreadable);
     fs::remove(folder() / "gate.srt");
+}
+
+// Hardly anybody has such files, and the gate does not count their cues. The engine knows them by what is in them.
+TEST(formats_without_a_gate_are_refused) {
+    const fs::path in = emptyFolder(L"refused");
+    fs::copy_file(film(), in / "film.mp4");
+    write(in / "ted.srt", R"({"captions":[{"duration":29000,"content":"One","startOfParagraph":true,"startTime":0},{"duration":29000,"content":"Two","startOfParagraph":false,"startTime":0}]})");
+    write(in / "subviewer 1.srt", "[DELAY]\n0\n******** START SCRIPT ********\n[00:00:00]\nHello\n[00:00:30]\n\n");
+    write(in / "good.srt");
+    Stage s;
+    REQUIRE(s.open(in / "film.mp4"));
+    for (const wchar_t* name : {L"ted.srt", L"subviewer 1.srt", L"good.srt"}) s.player().addSubtitle(in / name);
+    CHECK(s.wait([&] { return externalSubtitles(s.state(), true) == std::vector<std::wstring>{L"good.srt"}; }, 3000));
+    CHECK(externalSubtitles(s.state()) == std::vector<std::wstring>{L"good.srt"});
+    s.shutDown();
+    fs::remove_all(in);
 }
 
 // What the user chooses counts in the same budget as what was found beside the film: the engine keeps them all.

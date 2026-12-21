@@ -112,10 +112,12 @@ constexpr EngineOption kOptions[] = {
     {"sub-font", "Segoe UI"},
 };
 
-// Demuxers that open what a file names (lists, streams, scripts) or that are no files at all (screen, camera).
+// Demuxers that open what a file names (lists, streams, scripts), that are no files at all (screen, camera), or whose cues
+// subtitle_gate.cpp does not count: rare kinds of subtitles, which the engine knows by their content whatever they are called.
 constexpr std::string_view kRefusedFormats[] = {
     "concat", "dash", "hls", "imf", "image2", "rtp", "rtsp", "sap", "sdp", "webm_dash_manifest", "avisynth", "vapoursynth",
     "dshow", "gdigrab", "lavfi", "openal", "vfwcap",
+    "subviewer1", "tedcaptions",
 };
 
 }  // namespace

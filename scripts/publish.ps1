@@ -10,6 +10,10 @@ Set-Location (Split-Path $PSScriptRoot -Parent)
 $previous = (Get-Content VERSION -TotalCount 1).Trim()
 if ([version]$Version -lt [version]$previous) { throw "Version $Version is older than $previous. Players never go back." }
 if ($UpdateEngine -and -not (Test-Path tools\ffmpeg\bin\ffmpeg.exe)) { throw 'A new engine is only released after the player tests, and they need FFmpeg in tools\ffmpeg.' }
+if (Get-Command gh -ErrorAction SilentlyContinue) {      # better now than after the long build, with the source already public
+    cmd /c 'gh auth status --hostname github.com >nul 2>nul'
+    if ($LASTEXITCODE) { throw 'The GitHub CLI is not signed in, or GitHub cannot be reached. Run: gh auth login' }
+}
 $source = Assert-Source $Version "$page.git"
 
 if ($UpdateEngine) { & "$PSScriptRoot\update-engine.ps1" }

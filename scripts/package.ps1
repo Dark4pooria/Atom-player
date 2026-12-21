@@ -19,8 +19,9 @@ function Invoke-Build([string]$folder, [string[]]$targets, [string]$payload) {
     & powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\build.ps1" @options
     if ($LASTEXITCODE) { throw "Build failed: $($targets -join ', ')" }
 }
+$skipped = New-Object Collections.Generic.List[string]      # tests that lack something on this PC, such as the right to make symbolic links
 function Invoke-Checked([string]$exe, [string[]]$arguments, [int]$alsoFine = 0) {
-    & $exe @arguments | Out-Host   # waits for window programs too
+    & $exe @arguments | ForEach-Object { if ($_ -match '^skip (\w+)$') { $skipped.Add($matches[1]) }; $_ } | Out-Host   # waits for window programs too
     if ($LASTEXITCODE -notin 0, $alsoFine) { throw "$exe failed with exit code $LASTEXITCODE" }
 }
 # Python itself, not the placeholder that only opens the Microsoft Store.
@@ -78,4 +79,5 @@ try { Assert-SameFile $out "$again\AtomPlayerSetup.exe" } catch { Remove-Item $o
 Remove-Item $again -Recurse -Force
 $hash = (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
 '{0}  {1:N1} MB  sha256 {2}' -f $out, ((Get-Item $out).Length / 1MB), $hash
-if ($leftOut) { Write-Warning "These tests were left out:`n  $leftOut" } else { "All tests ran: $($plan.Tests.Keys -join ', ')" }
+if ($leftOut) { Write-Warning "These tests were left out:`n  $leftOut" } else { "All test programs ran: $($plan.Tests.Keys -join ', ')" }
+"Tests that skipped themselves: $($skipped.Count)$(if ($skipped.Count) { " ($($skipped -join ', '))" })"

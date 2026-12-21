@@ -238,7 +238,7 @@ TEST(the_engine_knows_every_option) {
     api.free(formats);
     CHECK(api.set_property_string(mpv, "demuxer-lavf-o", strict.c_str()) >= 0);
     for (const char* wanted : {"matroska", "mov", "mp4", "avi", "mpegts", "flac", "mp3", "srt"}) CHECK(strict.find(wanted) != strict.npos);
-    for (const char* refused : {",concat,", ",hls,", ",dash,", ",gdigrab,", ",rtsp,", ",sdp,"}) CHECK(strict.find(refused) == strict.npos);
+    for (const char* refused : {",concat,", ",hls,", ",dash,", ",gdigrab,", ",rtsp,", ",sdp,", ",subviewer1,", ",tedcaptions,"}) CHECK(strict.find(refused) == strict.npos);
     api.terminate_destroy(mpv);
 }
 

@@ -991,8 +991,8 @@ TEST(automatic_checks) {
     SYSTEM_POWER_STATUS power{};
     GetSystemPowerStatus(&power);
     if (power.ACLineStatus == 0) {
-        std::printf("  skipped: on battery there are no automatic checks\n");
-        return;
+        std::printf("  on battery there are no automatic checks\n");
+        throw test::Skip{};
     }
     struct Scenario { const char* name; std::string options; const char* faults; const char* result; int feedRequests; };
     const Scenario all[] = {
@@ -1042,8 +1042,8 @@ int wmain(int argc, wchar_t** argv) {
     if (first == L"--player" && argc >= 5) return actAsPlayer(argc, argv);
     Feed feed;
     if (!feed.runs()) {
-        std::printf("skipped: these tests need Python for tests/feed_server.py\n");
-        return 0;
+        std::printf("Nothing was tested: these tests need Python for tests/feed_server.py\n");
+        return 77;
     }
     g_feed = &feed;
     std::string filter = toUtf8(first);

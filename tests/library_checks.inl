@@ -79,9 +79,10 @@ TEST(links_that_lead_back_are_hidden) {
     _wsystem((L"mklink /J \"" + aside + L"\" \"" + sampleRoot + L"\\Music\" >nul 2>nul").c_str());
     const bool made = GetFileAttributesW(loop.c_str()) != INVALID_FILE_ATTRIBUTES;
     if (made) CHECK(names(readFolder({videos, videos + L"\\Holidays"})) == std::vector<std::string>({"Aside", "Norway", "Packing.mov"}));
-    else std::printf("  (skipped: this drive has no links)\n");
     RemoveDirectoryW(loop.c_str());                  // the links only
     RemoveDirectoryW(aside.c_str());
+    if (!made) std::printf("  this drive has no links\n");
+    if (!made) throw test::Skip{};
 }
 
 // A link can name a folder on any computer. Windows would sign in there as soon as somebody looks at its target.
@@ -91,9 +92,10 @@ TEST(symbolic_links_are_left_out) {
     const bool made = CreateSymbolicLinkW(toFolder.c_str(), (sampleRoot + L"\\Music").c_str(), SYMBOLIC_LINK_FLAG_DIRECTORY | kPlainUser) &&
                       CreateSymbolicLinkW(toFile.c_str(), (sampleRoot + L"\\Videos\\Harbour at dawn.mkv").c_str(), kPlainUser);
     if (made) CHECK(names(readFolder({sampleRoot + L"\\Videos", folder})) == std::vector<std::string>({"Norway", "Packing.mov"}));
-    else std::printf("  (skipped: symbolic links need developer mode here)\n");
     RemoveDirectoryW(toFolder.c_str());              // the links only
     DeleteFileW(toFile.c_str());
+    if (!made) std::printf("  symbolic links need developer mode here\n");
+    if (!made) throw test::Skip{};
 }
 
 TEST(double_click_and_enter_play) {

@@ -96,12 +96,12 @@ Check 'a release is packaged with all tests, and signed after that' (@($calls)[0
 
 # --- package.ps1 in a pretend project: a pretend build.ps1 copies one small program under every name it is asked for ---
 $place = Join-Path ([IO.Path]::GetTempPath()) "atom-setup-scripts-$PID"
-function Invoke-Package([string[]]$options, [string]$damaged) {
+function Invoke-Package([string[]]$options, [string]$damaged, [string]$tools) {      # tools: a folder with a pretend Python and clips
     foreach ($old in 'dist', 'build', 'third_party', 'damaged.txt', 'built.txt') { if (Test-Path "$place\$old") { Remove-Item "$place\$old" -Recurse -Force } }
     if ($damaged) { Set-Content "$place\damaged.txt" $damaged -NoNewline }
     $before = $env:PATH, $env:ATOM_MEDIA
-    $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot\System32\WindowsPowerShell\v1.0"      # no Python
-    $env:ATOM_MEDIA = $null
+    $env:PATH = "$tools;$env:SystemRoot\System32;$env:SystemRoot\System32\WindowsPowerShell\v1.0"      # no real Python
+    $env:ATOM_MEDIA = if ($tools) { $tools }
     $ErrorActionPreference = 'Continue'
     try { $text = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$place\scripts\package.ps1" @options 2>&1 | Out-String) -replace '\s+', ' ' }
     finally { $env:PATH, $env:ATOM_MEDIA = $before }
@@ -117,8 +117,11 @@ class Any {
     static int Main(string[] rest) {
         string name = System.IO.Path.GetFileNameWithoutExtension(System.Environment.GetCommandLineArgs()[0]);
         if (name == "packer") System.IO.File.Copy(rest[0] + "\\AtomPlayer.exe", rest[1]);
+        else if (name == "python") System.Console.WriteLine("42");
         else System.Console.WriteLine("ran " + name);
-        return name == "app_tests" ? 77 : 0;
+        if (name == "core_tests") System.Console.WriteLine("skip a_link_is_refused\nok   skip_works\n2 tests, 0 failed, 1 skipped");
+        if (name == "updater_tests") return System.IO.File.Exists("no-server.txt") ? 77 : 0;
+        return name == "app_tests" && System.Environment.GetEnvironmentVariable("ATOM_MEDIA") == null ? 77 : 0;
     }
 }
 '@
@@ -143,6 +146,18 @@ exit 0
     Check 'and says which' ($run.Text -like '*A release needs every test*updater_tests*player_tests*most of app_tests*') $true
     $run = Invoke-Package '-AllTests', '-SkipTests'
     Check 'nor can they be skipped' "$($run.Failed) $($run.Built) $($run.Setups)" 'True False 0'
+    Check 'tests that skip themselves are counted' ($(Invoke-Package).Text -like '*Tests that skipped themselves: 1 (a_link_is_refused)*') $true
+
+    $null = New-Item -ItemType Directory "$place\tools\ffmpeg\bin", "$place\have" -Force
+    foreach ($program in 'tools\ffmpeg\bin\ffmpeg.exe', 'tools\ffmpeg\bin\ffprobe.exe', 'have\python.exe') { Copy-Item "$place\any.exe" "$place\$program" }
+    Set-Content "$place\have\media.json" ''
+    $run = Invoke-Package '-AllTests' '' "$place\have"
+    Check 'a release runs every test program' "$($run.Failed) $($run.Setups) $($run.Text -like '*ran updater_tests*' -and $run.Text -like '*ran player_tests*All test programs ran*')" 'False 1 True'
+    Check 'a test that skips itself does not stop it, but is named' ($run.Text -like '*Tests that skipped themselves: 1 (a_link_is_refused)*') $true
+    Set-Content "$place\no-server.txt" ''
+    $run = Invoke-Package '-AllTests' '' "$place\have"
+    Check 'a release stops if the updater tests could not run' "$($run.Failed) $($run.Setups) $($run.Text -like '*updater_tests.exe failed with exit code 77*')" 'True 0 True'
+
     foreach ($name in 'AtomPlayer', 'AtomPlayerSetup') {
         $run = Invoke-Package '-SkipTests' $name
         Check "one wrong bit in $name.exe stops everything" "$($run.Failed) $($run.Built) $($run.Setups)" 'True True 0'
