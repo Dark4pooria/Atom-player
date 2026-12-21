@@ -99,6 +99,7 @@ bool initGraphics() { return devices() && directWrite() && composition(); }
 void shutdownGraphics() {
     releaseTooltip();
     releaseIcons();
+    releaseDashes();
     releaseFonts();
     graphics() = {};
 }

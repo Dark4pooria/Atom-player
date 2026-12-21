@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <charconv>
+#include <climits>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -60,11 +62,14 @@ bool takeTime(std::string_view& text, double fraction, double& time) {
 }
 
 // Finds out how many cues there are at the same moment, whatever the format. The engine reads times in many more ways than
-// programs write them: signs, spaces, a unit that the file defines, times relative to the cue before. Cues that are not
-// written in the usual way therefore count as being there all the time.
+// programs write them: signs, spaces, any number of digits. Cues that are not written in the usual way therefore count as
+// being there all the time.
 class Timing {
 public:
     void read(std::string line) {
+        if (line.size() >= kHead) line += "00000000";      // the rest of a number may be missing: now it is too long for one
+        if (readFrameMark(line)) return;
+        readTimeUnit(line);
         const bool arrow = line.find("-->") != line.npos;
         if (arrow) std::ranges::replace(line, ',', '.');
         std::string_view text = line;
@@ -72,9 +77,11 @@ public:
         if (script) text.remove_prefix(std::min(text.find(',') + 1, text.size()));
         double from, to;
         if (takeCue(text, arrow ? .001 : .01, from, to)) {
-            begins_.push_back(from);
-            ends_.push_back(std::max(from, to));
-        } else if (arrow || script || startsWithTwoNumbers(line)) {
+            add(from, to);
+        } else if (!arrow && !script && takeJacosubCue(line, from, to)) {
+            ++jacosub_;
+            add(from, to);
+        } else if (arrow || script || (startsWithTwoNumbers(line) && !isWaitAndLength(line))) {
             ++unclear_;
         }
     }
@@ -88,10 +95,60 @@ public:
             while (ends_[ended] < begins_[begun]) ++ended;
             most = std::max(most, begun + 1 - ended);
         }
-        return most + unclear_;
+        return most + unclear_ + (unitDoubtful_ ? jacosub_ : 0);
     }
 
 private:
+    void add(double from, double to) {
+        begins_.push_back(from);
+        ends_.push_back(std::max(from, to));
+    }
+
+    // AQTitle: "-->> 1500", the text, "-->> 1600". Every mark ends one cue and begins the next.
+    bool readFrameMark(std::string_view line) {
+        int frame = 0;
+        if (!take(line, "-->> ") || !takeNumber(line, frame) || (!line.empty() && isDigit(line[0]))) return false;
+        if (frameMark_) add(*frameMark_, frame);
+        frameMark_ = frame;
+        return true;
+    }
+
+    // JACOsub: "#TIMERES 100" or "#T100" tells how many units a second has, for the whole file wherever it stands.
+    void readTimeUnit(std::string_view line) {
+        if (line.size() < 2 || line[0] != '#' || (line[1] | 0x20) != 't') return;
+        constexpr std::string_view kName = "timeres";
+        size_t name = 1;
+        while (name < kName.size() && name + 1 < line.size() && (line[name + 1] | 0x20) == kName[name]) ++name;
+        line.remove_prefix(1 + (name == kName.size() ? name : 1));
+        skip(line, kSpaces);
+        int units = 0;
+        if (jacosub_ || unclear_ || !takeNumber(line, units) || units == 0) unitDoubtful_ = true;
+        else unitsPerSecond_ = units;
+    }
+
+    // "0:01:02.15 0:01:04.00 D text" with units behind the point, or "@1865 @1920 D text" in units.
+    bool takeJacosubCue(std::string_view text, double& from, double& to) const {
+        const auto takeOne = [&](double& time) {
+            int units = 0;
+            if (!take(text, "@")) return takeTime(text, 1.0 / unitsPerSecond_, time);
+            time = takeNumber(text, units) ? static_cast<double>(units) / unitsPerSecond_ : -1;
+            return time >= 0;
+        };
+        if (text.find_first_of(":@") == text.npos || !takeOne(from)) return false;
+        skip(text, kSpaces);
+        return takeOne(to) && std::max(from, to) * unitsPerSecond_ < INT_MAX;       // beyond that the engine starts at 0 again
+    }
+
+    // MPSub: "1.5 3" waits 1.5 s after the end of the cue before and stays for 3 s, so there is never more than one.
+    static bool isWaitAndLength(std::string_view text) {
+        double wait, length;
+        if (!takeTime(text, 1, wait) || !text.starts_with(' ')) return false;
+        skip(text, kSpaces);
+        if (!takeTime(text, 1, length)) return false;
+        skip(text, kSpaces);
+        return text.empty();
+    }
+
     // "0:01:02,500 --> 0:01:04,000", "0:01:02.50,0:01:04.00", "{1500}{1600}" and "[15][16]".
     static bool takeCue(std::string_view text, double fraction, double& from, double& to) {
         skip(text, kSpaces);
@@ -104,7 +161,7 @@ private:
     }
 
     static bool startsWithTwoNumbers(std::string_view text) {
-        const bool cut = text.size() == kHead;          // what is missing may be the second one
+        const bool cut = text.size() >= kHead;          // what is missing may be the second one
         skip(text, " \t\v\f+-@{[");
         if (text.empty() || !isDigit(text[0])) return false;
         skip(text, "0123456789:.");
@@ -113,7 +170,10 @@ private:
     }
 
     std::vector<double> begins_, ends_;
-    size_t unclear_ = 0;
+    size_t unclear_ = 0, jacosub_ = 0;
+    std::optional<int> frameMark_;
+    int unitsPerSecond_ = 30;
+    bool unitDoubtful_ = false;
 };
 
 // Lyrics: "[00:12.00][00:47.30]Text". The engine keeps a copy of the text for every time in front of it.

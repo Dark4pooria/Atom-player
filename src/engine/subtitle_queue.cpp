@@ -30,6 +30,23 @@ struct SubtitleQueue::Shared {
     }
 };
 
+// The engine keeps every subtitle file of a film in memory, so together they get the limits of a single one.
+class SubtitleQueue::Budget {
+public:
+    SubtitleCheck check(const std::wstring& path) {
+        const std::lock_guard guard(lock_);                 // one at a time
+        if (std::ranges::find(counted_, path) != counted_.end()) return checkSubtitle(path);       // chosen once more: the engine keeps one copy
+        const SubtitleCheck result = checkSubtitle(path, used_);
+        if (result == SubtitleCheck::Fine) counted_.push_back(path);
+        return result;
+    }
+
+private:
+    std::mutex lock_;
+    SubtitleText used_;
+    std::vector<std::wstring> counted_;
+};
+
 namespace {
 
 std::wstring displayLanguage() {
@@ -39,23 +56,26 @@ std::wstring displayLanguage() {
 
 }  // namespace
 
-SubtitleQueue::SubtitleQueue(std::function<void()> ready) : shared_(std::make_shared<Shared>()) { shared_->ready = std::move(ready); }
+SubtitleQueue::SubtitleQueue(std::function<void()> ready) : shared_(std::make_shared<Shared>()), budget_(std::make_shared<Budget>()) {
+    shared_->ready = std::move(ready);
+}
 
 void SubtitleQueue::reset() {
     shared_->round = ++round_;
+    budget_ = std::make_shared<Budget>();
     entries_.clear();
     finding_ = false;
 }
 
 void SubtitleQueue::find(const std::wstring& film) {
     finding_ = true;
-    std::thread([shared = shared_, round = round_, film] {
+    std::thread([shared = shared_, budget = budget_, round = round_, film] {
         const std::vector<FoundSubtitle> found = findSubtitles(film, displayLanguage());
         std::vector<const FoundSubtitle*> byRank;
         for (const FoundSubtitle& file : found) byRank.push_back(&file);
         std::ranges::stable_sort(byRank, {}, &FoundSubtitle::rank);
-        SubtitleText used;                      // the engine keeps them all in memory, so the best ones come first
-        std::erase_if(byRank, [&](const FoundSubtitle* file) { return shared->round != round || checkSubtitle(file->path, used) != SubtitleCheck::Fine; });
+        // The best ones come first.
+        std::erase_if(byRank, [&](const FoundSubtitle* file) { return shared->round != round || budget->check(file->path) != SubtitleCheck::Fine; });
         std::vector<File> files;                // in the order they were found
         for (const FoundSubtitle& file : found)
             if (std::ranges::find(byRank, &file) != byRank.end()) files.push_back({file.path, false, &file == byRank.front()});
@@ -65,8 +85,8 @@ void SubtitleQueue::find(const std::wstring& film) {
 
 void SubtitleQueue::choose(const std::wstring& path) {
     entries_.push_back({File{path, true}});
-    std::thread([shared = shared_, round = round_, path] {
-        shared->hand({round, false, {File{path, true, false, checkSubtitle(path)}}});
+    std::thread([shared = shared_, budget = budget_, round = round_, path] {
+        shared->hand({round, false, {File{path, true, false, budget->check(path)}}});
     }).detach();
 }
 

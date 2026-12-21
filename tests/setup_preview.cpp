@@ -36,6 +36,8 @@ fs::path scratchRoot() {
     return root;
 }
 
+fs::path tempFolder() { return scratchRoot() / L"temp"; }           // %TEMP% while the tests run
+
 // A fresh pretend user.
 class Sandbox {
 public:
@@ -407,6 +409,7 @@ TEST(removing_what_is_not_there) {
     v.key(VK_ESCAPE);
     CHECK(v.isClosed());
     CHECK_EQ(removeSilently(box.app().wstring()), 1);
+    CHECK(fs::exists(tempFolder() / L"Atom Player setup.log"));     // the reason, and not in this user's own folder
 }
 
 TEST(silent_install_and_removal) {
@@ -597,6 +600,8 @@ int wmain(int argc, wchar_t** argv) {
     } else if (options.contains(L"--test")) {
         std::string filter = fs::path(options[L"--test"]).string(), program;
         char* arguments[] = {program.data(), filter.data()};
+        fs::create_directories(tempFolder());
+        SetEnvironmentVariableW(L"TMP", tempFolder().c_str());
         code = test::run(2, arguments);
     } else {
         std::puts("setup_preview --test [name] | --shot <folder> [--scale <1.5>]");

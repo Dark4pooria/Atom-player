@@ -47,6 +47,28 @@ struct Fixture : Preview {
         };
         return find(find, window.root())->text();
     }
+    void drop(const std::vector<std::wstring>& names) {   // as Explorer does with WM_DROPFILES
+        std::wstring list;
+        for (const std::wstring& name : names) list += name + L'\0';
+        list += L'\0';
+        const HGLOBAL files = GlobalAlloc(GHND, sizeof(DROPFILES) + list.size() * 2);
+        REQUIRE(files != nullptr);
+        auto* head = static_cast<DROPFILES*>(GlobalLock(files));
+        head->pFiles = sizeof(DROPFILES);
+        head->fWide = TRUE;
+        memcpy(head + 1, list.data(), list.size() * 2);
+        GlobalUnlock(files);
+        SendMessageW(hwnd(), WM_DROPFILES, reinterpret_cast<WPARAM>(files), 0);      // the window frees it
+    }
+    template <class T> T* find() {                          // the first widget of this kind
+        struct Open : ui::Widget { static const auto& children(const ui::Widget& w) { return w.*&Open::children_; } };
+        const auto search = [](const auto& self, ui::Widget& w) -> T* {
+            if (auto* found = dynamic_cast<T*>(&w)) return found;
+            for (const auto& child : Open::children(w)) if (T* found = self(self, *child)) return found;
+            return nullptr;
+        };
+        return search(search, window.root());
+    }
     LRESULT copyData(ULONG_PTR kind, const std::wstring& block, size_t bytes) const {
         COPYDATASTRUCT data{kind, static_cast<DWORD>(bytes), const_cast<wchar_t*>(block.data())};
         return SendMessageW(hwnd(), WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data));
@@ -347,17 +369,40 @@ TEST(a_dropped_file_plays_even_right_after_a_start) {
     f.copyData(MainWindow::kOpenFilesCopyData, block, block.size() * 2);
     test::pump(0);
     const size_t before = f.app.playlist().size();
-    const std::wstring names = std::wstring(L"C:\\Videos\\Dropped.mp4") + L'\0' + L'\0';
-    const HGLOBAL drop = GlobalAlloc(GHND, sizeof(DROPFILES) + names.size() * 2);
-    REQUIRE(drop != nullptr);
-    auto* head = static_cast<DROPFILES*>(GlobalLock(drop));
-    head->pFiles = sizeof(DROPFILES);
-    head->fWide = TRUE;
-    memcpy(head + 1, names.data(), names.size() * 2);
-    GlobalUnlock(drop);
-    SendMessageW(f.hwnd(), WM_DROPFILES, reinterpret_cast<WPARAM>(drop), 0);      // the window frees it
+    f.drop({L"C:\\Videos\\Dropped.mp4"});
     CHECK_EQ(f.app.playlist().size(), before + 1);
     CHECK_EQ(f.app.playlist().current(), before);
+}
+
+// Dropped names that may not be opened get the same answer as from anywhere else, instead of nothing at all.
+TEST(refused_dropped_names_are_answered) {
+    Fixture f;
+    f.play();
+    const size_t before = f.app.playlist().size();
+    REQUIRE(f.app.notice().empty());
+    f.drop({L"\\\\.\\pipe\\x", L"\\\\.\\PhysicalDrive0", L"http://example.com/a.mp4"});
+    CHECK_EQ(f.app.playlist().size(), before);
+    CHECK_EQ(f.app.notice(), std::wstring(L"Only files on this PC or in shared folders can be opened."));
+}
+
+// A bare stream of pictures has no times. Its timeline takes no clicks: the engine could not go there.
+TEST(a_file_without_times_has_no_timeline_to_click) {
+    Fixture f;
+    f.app.openPaths({L"C:\\Videos\\Camera.h264", L"C:\\Videos\\Harbour at dawn.mkv"}, App::Open::PlayNow);
+    f.app.togglePlay();
+    REQUIRE(!f.app.player().seekable);
+    REQUIRE(f.app.player().duration > 0);                   // known, and still nothing to click
+    const ui::Timeline* timeline = f.find<ui::Timeline>();
+    REQUIRE(timeline && timeline->visible());
+    const ui::Rect bar = timeline->bounds();
+    const double at = f.app.displayPosition();
+    f.click(bar.x + bar.w * 0.7f, bar.y + bar.h / 2);
+    CHECK_NEAR(f.app.displayPosition(), at, 1e-9);
+    f.app.playIndex(1);                                     // with times the same click moves
+    f.app.togglePlay();
+    REQUIRE(f.app.player().seekable);
+    f.click(bar.x + bar.w * 0.7f, bar.y + bar.h / 2);
+    CHECK(f.app.displayPosition() > at + 60);
 }
 
 TEST(strange_data_from_other_programs_changes_nothing) {

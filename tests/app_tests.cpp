@@ -1,5 +1,6 @@
-// The real App with the real engine and real clips, without a sound. Needs the clips of tests/make_media.py:
+// The real App with the real engine and real clips, without a sound. The clips come from tests/make_media.py:
 //   set ATOM_MEDIA=<that folder>, then app_tests [part of a name]
+// Without them only the tests that need none run, and the exit code is 77 if those pass.
 // The menus and keys are in app_command_tests.cpp.
 #include <random>
 #include <set>
@@ -38,8 +39,9 @@ double processSeconds() {
 struct SlowFolder {
     stage::fs::path path = stage::scratch() / "slow film";
     SlowFolder() {
+        const std::wstring film = Stage::clip(kShort);
         for (int i = 0; i < 2500; ++i) stage::fs::create_directories(path / std::to_wstring(i));
-        stage::fs::copy_file(Stage::clip(kShort), path / "late.mp4", stage::fs::copy_options::overwrite_existing);
+        stage::fs::copy_file(film, path / "late.mp4", stage::fs::copy_options::overwrite_existing);
     }
     std::vector<std::wstring> choice() const { return std::vector(8, path.wstring()); }
     ~SlowFolder() {
@@ -294,7 +296,7 @@ TEST(taps_count_while_a_chosen_folder_is_looked_up) {
 
 TEST(a_file_of_unknown_length_can_be_skipped) {
     Stage s;
-    for (const char* name : {"audio/truehd-51.thd", "odd/no duration.h264"}) {
+    for (const char* name : {"audio/truehd-51.thd"}) {          // with times; a_file_without_times_cannot_be_skipped has the other kind
         REQUIRE(s.play({name, kOne}));
         const size_t mine = s.playing();
         s.run(300);
@@ -307,6 +309,33 @@ TEST(a_file_of_unknown_length_can_be_skipped) {
         CHECK_EQ(s.playing(), mine);
         CHECK(!s.app.stopped());
     }
+}
+
+// A bare stream of pictures has no times and the engine cannot jump in it. The player says so once, instead of "+10 s",
+// and nothing else changes: the stream plays to its end and the next file follows.
+TEST(a_file_without_times_cannot_be_skipped) {
+    Stage s;
+    REQUIRE(s.play({"odd/no duration.h264", kOne}));
+    const size_t mine = s.playing();
+    s.run(300);
+    REQUIRE(!s.app.player().seekable);
+    s.app.setSpeed(4);
+    s.mark();
+    for (const double delta : {10.0, 10.0, -10.0, 60.0}) s.app.skip(delta);
+    s.app.previous();                                           // back to its start
+    s.app.seekFraction(0.5, false);
+    CHECK_EQ(s.count("cannot-skip"), size_t{1});                // once, not for every tap
+    CHECK_EQ(s.count("skip"), size_t{0});
+    CHECK_EQ(s.count("seek"), size_t{0});
+    CHECK(s.app.displayPosition() < 3);
+    for (int i = 0; i < 2; ++i) {                               // A-B would have to jump back at B
+        s.app.pressAb();
+        s.run(600);
+    }
+    CHECK_EQ(s.count("loop"), size_t{0});
+    CHECK(s.wait([&] { return s.playing() != mine; }, 30'000));        // its end is not taken for the end of a skip
+    CHECK_EQ(s.playing(), mine + 1);
+    CHECK(!s.app.stopped());
 }
 
 // ---- the timeline and the A-B section ----------------------------------------------------------------------------
@@ -898,6 +927,7 @@ TEST(it_ends_quickly_and_nothing_works_afterwards) {
 }
 
 TEST(without_an_engine_the_player_says_so) {
+    Stage::clip(kShort);                                        // the copy needs some
     const stage::fs::path folder = stage::scratch() / "no engine", program = folder / "app_tests.exe";
     stage::fs::create_directories(folder);
     wchar_t exe[1024];
@@ -993,14 +1023,12 @@ int main(int argc, char** argv) {
     if (actAsSetup()) return 0;
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);     // as hardenProcess() does
     SetEnvironmentVariableA("ATOM_AO", "null");
-    if (!stage::fs::exists(stage::media() / "media.json")) {
-        std::printf("Set ATOM_MEDIA to the folder that tests/make_media.py has filled.\n");
-        return 77;
-    }
     setDataRoot((stage::scratch() / "data").wstring());
     const bool withEngine = argc < 2 || std::string_view(argv[1]) != "--no-engine";
     const int result = withEngine ? atom::test::run(argc, argv) : withoutEngine();
     log::open(L"");
     stage::fs::remove_all(stage::scratch());
-    return result;
+    if (result || !atom::test::skipped) return result;
+    std::printf("The skipped tests need clips: set ATOM_MEDIA to the folder that tests/make_media.py has filled.\n");
+    return 77;
 }

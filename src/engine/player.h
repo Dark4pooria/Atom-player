@@ -91,6 +91,7 @@ public:
     void resetPerFileSettings();            // rotation, mirror, crop, aspect, A-B, subtitle delay, speed
 
     void showMessage(const std::wstring& text, int ms = 900);   // on-video text, top left; no-op without video
+    void forceMonitorScale(double);         // tests only: overrides that of the monitor for messages; 0 = off
 
 private:
     struct Impl;

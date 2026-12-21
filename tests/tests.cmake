@@ -40,13 +40,13 @@ if(TARGET AtomPlayer)
 endif()
 
 atom_test(core_tests LIBS atom_core)
-atom_test(player_tests LIBS atom_engine atom_core)
+atom_test(player_tests SOURCES tests/player_without_format.cpp LIBS atom_engine atom_core)
 atom_test(updater_tests LIBS atom_engine atom_core)
 atom_test(app_tests SOURCES src/app/app.cpp src/app/app_playback.cpp src/app/app_effects.cpp src/app/app_updates.cpp src/app/path_opener.cpp
                             src/app/incoming_files.cpp src/app/commands.cpp src/app/file_dialogs.cpp tests/app_command_tests.cpp tests/app_update_tests.cpp
           LIBS atom_engine atom_ui atom_core comdlg32 shell32 ole32 oleaut32 uuid comctl32 shcore propsys)
 if(TARGET app_tests)
-  set_tests_properties(app_tests PROPERTIES SKIP_RETURN_CODE 77)   # no clips: see the head of app_tests.cpp
+  set_tests_properties(app_tests PROPERTIES SKIP_RETURN_CODE 77)   # no clips, so only a part ran: see the head of app_tests.cpp
 endif()
 atom_test(ui_gallery LIBS atom_ui atom_core)
 atom_test(setup_tests LIBS atom_setup atom_core)
@@ -60,11 +60,13 @@ list(FILTER preview_sources EXCLUDE REGEX "/(app|app_playback|app_effects|app_up
 if(EXISTS ${CMAKE_SOURCE_DIR}/tests/fake_app.cpp AND EXISTS ${CMAKE_SOURCE_DIR}/tests/app_preview.cpp AND TARGET atom_engine)
   add_executable(app_preview WIN32 tests/app_preview.cpp tests/fake_app.cpp ${preview_sources} src/app/app.rc src/app/app.manifest)
   target_link_libraries(app_preview PRIVATE atom_engine atom_ui atom_core comdlg32 shell32 ole32 oleaut32 uuid comctl32 shcore propsys)
+  add_test(NAME app_preview COMMAND app_preview --test)
+  set_tests_properties(app_preview PROPERTIES TIMEOUT 120)
 endif()
 
 # The real main window on the same pretend App.
 if(EXISTS ${CMAKE_SOURCE_DIR}/tests/fake_app.cpp AND EXISTS ${CMAKE_SOURCE_DIR}/src/app/main_window.cpp AND TARGET atom_engine)
-  add_executable(window_preview WIN32 tests/window_preview.cpp tests/fake_app.cpp ${preview_sources} src/app/app.rc src/app/app.manifest)
+  add_executable(window_preview WIN32 tests/window_preview.cpp tests/player_end.cpp tests/fake_app.cpp ${preview_sources} src/app/app.rc src/app/app.manifest)
   target_link_libraries(window_preview PRIVATE atom_engine atom_ui atom_core comdlg32 shell32 ole32 oleaut32 uuid comctl32 shcore propsys)
   add_test(NAME window_preview COMMAND window_preview --test)
 endif()

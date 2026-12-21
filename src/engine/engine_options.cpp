@@ -1,6 +1,7 @@
 #include "engine/engine_options.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace atom {
 
@@ -98,19 +99,16 @@ constexpr EngineOption kOptions[] = {
     {"demuxer-max-bytes", "100MiB"},
     {"demuxer-max-back-bytes", "32MiB"},
 
-    // Messages on the picture: top left, light text on a translucent dark box, sized with the window.
+    // Messages on the picture: top left, light text on a translucent dark box. Their size comes from messageStyle().
     {"osd-level", "1"},
     {"osd-bar", "no"},
     {"osd-on-seek", "no"},
     {"osd-font", "Segoe UI"},
-    {"osd-font-size", "30"},
+    {"osd-scale-by-window", "no"},                      // it would make them too small to read in a small window
     {"osd-color", "#FFF2F2F2"},
     {"osd-border-style", "background-box"},
     {"osd-back-color", "#B3181818"},
     {"osd-outline-size", "0"},
-    {"osd-shadow-offset", "9"},                         // the margin of the box around the text
-    {"osd-margin-x", "28"},
-    {"osd-margin-y", "26"},
     {"sub-font", "Segoe UI"},
 };
 
@@ -124,6 +122,17 @@ constexpr std::string_view kRefusedFormats[] = {
 
 std::span<const EngineOption> requiredOptions() { return kRequired; }
 std::span<const EngineOption> engineOptions() { return kOptions; }
+
+double messageSize(int pictureHeight, double monitorScale) {
+    const double height = pictureHeight, readable = 24 * monitorScale;     // 18 for the letters, a little more than in the menus
+    return std::max(height / 24, std::clamp(height / 6, readable / 2, readable));       // less only in the preview beside the list
+}
+
+std::vector<std::pair<const char*, std::string>> messageStyle(double size) {
+    const auto part = [size](double of) { return std::to_string(std::max(1L, std::lround(size * of))); };
+    return {{"osd-font-size", part(1)}, {"osd-shadow-offset", part(0.3)},   // the margin of the box around the text
+            {"osd-margin-x", part(0.93)}, {"osd-margin-y", part(0.87)}};
+}
 
 std::string strictFormats(std::string_view formats) {
     std::string allowed;

@@ -21,19 +21,21 @@ ID2D1LinearGradientBrush* gradientBrush(Devices& d, Color top, Color bottom) {
     return d.gradients.back().brush.Get();
 }
 
+ComPtr<ID2D1StrokeStyle> g_dashes;
+
 ID2D1StrokeStyle* dashedStroke() {
-    static ComPtr<ID2D1StrokeStyle> style = [] {
-        ComPtr<ID2D1StrokeStyle> s;
+    if (!g_dashes) {
         constexpr float dashes[] = {4.5f, 3.5f};
         const auto props = D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT,
                                                        D2D1_LINE_JOIN_MITER, 10, D2D1_DASH_STYLE_CUSTOM, 0);
-        direct2d()->CreateStrokeStyle(props, dashes, ARRAYSIZE(dashes), &s);
-        return s;
-    }();
-    return style.Get();
+        direct2d()->CreateStrokeStyle(props, dashes, ARRAYSIZE(dashes), &g_dashes);
+    }
+    return g_dashes.Get();
 }
 
 }  // namespace
+
+void releaseDashes() { g_dashes.Reset(); }
 
 ID2D1Brush* Canvas::solid(Color c) {
     devices_.brush->SetColor(toD2D(c));

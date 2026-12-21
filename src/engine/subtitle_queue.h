@@ -29,7 +29,9 @@ public:
 
 private:
     struct Shared;
+    class Budget;
     std::shared_ptr<Shared> shared_;                        // with the worker threads
+    std::shared_ptr<Budget> budget_;                        // of this film: what was found and what was chosen together
     struct Entry { File file; bool checked = false; };
     std::deque<Entry> entries_;
     uint64_t round_ = 0;

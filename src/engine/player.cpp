@@ -267,6 +267,7 @@ struct Player::Impl {
     bool holdMirror = false;                            // the old file's last frame is still on screen
     SourcePicture shown;
     std::string hwdec;
+    double sentMessageSize = 0, forcedScale = 0;
 
     // Sound. Values set live on the filters are lost at every seek and file change, see syncFilters().
     bool filtersInstalled = false;
@@ -282,6 +283,7 @@ struct Player::Impl {
     void send(Command command, uint64_t id = 0);
     void sendWaiting();
     void set(const char* property, std::string value) { send({"set", property, std::move(value)}); }
+    void say(std::string text, int ms);
     void load(const std::wstring& path);
     void open(std::string options);
     void resetPerFile();
@@ -340,6 +342,16 @@ void Player::Impl::send(Command command, uint64_t id) {
 
 void Player::Impl::sendWaiting() {
     for (Queued& queued : std::exchange(waiting, {})) send(std::move(queued.command), queued.id);
+}
+
+void Player::Impl::say(std::string text, int ms) {
+    RECT area{};
+    GetClientRect(host, &area);
+    if (const double size = messageSize(area.bottom, forcedScale > 0 ? forcedScale : GetDpiForWindow(host) / 96.0); size != sentMessageSize) {
+        sentMessageSize = size;
+        for (auto& [option, value] : messageStyle(size)) set(option, std::move(value));
+    }
+    send({"show-text", std::move(text), std::to_string(ms)});
 }
 
 void Player::Impl::load(const std::wstring& path) {
@@ -428,7 +440,7 @@ void Player::Impl::syncFilters() {
 
 void Player::Impl::addSubtitle(const std::wstring& path) {
     const std::optional<std::wstring> file = localMediaPath(path);
-    if (!file) return send({"show-text", toUtf8(kPathRefused), "2500"});
+    if (!file) return say(toUtf8(kPathRefused), 2500);
     subtitleChosen = true;
     subtitlesOff = false;
     subtitles.choose(*file);
@@ -440,7 +452,7 @@ void Player::Impl::nextSubtitle() {
         const std::optional<SubtitleQueue::File> file = subtitles.next();
         if (!file) return;
         if (file->check != SubtitleCheck::Fine) {
-            send({"show-text", file->check == SubtitleCheck::TooLarge ? kSubtitleTooLarge : kSubtitleUnreadable, "2500"});
+            say(file->check == SubtitleCheck::TooLarge ? kSubtitleTooLarge : kSubtitleUnreadable, 2500);
             continue;
         }
         const bool select = file->preferred && !subtitleChosen && !subtitlesOff;
@@ -540,9 +552,11 @@ void Player::Impl::onReply(const mpv_event& event) {
     switch (tagOf(event.reply_userdata)) {
     case Tag::Load: onLoadReply(value, event); break;
     case Tag::Snapshot:
-        if (value >> 8 != loadSerial || !loadedDue) break;
+        if (value >> 8 != loadSerial || !opened) break;
         onProperty(static_cast<Property>(value & 0xFF), *static_cast<const mpv_event_property*>(event.data));
-        if (--snapshotsDue == 0) reportLoaded();
+        if (--snapshotsDue > 0) break;
+        reportLoaded();
+        if (seekWhenOpened) seek(*std::exchange(seekWhenOpened, std::nullopt));         // the engine did not name the kind of file
         break;
     case Tag::FirstPicture:
         if (value != loadSerial || !opened) break;
@@ -552,7 +566,7 @@ void Player::Impl::onReply(const mpv_event& event) {
     case Tag::Subtitle:
         addingSubtitle = false;
         if (std::exchange(holding, false)) sendWaiting();
-        if (event.error < 0 && value == (loadSerial << 1 | 1)) send({"show-text", kSubtitleUnreadable, "2500"});
+        if (event.error < 0 && value == (loadSerial << 1 | 1)) say(kSubtitleUnreadable, 2500);
         break;
     case Tag::Seek:
         if (value == seekSerial) jump = event.error < 0 ? Jump::Begun : Jump::Accepted;
@@ -888,7 +902,7 @@ void Player::stop() {
 void Player::setPaused(bool paused) { impl_->set("pause", yesNo(paused)); }
 
 void Player::seek(double seconds, bool exact) {
-    if (impl_->format.empty()) {
+    if (impl_->format.empty() && (!impl_->opened || impl_->snapshotsDue > 0)) {
         impl_->seekWhenOpened = {seconds, exact};       // how to do it depends on the kind of file
     } else {
         impl_->syncFilters();
@@ -978,7 +992,9 @@ void Player::setAspect(const std::string& aspect) {
 void Player::resetPerFileSettings() { impl_->resetPerFile(); }
 
 void Player::showMessage(const std::wstring& text, int ms) {
-    if (impl_->state.hasVideo) impl_->send({"show-text", toUtf8(text), std::to_string(ms)});
+    if (impl_->state.hasVideo) impl_->say(toUtf8(text), ms);
 }
+
+void Player::forceMonitorScale(double scale) { impl_->forcedScale = scale; }
 
 }  // namespace atom

@@ -1,6 +1,7 @@
 // Tests of the subtitle files that belong to a film, part of player_tests.cpp.
 #include "engine/subtitle_finder.h"
 #include "engine/subtitle_gate.h"
+#include "engine/subtitle_queue.h"
 
 namespace {
 
@@ -115,15 +116,37 @@ TEST(the_subtitle_gate) {
     for (int i = 0; i < 5'001; ++i) hidden += std::format("-{}:00:01,000 --> 00:00:30,000\nx\n\n", i);
     CHECK(check(hidden) == large);
     CHECK(check(cues(5'001, "<time begin=\"0:00:01\" end=\"0:00:30\"/>")) == large);               // in one line
+    std::string film;                                       // one after the other: any number of them
+    for (int i = 0; i < 100'000; ++i) film += std::format("{}\n{:02}:{:02}:{:02},000 --> {:02}:{:02}:{:02},900\nLine\n\n", i, i / 3600, i / 60 % 60, i % 60, i / 3600, i / 60 % 60, i % 60);
+    CHECK(check(film) == fine);
+
+    // JACOsub, AQTitle and MPSub, as programs write them: a long film with one cue after the other.
+    const auto cue = [](int i, const char* unit) { return std::format("{}:{:02}:{:02}.{} {}:{:02}:{:02}.{} D Line\n", i / 3600, i / 60 % 60, i % 60, unit, i / 3600, i / 60 % 60, i % 60, "20"); };
+    std::string jacosub, marks, waits = "FORMAT=TIME\n\n", units = "#T 25\n";
+    for (int i = 0; i < 20'000; ++i) {
+        jacosub += cue(i, "05");
+        marks += std::format("-->> {}\nLine\n-->> {}\n\n", i * 50, i * 50 + 40);
+        waits += std::format("{} 2.5\nLine\n\n", i % 3 * 0.5);
+        units += std::format("@{} @{} D Line\n", i * 50, i * 50 + 40);
+    }
+    for (const std::string& real : {jacosub, "#TIMERES 100\n" + jacosub, "#t100\n" + jacosub, "#D 1\n" + units, marks, waits}) CHECK(check(real) == fine);
+    CHECK(check("#TeamAtom\n" + film + "#Tomorrow\n") == fine);       // no JACOsub
+    // Hostile ones. Units behind the point may add minutes, the size of a unit may stand anywhere, and huge ones start at 0 again.
+    std::string late;
+    for (int i = 0; i < 5'001; ++i) late += std::format("0:00:01.{} 0:00:01.900000 D x\n", i);
+    CHECK(check(late) == large);
+    for (const char* unit : {"#T 1\n", "#TIMERES 0\n", "#t -1\n", "#TIMERES 2147483648\n", "#T 9999999\n", "#T\n"}) CHECK(check(unit + jacosub) == (std::string_view(unit) == "#T 1\n" ? fine : large));
+    CHECK(check(jacosub + "#T 1\n") == large);
+    CHECK(check(cues(2'501, "-->> 0\nx\n-->> 100000\n\n")) == large);
+    CHECK(check(cues(5'001, "-->> 0\nx\n-->>+100000\n\n")) == large);
+    std::string cut;                                        // each begins at another time, and what tells the long end lies behind the first 80 characters
+    for (int i = 0; i < 5'001; ++i) cut += std::format("{:02}:{:02}:{:02},000 -->{}09:00:00,000\nx\n\n", i / 3600, i / 60 % 60, i % 60, std::string(62, ' '));
+    CHECK(check(cut) == large);
     for (const char* text : {"1\n", "- 3 men and 4 women\n", "{\\an8}text\n", "[music] 1 2\n", "<i>1 2</i>\n", "0:00:01:text\n", "[00:01.00]text\n"}) CHECK(check(cues(20'000, text)) == fine);
 
     std::string wide;                                       // UTF-16
     for (const char c : "\xFF\xFE" + cues(5'001, moment, "x\n\n")) (wide += c) += '\0';
     CHECK(check(wide) == large);
-
-    std::string film;                                       // one after the other: any number of them
-    for (int i = 0; i < 100'000; ++i) film += std::format("{}\n{:02}:{:02}:{:02},000 --> {:02}:{:02}:{:02},900\nLine\n\n", i, i / 3600, i / 60 % 60, i % 60, i / 3600, i / 60 % 60, i % 60);
-    CHECK(check(film) == fine);
 
     CHECK(check(moment + std::string(256 * 1024, 'x') + "\n") == fine);
     CHECK(check(moment + std::string(256 * 1024 + 1, 'x')) == large);
@@ -163,6 +186,40 @@ TEST(the_subtitle_gate) {
     CHECK(checkSubtitle(folder() / "no such file.srt") == SubtitleCheck::Unreadable);
     CHECK(checkSubtitle(folder()) == SubtitleCheck::Unreadable);
     fs::remove(folder() / "gate.srt");
+}
+
+// What the user chooses counts in the same budget as what was found beside the film: the engine keeps them all.
+TEST(chosen_subtitles_share_the_budget_of_the_film) {
+    const fs::path in = emptyFolder(L"budget");
+    write(in / "film.mkv", "");
+    const std::string half = cues(800'000, "", "x\n");         // fine alone, too many lines together
+    write(in / "film.srt", half);
+    write(in / "chosen.srt", half);
+    SubtitleQueue queue([] {});
+    const auto next = [&queue] {
+        std::optional<SubtitleQueue::File> file;
+        for (int i = 0; i < 3000 && !(file = queue.next()); ++i) Sleep(10);
+        return file;
+    };
+    queue.reset();
+    queue.find((in / "film.mkv").wstring());
+    const std::optional<SubtitleQueue::File> found = next();
+    REQUIRE(found);
+    CHECK(found->path == (in / "film.srt").wstring() && found->check == SubtitleCheck::Fine);
+    queue.choose((in / "chosen.srt").wstring());
+    std::optional<SubtitleQueue::File> chosen = next();
+    REQUIRE(chosen);
+    CHECK(chosen->chosen && chosen->check == SubtitleCheck::TooLarge);
+    queue.choose((in / "film.srt").wstring());                  // the engine has that one already and keeps one copy
+    chosen = next();
+    REQUIRE(chosen);
+    CHECK(chosen->check == SubtitleCheck::Fine);
+    queue.reset();                                              // the next film has a budget of its own
+    queue.choose((in / "chosen.srt").wstring());
+    chosen = next();
+    REQUIRE(chosen);
+    CHECK(chosen->check == SubtitleCheck::Fine);
+    fs::remove_all(in);
 }
 
 // Every one of these is allowed, but the engine keeps about 900 MB for each.

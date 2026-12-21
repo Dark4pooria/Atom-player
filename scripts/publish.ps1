@@ -14,7 +14,7 @@ $source = Assert-Source $Version "$page.git"
 
 if ($UpdateEngine) { & "$PSScriptRoot\update-engine.ps1" }
 Set-Content VERSION "$Version`n" -NoNewline -Encoding ascii
-& "$PSScriptRoot\package.ps1"
+& "$PSScriptRoot\package.ps1" -AllTests      # stops here if this PC cannot run all of them
 $setup = "dist\AtomPlayer-Setup-$Version.exe"
 & "$PSScriptRoot\sign-update.ps1" -Setup $setup
 & build\package\updater_tests.exe --check-release dist

@@ -1,9 +1,10 @@
-# Tests the decisions of the publishing scripts, without network, key or any change to a repository:
+# Tests the decisions of the publishing scripts, without network, key, build or any change to a repository:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tests\setup_scripts.ps1
 $ErrorActionPreference = 'Stop'
 $scripts = Join-Path (Split-Path $PSScriptRoot -Parent) 'scripts'
 . "$scripts\engine-choice.ps1"
 . "$scripts\release-source.ps1"
+. "$scripts\release-checks.ps1"
 $script:failures = 0
 
 function Check([string]$what, $actual, $expected) {
@@ -78,6 +79,77 @@ Check 'it commits the release files only and puts main on GitHub' ((@($asked) -m
     'add --all -- VERSION third_party; commit --quiet -m Atom Player 1.0.1 -- VERSION third_party; push --quiet url HEAD:refs/heads/main'
 Reset-Git; $answers['ls-remote url refs/heads/main'] = "c2`trefs/heads/main"
 Check 'no release if GitHub does not show the commit' (ErrorOf { Publish-Source '1.0.1' 'url' 'c3' }) 'GitHub does not show the new commit. Nothing was released.'
+
+# --- Which tests run, and what is left out ---
+$all = Get-TestPlan $true $true $true
+Check 'with everything there, nothing is left out' $all.LeftOut.Count 0
+Check 'every test program runs' (($all.Tests.Keys | Sort-Object) -join ' ') `
+    'app_preview app_tests core_tests player_tests setup_preview setup_tests ui_gallery updater_tests window_preview'
+$bare = Get-TestPlan $false $false $false
+Check 'without Python, FFmpeg and clips three are named' (($bare.LeftOut | ForEach-Object { $_ -replace '^(most of )?(\w+).*$', '$2' }) -join ' ') 'updater_tests player_tests app_tests'
+Check 'and the rest still runs' (($bare.Tests.Keys | Sort-Object) -join ' ') 'app_preview app_tests core_tests setup_preview setup_tests ui_gallery window_preview'
+
+# publish.ps1 is only read here: it would ask for the key. What it calls, in its order:
+$calls = [Management.Automation.Language.Parser]::ParseFile("$scripts\publish.ps1", [ref]$null, [ref]$null).FindAll({ $args[0] -is [Management.Automation.Language.CommandAst] }, $true) |
+    ForEach-Object { $_.Extent.Text } | Where-Object { $_ -match 'package\.ps1|sign-update\.ps1' }
+Check 'a release is packaged with all tests, and signed after that' (@($calls)[0] -like '*package.ps1" -AllTests' -and @($calls)[1] -like '*sign-update.ps1"*' -and @($calls).Count -eq 2) $true
+
+# --- package.ps1 in a pretend project: a pretend build.ps1 copies one small program under every name it is asked for ---
+$place = Join-Path ([IO.Path]::GetTempPath()) "atom-setup-scripts-$PID"
+function Invoke-Package([string[]]$options, [string]$damaged) {
+    foreach ($old in 'dist', 'build', 'third_party', 'damaged.txt', 'built.txt') { if (Test-Path "$place\$old") { Remove-Item "$place\$old" -Recurse -Force } }
+    if ($damaged) { Set-Content "$place\damaged.txt" $damaged -NoNewline }
+    $before = $env:PATH, $env:ATOM_MEDIA
+    $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot\System32\WindowsPowerShell\v1.0"      # no Python
+    $env:ATOM_MEDIA = $null
+    $ErrorActionPreference = 'Continue'
+    try { $text = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$place\scripts\package.ps1" @options 2>&1 | Out-String) -replace '\s+', ' ' }
+    finally { $env:PATH, $env:ATOM_MEDIA = $before }
+    @{ Failed = $LASTEXITCODE -ne 0; Text = $text; Setups = @(Get-ChildItem "$place\dist" -ErrorAction SilentlyContinue).Count; Built = Test-Path "$place\built.txt" }
+}
+try {
+    foreach ($folder in 'scripts', 'tests', 'assets', 'licenses') { $null = New-Item -ItemType Directory "$place\$folder" -Force }
+    Copy-Item "$scripts\package.ps1", "$scripts\release-checks.ps1" "$place\scripts"
+    foreach ($file in 'assets\atom-file.ico', 'licenses\one.txt', 'THIRD-PARTY-NOTICES.txt', 'tests\setup_scripts.ps1') { Set-Content "$place\$file" '' }
+    Set-Content "$place\VERSION" '1.2.3'
+    Add-Type -OutputAssembly "$place\any.exe" -OutputType ConsoleApplication -TypeDefinition @'
+class Any {
+    static int Main(string[] rest) {
+        string name = System.IO.Path.GetFileNameWithoutExtension(System.Environment.GetCommandLineArgs()[0]);
+        if (name == "packer") System.IO.File.Copy(rest[0] + "\\AtomPlayer.exe", rest[1]);
+        else System.Console.WriteLine("ran " + name);
+        return name == "app_tests" ? 77 : 0;
+    }
+}
+'@
+    Set-Content "$place\scripts\build.ps1" @'
+param([string]$BuildDir, [string]$Target, [string]$Payload)
+$null = New-Item -ItemType Directory $BuildDir, third_party\mpv -Force
+Set-Content built.txt, third_party\mpv\libmpv-2.dll, third_party\mpv\version.txt 'x'
+foreach ($name in $Target -split ',') {
+    $bytes = [IO.File]::ReadAllBytes("$PWD\any.exe")
+    if ($BuildDir -like '*-again' -and (Test-Path damaged.txt) -and (Get-Content damaged.txt) -eq $name) { $bytes[-1] = $bytes[-1] -bxor 4 }
+    [IO.File]::WriteAllBytes("$PWD\$BuildDir\$name.exe", $bytes)
+}
+exit 0
+'@
+    $run = Invoke-Package
+    Check 'packaging works without Python, FFmpeg and clips' "$($run.Failed) $($run.Setups)" 'False 1'
+    Check 'it runs what it can' ($run.Text -like '*ran core_tests*ran app_tests*ran app_preview*') $true
+    Check 'and names the rest' ($run.Text -like '*These tests were left out:*updater_tests*player_tests*most of app_tests*') $true
+    Check 'the second build is gone' (Test-Path "$place\build\package-again") $false
+    $run = Invoke-Package '-AllTests'
+    Check 'a release stops before the build if tests would be left out' "$($run.Failed) $($run.Built) $($run.Setups)" 'True False 0'
+    Check 'and says which' ($run.Text -like '*A release needs every test*updater_tests*player_tests*most of app_tests*') $true
+    $run = Invoke-Package '-AllTests', '-SkipTests'
+    Check 'nor can they be skipped' "$($run.Failed) $($run.Built) $($run.Setups)" 'True False 0'
+    foreach ($name in 'AtomPlayer', 'AtomPlayerSetup') {
+        $run = Invoke-Package '-SkipTests' $name
+        Check "one wrong bit in $name.exe stops everything" "$($run.Failed) $($run.Built) $($run.Setups)" 'True True 0'
+        Check 'with a clear message' ($run.Text -like '*Two builds of the same source gave different files*') $true
+    }
+}
+finally { if (Test-Path $place) { Remove-Item $place -Recurse -Force } }
 
 "$script:failures failed"
 exit [int]($script:failures -gt 0)

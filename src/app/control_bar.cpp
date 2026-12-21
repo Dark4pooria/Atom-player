@@ -174,7 +174,7 @@ struct ControlBar::Impl {
             elapsed->setText(formatTime(at));
             remaining->setText(remaining->total ? formatTime(length) : formatRemaining(at, length));
         }
-        timeline->setSeekable(player.loaded && length > 0);
+        timeline->setSeekable(player.loaded && length > 0 && player.seekable);
         timeline->setValue(length > 0 ? at / length : 0);
         // Wide enough for the longest time of this file, so that nothing moves while it plays.
         const float width = length >= 3600 ? std::ceil(measureText(formatTime(length >= 36000 ? 88 * 3600 : 8 * 3600), TextStyle::Time)) + 4 : kElapsed;

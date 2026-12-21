@@ -1,4 +1,4 @@
-"""Loading, encodings, styles, tracks and timing. The video is black, so every lit pixel is a subtitle.
+"""Loading, encodings, styles, tracks and timing. The video is black, so every lit pixel below the messages is a subtitle.
 Cues last from 10 to 15 s and from 28 to 33 s."""
 import time
 
@@ -11,7 +11,8 @@ PLAIN, MATCHED, MANY = "subtitles/no match.mkv", "subtitles/same name.mkv", "sub
 
 
 def lit_pixels(picture: Image) -> int:
-    return picture.count(lambda r, g, b: max(r, g, b) > 120, step=2)
+    """Without the top quarter: there the player says which track it shows."""
+    return picture.count(lambda r, g, b: max(r, g, b) > 120, y=picture.height // 4, step=2)
 
 
 def at_10_seconds(player: Player) -> Image:

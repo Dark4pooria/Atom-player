@@ -37,6 +37,7 @@ void releaseFonts();
 
 void drawIcon(ID2D1DeviceContext*, ID2D1Brush*, Icon, Rect box, float scale);
 void releaseIcons();
+void releaseDashes();
 
 // Skips everything outside `area`, the part of the window that is being repainted.
 class Canvas final : public Painter {

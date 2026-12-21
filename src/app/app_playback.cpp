@@ -15,6 +15,8 @@ constexpr double kEndZone = 0.25;               // seconds: less than this is no
 constexpr double kLastFrame = 0.1;
 constexpr double kRestartAfter = 3;             // "previous" first goes to the start of the file
 constexpr double kMinSpeed = 0.25, kMaxSpeed = 4, kSpeedStep = 0.1;
+constexpr wchar_t kNoJumps[] = L"This file cannot be skipped in";
+constexpr int kNoJumpsMs = 3000;
 
 }  // namespace
 
@@ -32,7 +34,18 @@ void App::Impl::send(const std::optional<SeekCommand>& command) {
     player->seek(command->target, command->exact);
 }
 
+// A bare stream of pictures has no times, so the engine cannot jump in it. Saying "+10 s" there would be a lie.
+bool App::Impl::refusesJumps() {
+    if (state().seekable) return false;
+    if (!std::exchange(saidUnskippable, true)) {
+        log::write("cannot-skip");
+        say(kNoJumps, kNoJumpsMs);
+    }
+    return true;
+}
+
 void App::Impl::moveTo(double to, bool dragging) {
+    if (refusesJumps()) return;
     send(seeker.seekTo(to, dragging, range(), log::nowMs()).command);
     lastJump = seeker.displayPosition();
     notify(kPosition);
@@ -46,6 +59,7 @@ void App::Impl::skip(double delta) {
         earlySkip = std::max(0.0, earlySkip + delta);
         return notify(kPosition);
     }
+    if (refusesJumps()) return;
     const double now = log::nowMs();
     const SeekRange limits = range();
     const SeekController::Result result = seeker.skip(delta, limits, now);
@@ -97,7 +111,7 @@ void App::togglePlay() {
 void App::previous() {
     Impl& d = *impl_;
     const std::optional<size_t> before = d.playlist.previousForUser();
-    if (d.file == Impl::File::Open && (!before || d.seeker.displayPosition() > kRestartAfter)) d.moveTo(0);
+    if (d.file == Impl::File::Open && (!before || (d.state().seekable && d.seeker.displayPosition() > kRestartAfter))) d.moveTo(0);
     else if (before) d.choose(*before);
 }
 
@@ -123,6 +137,7 @@ void App::setSpeed(double speed) {
 void App::pressAb() {
     Impl& d = *impl_;
     if (d.file != Impl::File::Open) return;
+    if (!d.state().seekable) return d.say(kNoJumps, kNoJumpsMs);        // at B it would have to jump
     if (!d.loop.press(d.seeker.displayPosition())) return d.say(L"A-B repeat: this section is too short");
     d.applyLoop();
     const std::wstring a = formatTime(d.loop.a().value_or(0));

@@ -294,6 +294,7 @@ void App::Impl::resetFile() {
     burst = {};
     subtitle.reset();
     lastJump.reset();
+    saidUnskippable = false;
 }
 
 void App::removeItems(std::vector<size_t> indices) {

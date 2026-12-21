@@ -703,12 +703,50 @@ TEST(messages) {
     s.run(100);
     box = changed();
     std::printf("  message from %ld,%ld to %ld,%ld in %d x %d\n", box.left, box.top, box.right, box.bottom, plain.width, plain.height);
-    CHECK(box.left < 20 && box.top < 20 && box.right < 160 && box.bottom < 45);
+    CHECK(box.left < 20 && box.top < 20 && box.right < 160 && box.bottom < 55);
     CHECK(s.wait([&] { return changed().right == 0; }, 3000));
 
     const auto width = [&](const wchar_t* text) { s.player().showMessage(text, 60'000); s.run(250); return changed().right; };
     const LONG literal = width(L"${=pause}");       // would be "no" if the engine filled it in
     CHECK(literal > width(L"no") + 15);
+}
+
+// The box around a message at 100 and 150 %, from the smallest window to a large one. In the pictures the letters have a good
+// two thirds of the size, so 24 is a little larger than the text in the menus.
+TEST(messages_are_readable_in_every_window) {
+    CHECK_NEAR(messageSize(1080, 1), 45, 0.01);                 // a large picture gets large letters, whatever the monitor
+    CHECK_NEAR(messageSize(2160, 1.5), 90, 0.01);
+    CHECK_NEAR(messageSize(108, 1), 18, 0.01);                  // the preview beside the list
+    CHECK_NEAR(messageSize(0, 1), 12, 0.01);
+    for (const double scale : {1.0, 1.5}) {
+        double before = 0;
+        for (const auto& [width, height] : {std::pair(480, 256), {560, 296}, {960, 556}, {1200, 700}}) {
+            const int w = static_cast<int>(width * scale), h = static_cast<int>(height * scale);
+            Stage s(w, h);
+            s.player().forceMonitorScale(scale);
+            REQUIRE(s.open(corners()));
+            s.player().setPaused(true);
+            s.run(300);
+            const Picture plain = s.capture();
+            s.player().showMessage(L"Volume 200 %", 60'000);
+            s.run(400);
+            const Picture shown = s.capture();
+            int top = h, bottom = 0, bright = 0;
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x) {
+                    const uint32_t now = shown.pixels[y * w + x];
+                    if (now == plain.pixels[y * w + x]) continue;
+                    top = std::min(top, y), bottom = std::max(bottom, y);
+                    bright += (now & 0xFF) > 200 && (now >> 8 & 0xFF) > 200 && (now >> 16 & 0xFF) > 200;
+                }
+            const double size = (bottom - top) / 1.6;           // with 0.3 of it above and below
+            std::printf("  %4d x %3d at %.0f %%: box %d high, size %.1f, %d bright pixels\n", w, h, scale * 100, bottom - top, size, bright);
+            CHECK_NEAR(size, std::max(24 * scale, h / 24.0), 2 * scale);
+            CHECK(size >= before - 1);
+            CHECK(bright > 200 * scale * scale);
+            before = size;
+        }
+    }
 }
 
 TEST(mouse_and_keyboard_stay_with_the_host) {

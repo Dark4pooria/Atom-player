@@ -14,9 +14,11 @@ string(REPLACE "." "," ATOM_VERSION_COMMAS ${ATOM_VERSION})
 add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN STRICT _WIN32_WINNT=0x0A00 WINVER=0x0A00
                         ATOM_VERSION="${ATOM_VERSION}")
 add_compile_definitions($<$<COMPILE_LANGUAGE:RC>:ATOM_VERSION_COMMAS=${ATOM_VERSION_COMMAS}>)
-add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/utf-8;/W4;/permissive-;/Zc:__cplusplus;/Zc:preprocessor;/MP;/EHsc;/guard:cf;/Zi>"
+add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/utf-8;/W4;/permissive-;/Zc:__cplusplus;/Zc:preprocessor;/MP;/EHsc;/guard:cf;/Zi;/Brepro>"
                     $<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:/O2> $<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:/Gw>
                     $<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:/GL>)
+# /Brepro, and only the name of the .pdb: the same source gives the same bytes in every folder at any time. package.ps1 relies on it.
+add_link_options(/Brepro /PDBALTPATH:%_PDB%)
 # 0x800: imported DLLs come from System32 only, never from the program's own folder.
 add_link_options(/guard:cf /CETCOMPAT /DEPENDENTLOADFLAG:0x800 /DEBUG $<$<CONFIG:Release>:/OPT:REF> $<$<CONFIG:Release>:/OPT:ICF> $<$<CONFIG:Release>:/LTCG> /INCREMENTAL:NO)
 include_directories(src)

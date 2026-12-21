@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "app/app.h"
+#include "check.h"
 #include "core/format.h"
 #include "core/log.h"
 
@@ -110,7 +111,11 @@ public:
     void run(int ms) { wait([] { return false; }, ms); }
 
     // ---- files ----
-    static std::wstring clip(const char* name) { return (media() / fs::path(atom::fromUtf8(name))).make_preferred().wstring(); }
+    static std::wstring clip(const char* name) {                // a test that asks for one is skipped without them
+        static const bool there = fs::exists(media() / "media.json");
+        if (!there) throw atom::test::Skip{};
+        return (media() / fs::path(atom::fromUtf8(name))).make_preferred().wstring();
+    }
     void open(std::initializer_list<const char*> names, App::Open how = App::Open::PlayNow) {
         std::vector<std::wstring> paths;
         for (const char* name : names) paths.push_back(clip(name));

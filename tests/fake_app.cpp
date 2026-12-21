@@ -4,6 +4,7 @@
 #include <cmath>
 #include "app/app.h"
 #include "app/commands.h"
+#include "app/incoming_files.h"
 #include "core/media_types.h"
 
 namespace atom {
@@ -87,6 +88,7 @@ struct App::Impl {
                 state.loaded = true;
                 state.hasVideo = !soundOnly(item.title);
                 state.duration = pretendDuration(item.title);
+                state.seekable = !item.title.ends_with(L".h264");      // a bare stream of pictures, as the engine says
                 state.mediaTitle = item.title;
                 state.tracks = pretendTracks(state.hasVideo);
                 if (state.hasVideo) state.videoWidth = 1920, state.videoHeight = 1080;
@@ -125,7 +127,13 @@ void App::unsubscribe(int id) { std::erase_if(impl_->listeners, [id](const auto&
 // ---- files -----------------------------------------------------------------------------------------------------
 
 void App::openPaths(const std::vector<std::wstring>& paths, Open how, size_t before) {
-    const ExpandedPaths files = expandPaths(paths);
+    if (paths.empty()) return;
+    const std::vector<std::wstring> allowed = openablePaths(paths);                 // as the real one
+    if (allowed.empty()) {
+        impl_->notice = L"Only files on this PC or in shared folders can be opened.";
+        return impl_->notify(kNotice);
+    }
+    const ExpandedPaths files = expandPaths(allowed);
     if (impl_->state.loaded) for (const std::wstring& subtitle : files.subtitles) addSubtitle(subtitle);
     const size_t first = impl_->playlist.add(files.media, before);
     if (first == Playlist::npos) return;

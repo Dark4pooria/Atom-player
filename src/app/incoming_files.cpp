@@ -62,7 +62,7 @@ std::vector<std::wstring> droppedPaths(HDROP drop) {
         path.resize(DragQueryFileW(drop, i, path.data(), static_cast<UINT>(path.size())));
         paths.push_back(std::move(path));
     }
-    return openablePaths(std::move(paths));
+    return paths;
 }
 
 }  // namespace atom

@@ -12,6 +12,8 @@ namespace atom::test {
 struct Case { const char* name; void (*body)(); };
 inline std::vector<Case>& cases() { static std::vector<Case> all; return all; }
 inline int failures = 0;
+inline int skipped = 0;
+struct Skip {};                                                 // thrown by a test that lacks something on this PC
 struct Register { Register(const char* name, void (*body)()) { cases().push_back({name, body}); } };
 
 template <class T>
@@ -39,13 +41,20 @@ inline int run(int argc, char** argv) {
     for (const Case& test : cases()) {
         if (std::string_view(test.name).find(filter) == std::string_view::npos) continue;
         const int before = failures;
-        test.body();
+        const char* result = "ok  ";
+        try {
+            test.body();
+        } catch (const Skip&) {
+            ++skipped;
+            result = "skip";
+        }
         ++ran;
         broken += failures != before;
-        std::printf("%s %s\n", failures == before ? "ok  " : "FAIL", test.name);
+        std::printf("%s %s\n", failures == before ? result : "FAIL", test.name);
         std::fflush(stdout);
     }
-    std::printf("%d tests, %d failed\n", ran, broken);
+    if (skipped) std::printf("%d tests, %d failed, %d skipped\n", ran, broken, skipped);
+    else std::printf("%d tests, %d failed\n", ran, broken);
     return broken || !ran;
 }
 

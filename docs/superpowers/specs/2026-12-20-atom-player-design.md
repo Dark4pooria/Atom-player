@@ -54,6 +54,7 @@ Anything that looks like a web app or default Windows controls. Using VLC's name
 - Rotation, mirror, crop, aspect, A-B, subtitle timing and speed reset for each new file; picture adjustments, equalizer, volume and repeat mode last for the session. Saved between runs: volume (capped at 100 % on start), window size and position, equalizer. Nothing about opened files.
 - At the natural end of the last file with repeat off, playback stops and the window shows the start screen; Play starts the playlist again from the top.
 - A skip that hits the end holds the last frame. Left goes back 10 s and carries on playing; Space or Next continues to the next file.
+- Bare streams of pictures (`.h264`, `.hevc`, `.266`, `.mjpeg`) have no times, so nothing can jump in them. The player says once "This file cannot be skipped in", the timeline takes no clicks, and the end leads to the next file as usual.
 - A file that cannot be played is marked in the playlist and skipped; if none can be played, playback stops (no endless loop).
 - Per-user install (no administrator prompt) to `%LOCALAPPDATA%\Programs\Atom Player`, changeable. Registers Atom Player in "Open with" and Default apps; Windows only lets the user pick the default.
 - The interface is drawn by Direct2D on the software device (WARP) first, hardware second: first window about 60 ms instead of 210 ms and no graphics driver in the UI's way; repaints are small and rare. Video is always drawn by the graphics card.
@@ -116,7 +117,8 @@ Two ways in matter for a player like this: a booby-trapped media file, and the u
 
 ## Publishing
 - The private key lives outside the project in `%USERPROFILE%\Atom Player signing key`, encrypted for this Windows account (DPAPI). It is never in the repo, on GitHub or in a build. `scripts/signing-key.ps1 -Backup <file>` writes a password-protected copy that works on another PC. Without key and backup, installed players cannot be updated any more.
-- `scripts/publish.ps1` does it all: optional newer engine (at least 7 days old, SHA-256 and GitHub build attestation checked, player tests run), new version number, build, tests, signature, GitHub release.
+- `scripts/publish.ps1` does it all: optional newer engine (at least 7 days old, SHA-256 and GitHub build attestation checked, player tests run), new version number, build, tests, signature, GitHub release. It stops before the signature if this PC cannot run every test.
+- The same source gives the same bytes. `scripts/package.ps1` builds everything that gets installed twice, in two folders, and stops unless both results are equal: a mistake of the processor or the memory never reaches players.
 - No release automation on GitHub: it would need the key there.
 - The repo must build from a fresh clone: the engine archive (28 MB, under GitHub's 100 MB limit) is committed in `third_party`, the unpacked 99 MB DLL is not. `tools/` (FFmpeg), `build/`, `dist/` and `third_party/mpv` are git-ignored; tests that need FFmpeg are skipped without it.
 

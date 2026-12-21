@@ -23,7 +23,7 @@ found and checked before they are loaded), MPEG-TS with far key frames, cut-off 
   a wrong place (2.4 s instead of 11 s) until it plays on. TrueHD in MKV is exact.
 - VVC in MKV: after a skip the picture is one second (31 frames) past the target. VVC in MP4 is exact.
 - VC-2 (Dirac): plays, but shows no picture after any jump.
-- Raw video streams without times (`.h264`, `.hevc`, `.266`, raw MJPEG): they play from start to end; the arrow keys do nothing there.
+- Raw video streams without times (`.h264`, `.hevc`, `.266`, raw MJPEG): they play from start to end; the arrow keys only bring the message "This file cannot be skipped in".
 - Two recordings joined into one `.ts`: the length shown is that of the first one, and skips stay inside it. What happens at the
   join was not examined.
 

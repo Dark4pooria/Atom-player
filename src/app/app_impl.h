@@ -41,6 +41,7 @@ struct App::Impl {
     void send(const std::optional<SeekCommand>&);
     void moveTo(double seconds, bool dragging = false);
     void skip(double seconds);
+    bool refusesJumps();                        // the file has no times: says so once
     bool atLastFrame() const;                   // and staying there
     bool jumpedToEnd() const;                   // the end came by a skip, not by playing
     void forgetRepeatedJump();                  // the engine has gone back since and starts over: the next end counts again
@@ -74,6 +75,7 @@ struct App::Impl {
     std::optional<int> subtitle;                // chosen since the list of tracks last changed
     double earlySkip = 0;                       // skips that came while the file was looked up or opening
     std::optional<double> lastJump;             // where the last skip or click in this file went
+    bool saidUnskippable = false;               // that this file cannot be skipped in
 
     struct { double sum = 0, atMs = -1e9; } burst;                      // the skips that the message on the picture adds up
     std::wstring skipped;                       // name of the last file that failed since the user chose
