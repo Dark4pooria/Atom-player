@@ -74,7 +74,8 @@ powershell -ExecutionPolicy Bypass -File scripts\publish.ps1 -Version 1.0.1
 ```
 
 This builds, tests and signs the installer. After you confirm, it puts the source and the release on GitHub. Add `-UpdateEngine` to include a newer mpv engine.
-It needs the signing key, which is never in this repository.
+It needs the signing key, which is never in this repository, and for the tests Python and FFmpeg: `ffmpeg.exe` and `ffprobe.exe` in
+`tools\ffmpeg\bin`. The first time it also makes the test clips (1.4 GB in `build\media`), which takes a few minutes.
 
 ## Credits
 
