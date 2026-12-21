@@ -460,7 +460,7 @@ def large_file(out_dir: Path, media: dict) -> None:
 
     index, length = boxes[b"moov"]
     (out_dir / name).write_bytes(b"")
-    run(["fsutil", "sparse", "setflag", out_dir / name], check=True)
+    run(["fsutil", "sparse", "setflag", out_dir / name])      # only NTFS can leave the hole out; elsewhere (exFAT) the file takes all 4.5 GB
     with open(out_dir / name, "r+b") as file:
         file.write(head + struct.pack(">I4sQ", 1, b"mdat", 16 + hole + len(pictures)))
         file.seek(hole, os.SEEK_CUR)

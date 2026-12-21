@@ -1,4 +1,4 @@
-// Sidebar, header with search, list and drop area, as in docs/reference/vlc-mac-library-layout.png, in dark colours.
+// Sidebar, header with search, list and drop area, laid out like VLC for macOS, in dark colours.
 #pragma once
 #include "app/app.h"
 #include "app/commands.h"

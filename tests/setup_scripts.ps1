@@ -128,7 +128,7 @@ class Any {
     Set-Content "$place\scripts\build.ps1" @'
 param([string]$BuildDir, [string]$Target, [string]$Payload)
 $null = New-Item -ItemType Directory $BuildDir, third_party\mpv -Force
-Set-Content built.txt, third_party\mpv\libmpv-2.dll, third_party\mpv\version.txt 'x'
+Set-Content built.txt, third_party\ENGINE.txt, third_party\mpv\libmpv-2.dll, third_party\mpv\version.txt 'x'
 foreach ($name in $Target -split ',') {
     $bytes = [IO.File]::ReadAllBytes("$PWD\any.exe")
     if ($BuildDir -like '*-again' -and (Test-Path damaged.txt) -and (Get-Content damaged.txt) -eq $name) { $bytes[-1] = $bytes[-1] -bxor 4 }

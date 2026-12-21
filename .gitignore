@@ -3,6 +3,7 @@
 /tools/
 /third_party/mpv/
 *.user
+__pycache__/
 # The signing key lives outside the project. These lines only guard against accidents.
 *.dpapi
 *signing-key*.json

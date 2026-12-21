@@ -1,4 +1,4 @@
-// Colours sampled from VLC for macOS (docs/reference) and shared metrics. DIPs.
+// Colours close to those of VLC for macOS, and shared metrics. DIPs.
 #pragma once
 #include <cstdint>
 

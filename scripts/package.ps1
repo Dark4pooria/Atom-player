@@ -54,7 +54,7 @@ function New-Setup([string]$folder, [string[]]$tests) {
     New-Item -ItemType Directory "$stage\engine", "$stage\licenses" -Force | Out-Null
     Copy-Item "$folder\AtomPlayer.exe", "$folder\Uninstall.exe", 'assets\atom-file.ico' $stage
     Copy-Item 'third_party\mpv\libmpv-2.dll', 'third_party\mpv\version.txt' "$stage\engine"
-    Copy-Item 'THIRD-PARTY-NOTICES.txt', 'licenses\*' "$stage\licenses"
+    Copy-Item 'THIRD-PARTY-NOTICES.txt', 'licenses\*', 'third_party\ENGINE.txt' "$stage\licenses"
     Invoke-Checked "$folder\packer.exe" @($stage, "$folder\payload.bin")
     Invoke-Build $folder AtomPlayerSetup "$root\$folder\payload.bin"
 }

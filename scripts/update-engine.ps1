@@ -30,4 +30,8 @@ $old = Join-Path $tp $pin.file
 Set-Content "$tp\ENGINE.txt" "file=$($best.name)`nid=$id`nsha256=$sha`nsource=https://github.com/$repo`n" -NoNewline -Encoding ascii
 if ($old -ne $file) { Remove-Item $old -ErrorAction SilentlyContinue }
 & "$PSScriptRoot\unpack-engine.ps1"
+# The FFmpeg inside, so that everyone can find its exact source.
+$text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes("$tp\mpv\libmpv-2.dll"))
+if ($text -notmatch 'N-\d+-g[0-9a-f]{7,40}') { throw 'The new engine does not say which FFmpeg it contains. Add the line ffmpeg=<version> to third_party\ENGINE.txt by hand.' }
+Add-Content "$tp\ENGINE.txt" "ffmpeg=$($matches[0])`n" -NoNewline -Encoding ascii
 "Engine updated: $($pin.id) -> $id"
