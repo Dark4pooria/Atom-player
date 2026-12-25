@@ -1,26 +1,31 @@
 #include "app/menu_bar.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cwctype>
+#include <string>
 
 namespace atom {
 namespace {
 
 using namespace ui;
 
-constexpr float kLeft = 8, kPadding = 9;
-constexpr Color kBack = rgb(0x242424), kOpen = rgb(0x4A4A4A), kHover = rgb(0x383838);
+constexpr float kEdge = 4, kPadding = 10, kMenuGap = 4;
 
 }  // namespace
 
 void MenuBar::setTitles(const std::vector<MenuGroup>& all) {
-    float x = kLeft;
+    items_.clear();
+    float x = kEdge;
     for (const MenuGroup& group : all) {
-        const float width = std::ceil(measureText(group.title, TextStyle::Body)) + 2 * kPadding;
+        const float width = std::ceil(measureText(group.title, TextStyle::Medium)) + 2 * kPadding;
         items_.push_back({group.title, x, width});
         x += width;
     }
+    width_ = x + kEdge;
 }
+
+void MenuBar::setBounds(Rect r) { Layer::setBounds({r.x, r.y, std::min(r.w, width_), r.h}); }
 
 void MenuBar::light(size_t& which, size_t index) {
     if (which == index) return;
@@ -34,7 +39,7 @@ void MenuBar::focus(bool on) {
     invalidate();
 }
 
-Rect MenuBar::itemRect(size_t i) const { return {bounds_.x + items_[i].x, bounds_.y, items_[i].width, bounds_.h - 1}; }
+Rect MenuBar::itemRect(size_t i) const { return Rect{bounds_.x + items_[i].x, bounds_.y, items_[i].width, bounds_.h}.inset(0, kEdge); }
 
 size_t MenuBar::itemAt(Point p) const {
     for (size_t i = 0; i < items_.size(); ++i) if (itemRect(i).contains(p)) return i;
@@ -51,7 +56,8 @@ void MenuBar::open(size_t index) {
     while (index < items_.size()) {
         light(open_, index);
         const HWND hwnd = window()->hwnd();
-        const RECT at = window()->toScreen(itemRect(index));
+        const Rect title = itemRect(index);
+        const RECT at = window()->toScreen({title.x, bounds_.y, title.w, bounds_.h + kMenuGap});
         size_t pointed = npos;                              // the pointer may skip a menu on its way
         const auto neighbour = [&](POINT p) {
             ScreenToClient(hwnd, &p);
@@ -71,22 +77,24 @@ void MenuBar::open(size_t index) {
     if (onClosed) onClosed();
 }
 
+void MenuBar::places(const PlaceSink& say) const {
+    if (!shown()) return;
+    for (size_t i = 0; i < items_.size(); ++i) say("menu" + std::to_string(i), itemRect(i));
+}
+
 void MenuBar::paint(Painter& p) {
-    p.fill(bounds_, kBack);
-    p.line({bounds_.x, bounds_.bottom() - 0.5f}, {bounds_.right(), bounds_.bottom() - 0.5f}, theme::divider);
+    Layer::paint(p);
     for (size_t i = 0; i < items_.size(); ++i) {
         const bool open = i == open_ || (focused_ && i == 0 && open_ == npos);
-        if (open || i == hot_) p.fillRounded(itemRect(i).inset(0, 2), 4, open ? kOpen : kHover);
-        p.text(items_[i].title, itemRect(i), TextStyle::Body, open ? theme::glyphOn : theme::text, Align::Center);
+        if (open || i == hot_) p.fillRounded(itemRect(i), theme::controlRadius, open ? theme::accentPill : theme::segmentHover);
+        p.text(items_[i].title, itemRect(i), TextStyle::Medium, theme::text, Align::Center);
     }
 }
 
 bool MenuBar::onMouseDown(const MouseEvent& e) {
     if (!e.left) return false;
-    const size_t i = itemAt(e.pos);
-    if (i == npos) return false;
-    open(i);
-    return true;
+    if (const size_t i = itemAt(e.pos); i != npos) open(i);
+    return true;                                            // also on the bare glass: not for what lies below
 }
 
 void MenuBar::onMouseMove(const MouseEvent& e) { light(hot_, itemAt(e.pos)); }
