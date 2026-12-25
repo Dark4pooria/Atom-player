@@ -150,7 +150,7 @@ private:
         const Rect text{r.x + kCheck, r.y, r.w - kCheck - kRight, r.h};
         if (item.checked) p.icon(Icon::Check, Rect{r.x + 6, r.y, 12, r.h}.centered(12, 12), ink);
         p.text(item.text, text, TextStyle::Body, ink);
-        if (!item.children.empty()) p.icon(Icon::ChevronRight, Rect{r.right() - kArrow - 5, r.y, kArrow, r.h}.centered(10, 10), ink);
+        if (!item.children.empty()) p.icon(Icon::ChevronRight, Rect{r.right() - kArrow - 8, r.y, kArrow, r.h}.centered(10, 10), ink);
         else if (!item.shortcut.empty()) p.text(item.shortcut, text, TextStyle::Body, item.enabled && !lit ? theme::textQuiet : ink, Align::Right);
     }
 
