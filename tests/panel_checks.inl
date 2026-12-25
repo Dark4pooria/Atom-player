@@ -284,6 +284,12 @@ TEST(the_audio_page_has_everything) {
     CHECK(parts.band(0).pointAt(0).x - parts.preamp().pointAt(0).x > 1.2 * (parts.band(1).pointAt(0).x - parts.band(0).pointAt(0).x));   // set apart
     for (const auto& [text, db] : {std::pair{L"+20 dB", 20}, std::pair{L"0 dB", 0}, std::pair{L"\u221220 dB", -20}})
         CHECK_NEAR(middle(named<ui::Label>(page, text)->bounds()).y, parts.preamp().pointAt(db).y, 0.5);
+    float left = 1000;
+    for (const wchar_t* text : {L"+20 dB", L"\u221220 dB"}) {
+        const ui::Label* scale = named<ui::Label>(page, text);
+        left = std::min(left, scale->bounds().right() - std::ceil(ui::measureText(text, scale->style)));
+    }
+    CHECK_NEAR(left, named<ui::Label>(page, L"Equalizer")->bounds().x, 0.1);         // below the other words
 }
 
 // What the widgets of a panel really cover: words, not the room that a label has for them. Says also what is cut.

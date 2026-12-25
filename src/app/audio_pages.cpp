@@ -11,7 +11,7 @@ using namespace ui;
 constexpr float kBoost = 0, kLouder = 46, kEqualizer = 96;             // tops of the lines
 constexpr float kBandsTop = 138, kBandsHeight = 184, kNames = 327;     // the sliders and what stands below them
 constexpr float kKnob = 5;                                             // the knob's centre stops so far before either end
-constexpr float kScaleRight = 54, kPreamp = 79, kFirstBand = 118, kBandStep = 29, kSliderWidth = 26;
+constexpr float kPreamp = 79, kFirstBand = 118, kBandStep = 29, kSliderWidth = 26;
 
 std::wstring frequencyText(int hz) { return hz < 1000 ? std::to_wstring(hz) : std::to_wstring(hz / 1000) + L"K"; }
 std::wstring gainText(double db) { return signedText(std::lround(db)) + L" dB"; }
@@ -55,8 +55,9 @@ public:
         presets_->onSelect = [this](int i) { apply(eqPresets()[i]); };
         resetButton(kEqualizer, [this] { apply(eqPresets().front()); });
 
+        const float scale = std::ceil(std::max(measureText(L"+20 dB", TextStyle::Small), measureText(L"\u221220 dB", TextStyle::Small)));
         for (const auto& [text, db] : {std::pair{L"+20 dB", 20}, std::pair{L"0 dB", 0}, std::pair{L"\u221220 dB", -20}})
-            labels_.push_back(put<Label>({kPageLeft - 4, lineOf(db) - 8, kScaleRight - kPageLeft + 4, 16}, text, TextStyle::Small, theme::textSecondary, Align::Right));
+            labels_.push_back(put<Label>({kPageLeft, lineOf(db) - 8, scale, 16}, text, TextStyle::Small, theme::textSecondary, Align::Right));
         preamp_ = gain(kPreamp, L"Preamp", 50);
         preamp_->onChange = [this](double v) { change([v](AudioSettings& a) { a.preampDb = std::round(v * 10) / 10; }); };
         for (int i = 0; i < kEqBands; ++i) {
