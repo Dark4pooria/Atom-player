@@ -6,27 +6,26 @@ namespace {
 
 constexpr float kIconSize = 16;
 
-struct Face { Color top, bottom; };
-constexpr Face kNormal{theme::buttonTop, theme::buttonBottom}, kHover{theme::buttonHoverTop, theme::buttonHoverBottom},
-               kDown{theme::buttonDownTop, theme::buttonDownBottom}, kOn{theme::buttonOnTop, theme::buttonOnBottom};
-
 bool sameItem(const ButtonGroup::Item& a, const ButtonGroup::Item& b) {
     return a.id == b.id && a.icon == b.icon && a.text == b.text && a.tooltip == b.tooltip && a.on == b.on && a.enabled == b.enabled && a.width == b.width;
 }
 
-}  // namespace
-
-void paintRaised(Painter& p, Rect r, float radius, Color top, Color bottom) {
-    const float h = hairline(p);
-    const Rect inner = r.inset(h, h);
-    p.fillRounded(r, radius, black(0.45f));
-    p.gradient(inner, radius - h, top, bottom);
-    p.line({inner.x + radius - h, inner.y + h / 2}, {inner.right() - radius + h, inner.y + h / 2}, white(0.09f));
+void paintPlain(Painter& p, Rect r, float radius, bool hovered, bool down) {
+    p.fillRounded(r, radius, down ? theme::controlDown : hovered ? theme::controlHover : theme::button);
+    p.strokeRounded(r, radius, theme::buttonEdge);
 }
 
+}  // namespace
+
 void paintKnob(Painter& p, Point center, float radius, bool enabled) {
-    p.circle({center.x, center.y + 0.5f}, radius + 1, black(0.35f));
-    p.circle(center, radius, enabled ? theme::knob : theme::glyphDisabled);
+    p.circle({center.x, center.y + 0.5f}, radius + 1, theme::knobRim);
+    p.circle(center, radius, enabled ? theme::knob : theme::knobDisabled);
+}
+
+void paintAccent(Painter& p, Rect r, float radius, bool hovered, bool down) {
+    drawAccentShadow(p, r, radius);
+    p.fillRounded(r, radius, down ? theme::accentDown : hovered ? theme::accentHover : theme::accent);
+    if (!down) fillTopLight(p, r, radius, theme::accentEdge);
 }
 
 // ---- Label -----------------------------------------------------------------------------------------------------
@@ -78,10 +77,8 @@ int ButtonGroup::indexAt(Point p) const {
 }
 
 void ButtonGroup::paint(Painter& p) {
-    const float h = hairline(p), radius = theme::radius;
-    const Rect inner = bounds_.inset(h, h);
-    if (!flat) paintRaised(p, bounds_, radius, kNormal.top, kNormal.bottom);
-
+    const float h = hairline(p), radius = theme::controlRadius;
+    if (!flat) paintPlain(p, bounds_, radius, false, false);
     float x = bounds_.x;
     for (int i = 0; i < static_cast<int>(items_.size()); ++i) {
         const Item& item = items_[i];
@@ -89,18 +86,14 @@ void ButtonGroup::paint(Painter& p) {
         x += item.width;
         const bool usable = enabled_ && item.enabled;
         const bool down = usable && down_ == i && hot_ == i, hover = usable && hot_ == i && (down_ < 0 || down_ == i);
-        if (flat) {
-            if (item.on || hover) p.fillRounded(cell.inset(1, 1), radius, white(down ? 0.08f : item.on ? 0.24f : 0.13f));
-        } else {
-            if (down || item.on || hover) {
-                const Face& face = down ? kDown : item.on ? kOn : kHover;
-                p.pushClip(cell);
-                p.gradient(inner, radius - h, face.top, face.bottom);
-                p.popClip();
-            }
-            if (i > 0) p.line({cell.x + h / 2, inner.y}, {cell.x + h / 2, inner.bottom()}, theme::buttonEdge);
+        if (down || hover || (item.on && !flat)) {
+            const Color body = down ? theme::controlDown : hover ? theme::controlHover : theme::accentPill;
+            p.pushClip(cell);
+            p.fillRounded(flat ? cell : bounds_.inset(h, h), flat ? radius : radius - h, body);
+            p.popClip();
         }
-        const Color ink = !usable ? theme::glyphDisabled : item.on || hover ? theme::glyphOn : theme::glyph;
+        if (i > 0 && !flat) p.line({cell.x + h / 2, bounds_.y + h}, {cell.x + h / 2, bounds_.bottom() - h}, theme::buttonEdge);
+        const Color ink = !usable ? theme::glyphDisabled : !item.on ? theme::glyph : hover ? theme::accentPillText : theme::accentText;
         if (item.icon) p.icon(*item.icon, cell.centered(kIconSize, kIconSize), ink);
         else p.text(item.text, cell, TextStyle::Heading, ink, Align::Center);
     }
@@ -138,42 +131,136 @@ void ButtonGroup::onMouseUp(const MouseEvent& e) {
 void ButtonGroup::onMouseLeave() { hot_ = -1; invalidate(); }
 void ButtonGroup::onCaptureLost() { down_ = -1; invalidate(); }
 
+void ButtonGroup::setEnabled(bool enabled) {
+    if (enabled == enabled_) return;
+    onCaptureLost();                              // while disabled the release never arrives
+    Widget::setEnabled(enabled);
+}
+
+// ---- Button ----------------------------------------------------------------------------------------------------
+
+struct Button::Body : Widget {
+    explicit Body(Button& b) : button(b) {}
+    Button& button;
+    bool hitTest(Point) const override { return false; }
+    void paint(Painter& p) override { button.paintBody(p); }
+};
+
+void Button::paintBody(Painter& p) {
+    const bool hover = enabled_ && hovered();
+    paintButton(p, hover, hover && down_);
+}
+
+Button::Button(bool withShadow) : body_(emplace<Body>(*this)), reach_(withShadow ? shadowReach : 0) {}
+
+void Button::repaint() { body_->invalidate(); }
+void Button::layout() { body_->setBounds(bounds_.inset(-reach_, -reach_)); }
+
+void Button::setVisible(bool visible) {
+    if (visible == visible_) return;
+    repaint();                                    // one of the two calls sees the button visible
+    Widget::setVisible(visible);
+    repaint();
+}
+
+void Button::setEnabled(bool enabled) {
+    if (enabled == enabled_) return;
+    down_ = false;                                // while disabled the release never arrives
+    Widget::setEnabled(enabled);
+    repaint();
+}
+
+bool Button::onMouseDown(const MouseEvent& e) {
+    if (!e.left) return false;
+    down_ = true;
+    repaint();
+    return true;
+}
+
+void Button::onMouseUp(const MouseEvent& e) {
+    if (!e.left || !std::exchange(down_, false)) return;
+    repaint();
+    if (hitTest(e.pos) && onClick) onClick();
+}
+
+void Button::onMouseEnter() { repaint(); }
+void Button::onMouseLeave() { repaint(); }
+void Button::onCaptureLost() { down_ = false; repaint(); }
+
 // ---- PushButton ------------------------------------------------------------------------------------------------
+
+namespace {
+constexpr float kPushIcon = 14, kPushGap = 5, kPushPadding = 14, kPushPaddingWithIcon = 11, kPushLeast = 68;
+TextStyle pushStyle(bool isDefault) { return isDefault ? TextStyle::BodyStrong : TextStyle::Medium; }
+}  // namespace
 
 void PushButton::setText(std::wstring t) {
     if (t == text) return;
     text = std::move(t);
-    invalidate();
+    repaint();
 }
 
-float PushButton::preferredWidth() const { return std::max(68.0f, std::ceil(measureText(text, TextStyle::Body)) + 28); }
-
-void PushButton::paint(Painter& p) {
-    const bool hover = enabled_ && hovered(), down = hover && down_;
-    Face face = down ? kDown : hover ? kHover : kNormal;
-    if (isDefault && enabled_ && !down) face = hover ? Face{rgb(0x7C7C7E), rgb(0x646466)} : kOn;
-    paintRaised(p, bounds_, theme::radius + 1, face.top, face.bottom);
-    p.text(text, bounds_.inset(6, 0), TextStyle::Body, enabled_ ? (isDefault ? theme::glyphOn : theme::text) : theme::textDisabled, Align::Center);
+float PushButton::preferredWidth() const {
+    const float words = std::ceil(measureText(text, pushStyle(isDefault)));
+    return std::max(kPushLeast, icon ? words + kPushIcon + kPushGap + 2 * kPushPaddingWithIcon : words + 2 * kPushPadding);
 }
 
-bool PushButton::onMouseDown(const MouseEvent& e) {
-    if (!e.left) return false;
-    down_ = true;
-    invalidate();
-    return true;
+void PushButton::paintButton(Painter& p, bool hovered, bool down) {
+    const bool blue = isDefault && enabled_;
+    if (blue) paintAccent(p, bounds_, theme::controlRadius, hovered, down);
+    else paintPlain(p, bounds_, theme::controlRadius, hovered, down);
+    const Color ink = !enabled_ ? theme::textDisabled : blue ? theme::onAccent : theme::text;
+    if (!icon) {
+        p.text(text, bounds_.inset(6, 0), pushStyle(isDefault), ink, Align::Center);
+        return;
+    }
+    const float words = std::min(std::ceil(measureText(text, pushStyle(isDefault))), bounds_.w - kPushIcon - kPushGap - 6);
+    const float left = bounds_.x + (bounds_.w - kPushIcon - kPushGap - words) / 2;
+    p.icon(*icon, {left, bounds_.y + (bounds_.h - kPushIcon) / 2, kPushIcon, kPushIcon}, ink);
+    p.text(text, {left + kPushIcon + kPushGap, bounds_.y, words + 1, bounds_.h}, pushStyle(isDefault), ink);
 }
 
-void PushButton::onMouseMove(const MouseEvent&) {}
+// ---- PlayButton ------------------------------------------------------------------------------------------------
 
-void PushButton::onMouseUp(const MouseEvent& e) {
-    if (!e.left || !std::exchange(down_, false)) return;
-    invalidate();
-    if (bounds_.contains(e.pos) && onClick) onClick();
+void PlayButton::setPlaying(bool playing) {
+    if (playing == playing_) return;
+    playing_ = playing;
+    repaint();
 }
 
-void PushButton::onMouseEnter() { invalidate(); }
-void PushButton::onMouseLeave() { invalidate(); }
-void PushButton::onCaptureLost() { down_ = false; invalidate(); }
+bool PlayButton::hitTest(Point p) const {
+    const float radius = std::min(bounds_.w, bounds_.h) / 2;
+    return std::hypot(p.x - bounds_.x - bounds_.w / 2, p.y - bounds_.y - bounds_.h / 2) <= radius;
+}
+
+void PlayButton::paintButton(Painter& p, bool hovered, bool down) {
+    const float radius = std::min(bounds_.w, bounds_.h) / 2;
+    if (enabled_) paintAccent(p, bounds_, radius, hovered, down);
+    else p.fillRounded(bounds_, radius, theme::button);
+    p.icon(playing_ ? Icon::Pause : Icon::Play, bounds_.centered(kIconSize, kIconSize), enabled_ ? theme::onAccent : theme::glyphDisabled);
+}
+
+// ---- IconButton ------------------------------------------------------------------------------------------------
+
+void IconButton::setIcon(Icon icon) {
+    if (icon == icon_) return;
+    icon_ = icon;
+    repaint();
+}
+
+void IconButton::setOn(bool on) {
+    if (on == on_) return;
+    on_ = on;
+    repaint();
+}
+
+bool IconButton::hitTest(Point p) const { return bounds_.contains(p) || bounds_.centered(size_, size_).inset(-hitInset, -hitInset).contains(p); }
+
+void IconButton::paintButton(Painter& p, bool hovered, bool down) {
+    if (hovered) p.fillRounded(bounds_, theme::controlRadius, down ? theme::controlDown : theme::controlHover);
+    const Color ink = !enabled_ ? theme::glyphDisabled : !on_ ? theme::glyph : hovered ? theme::accentPillText : theme::accentText;
+    p.icon(icon_, bounds_.centered(size_, size_), ink);
+}
 
 // ---- Checkbox --------------------------------------------------------------------------------------------------
 
@@ -185,10 +272,10 @@ void Checkbox::setChecked(bool on) {
 
 void Checkbox::paint(Painter& p) {
     const Rect box{bounds_.x + 1, bounds_.y + (bounds_.h - 14) / 2, 14, 14};
-    const Color top = on_ ? kOn.top : rgb(0x3C3C40), bottom = on_ ? kOn.bottom : rgb(0x2B2B2E);
-    p.gradient(box, 3, down_ ? bottom : top, bottom);
-    p.strokeRounded(box, 3, enabled_ ? theme::tabEdge : theme::panelEdge);
-    if (on_) p.icon(Icon::Check, box.inset(1.5f, 1.5f), enabled_ ? theme::glyphOn : theme::glyphDisabled);
+    constexpr float radius = 4;
+    p.fillRounded(box, radius, !on_ || !enabled_ ? (down_ ? theme::controlHover : theme::field) : down_ ? theme::accentDown : theme::accent);
+    if (!on_ || !enabled_) p.strokeRounded(box, radius, theme::checkEdge);
+    if (on_) p.icon(Icon::Check, box.inset(1, 1), enabled_ ? theme::onAccent : theme::glyphDisabled);
     p.text(text, {box.right() + 7, bounds_.y, bounds_.right() - box.right() - 7, bounds_.h}, TextStyle::Body, enabled_ ? theme::text : theme::textDisabled);
 }
 
@@ -217,7 +304,7 @@ constexpr float kTabPadding = 14;
 std::vector<float> tabEdges(const std::vector<std::wstring>& names, Rect bounds) {
     std::vector<float> edges;
     float x = 0;
-    for (const auto& name : names) edges.push_back(x += std::ceil(measureText(name, TextStyle::Body)) + 2 * kTabPadding);
+    for (const auto& name : names) edges.push_back(x += std::ceil(measureText(name, TextStyle::Medium)) + 2 * kTabPadding);
     const float spare = names.empty() ? 0 : (bounds.w - x) / names.size();
     for (size_t i = 0; i < edges.size(); ++i) edges[i] = bounds.x + edges[i] + spare * (i + 1);
     return edges;
@@ -233,25 +320,20 @@ void Tabs::select(int i) {
 
 float Tabs::preferredWidth() const {
     float w = 0;
-    for (const auto& name : names_) w += std::ceil(measureText(name, TextStyle::Body)) + 2 * kTabPadding;
+    for (const auto& name : names_) w += std::ceil(measureText(name, TextStyle::Medium)) + 2 * kTabPadding;
     return w;
 }
 
 void Tabs::paint(Painter& p) {
     const std::vector<float> edges = tabEdges(names_, bounds_);
-    constexpr float radius = 5;
+    p.fillRounded(bounds_, theme::controlRadius, theme::segments);
     float x = bounds_.x;
     for (int i = 0; i < static_cast<int>(names_.size()); ++i) {
         const Rect cell{x, bounds_.y, edges[i] - x, bounds_.h};
-        p.pushClip(cell);
-        if (i == selected_) p.gradient(bounds_, radius, rgb(0x737377), rgb(0x57575A));
-        else p.gradient(bounds_, radius, rgb(0x44444A), rgb(0x303034));
-        p.popClip();
-        if (i > 0) p.line({cell.x, bounds_.y}, {cell.x, bounds_.bottom()}, theme::tabEdge);
-        p.text(names_[i], cell, TextStyle::Body, enabled_ ? theme::glyphOn : theme::textDisabled, Align::Center);
+        if (i == selected_) p.fillRounded(cell.inset(2, 2), theme::controlRadius - 2, theme::segmentOn);
+        p.text(names_[i], cell, TextStyle::Medium, enabled_ ? theme::text : theme::textDisabled, Align::Center);
         x = edges[i];
     }
-    p.strokeRounded(bounds_, radius, theme::tabEdge);
 }
 
 bool Tabs::onMouseDown(const MouseEvent& e) {
@@ -280,13 +362,11 @@ void Dropdown::select(int i) {
 }
 
 void Dropdown::paint(Painter& p) {
-    const Color edge = enabled_ ? theme::tabEdge : rgb(0x4E4E50);
-    p.gradient(bounds_, theme::radius, rgb(0x47474D), rgb(0x2E2E32));
-    p.strokeRounded(bounds_, theme::radius, edge);
+    paintPlain(p, bounds_, theme::controlRadius, false, false);
     const bool chosen = selected_ >= 0 && selected_ < static_cast<int>(items_.size());
-    const Rect arrow{bounds_.right() - 18, bounds_.y, 12, bounds_.h};
-    p.icon(Icon::ChevronUpDown, arrow.centered(12, 12), enabled_ ? theme::glyphOn : theme::glyphDisabled);
-    p.text(chosen ? items_[selected_] : placeholder, {bounds_.x + 8, bounds_.y, bounds_.w - 30, bounds_.h}, TextStyle::Body,
+    const Rect arrow{bounds_.right() - 19, bounds_.y, 12, bounds_.h};
+    p.icon(Icon::ChevronUpDown, arrow.centered(12, 12), enabled_ ? theme::textSecondary : theme::glyphDisabled);
+    p.text(chosen ? items_[selected_] : placeholder, {bounds_.x + 10, bounds_.y, bounds_.w - 32, bounds_.h}, TextStyle::Body,
            !enabled_ ? theme::textDisabled : chosen ? theme::text : theme::textSecondary);
 }
 
@@ -314,13 +394,11 @@ void ProgressBar::setValue(double fraction) {
 }
 
 void ProgressBar::paint(Painter& p) {
-    const Rect bar = bounds_.centered(bounds_.w, std::min(bounds_.h, 8.0f));
-    const float radius = bar.h / 2;
-    p.fillRounded(bar, radius, theme::trough);
-    p.strokeRounded(bar, radius, theme::troughEdge);
-    const Rect done = bar.inset(1, 1);
-    const float w = static_cast<float>(done.w * value_);
-    if (w > 0.5f) p.gradient({done.x, done.y, std::max(w, done.h), done.h}, done.h / 2, rgb(0xD4D4D4), rgb(0x9C9C9C));
+    constexpr float kHeight = 6;
+    const Rect bar = bounds_.centered(bounds_.w, std::min(bounds_.h, kHeight));
+    p.fillRounded(bar, bar.h / 2, theme::track);
+    const float w = static_cast<float>(bar.w * value_);
+    if (w > 0.5f) p.fillRounded({bar.x, bar.y, std::max(w, bar.h), bar.h}, bar.h / 2, theme::accentBar);
 }
 
 }  // namespace ui

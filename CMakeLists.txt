@@ -42,6 +42,12 @@ if(TARGET atom_engine)
   target_compile_definitions(atom_engine PRIVATE ATOM_ENGINE_SHA256="${engine_sha256}")
 endif()
 atom_library(atom_ui ui d2d1 dwrite d3d11 dxgi dcomp dwmapi user32 gdi32 uxtheme imm32 ole32)
+# The font. A static library loses its resources, so every program that draws takes the file itself.
+if(TARGET atom_ui)
+  set(inter_rc ${CMAKE_SOURCE_DIR}/src/ui/inter.rc)
+  set_source_files_properties(${inter_rc} PROPERTIES OBJECT_DEPENDS ${CMAKE_SOURCE_DIR}/assets/fonts/Inter.ttf)
+  target_sources(atom_ui INTERFACE $<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:${inter_rc}>)
+endif()
 
 file(GLOB app_srcs CONFIGURE_DEPENDS src/app/*.cpp)
 if(EXISTS ${CMAKE_SOURCE_DIR}/src/app/main.cpp)

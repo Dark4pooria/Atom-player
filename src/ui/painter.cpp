@@ -1,5 +1,4 @@
-#include <algorithm>
-#include <cmath>
+#include "ui/controls.h"
 #include "ui/internal.h"
 
 namespace ui {
@@ -21,6 +20,11 @@ ID2D1LinearGradientBrush* gradientBrush(Devices& d, Color top, Color bottom) {
     return d.gradients.back().brush.Get();
 }
 
+D2D1_RECT_F snapped(const Painter& p, Rect r) {
+    const auto snap = [s = p.scale()](float v) { return std::floor(v * s + 0.5f) / s; };
+    return {snap(r.x), snap(r.y), snap(r.right()), snap(r.bottom())};
+}
+
 ComPtr<ID2D1StrokeStyle> g_dashes;
 
 ID2D1StrokeStyle* dashedStroke() {
@@ -35,7 +39,10 @@ ID2D1StrokeStyle* dashedStroke() {
 
 }  // namespace
 
-void releaseDashes() { g_dashes.Reset(); }
+void releaseDashes() {
+    g_dashes.Reset();
+    releaseGlows();
+}
 
 ID2D1Brush* Canvas::solid(Color c) {
     devices_.brush->SetColor(toD2D(c));
@@ -123,6 +130,64 @@ void drawShadow(Painter& p, Rect box, float radius, float blur, float opacity) {
         p.fillRounded(ring, radius + grow, {0, 0, 0, 1 - (1 - target) / (1 - covered)});
         covered = target;
     }
+}
+
+void drawAccentShadow(Painter& p, Rect box, float radius) {
+    // As a shadow of 0 5px 14px -4px in CSS: 4 smaller, 5 lower, and a fall-off with a deviation of half the 14.
+    constexpr float smaller = 4, lower = 5, deviation = 7, reach = 2 * deviation;
+    static_assert(reach - smaller + lower <= shadowReach);
+    const Rect source = Rect{box.x, box.y + lower, box.w, box.h}.inset(smaller, smaller);
+    const float height = std::min(source.w, source.h) / 2;                 // small boxes throw a weaker shadow
+    const float strength = theme::accentShadow.a * std::erf(height / (deviation * std::numbers::sqrt2_v<float>));
+    const float step = 1 / p.scale();
+    float covered = 0;
+    for (float away = reach; away > -std::min(reach, height); away -= step) {
+        const float target = strength * std::erfc(away / (deviation * std::numbers::sqrt2_v<float>)) / 2;
+        p.fillRounded(source.inset(-away, -away), std::max(0.0f, std::min(radius - smaller, height) + away),
+                      withAlpha(theme::accentShadow, 1 - (1 - target) / (1 - covered)));
+        covered = target;
+    }
+}
+
+void fillTopLight(Painter& p, Rect r, float radius, Color c) {
+    // What the shape covers and the same shape one pixel lower does not.
+    const float w = hairline(p);
+    const D2D1_RECT_F box = snapped(p, r);
+    ComPtr<ID2D1RoundedRectangleGeometry> shape, lowered;
+    ComPtr<ID2D1PathGeometry> light;
+    ComPtr<ID2D1GeometrySink> sink;
+    ComPtr<ID2D1SolidColorBrush> brush;
+    if (FAILED(direct2d()->CreateRoundedRectangleGeometry({box, radius, radius}, &shape)) ||
+        FAILED(direct2d()->CreateRoundedRectangleGeometry({{box.left, box.top + w, box.right, box.bottom + w}, radius, radius}, &lowered)) ||
+        FAILED(direct2d()->CreatePathGeometry(&light)) || FAILED(light->Open(&sink)) ||
+        FAILED(shape->CombineWithGeometry(lowered.Get(), D2D1_COMBINE_MODE_EXCLUDE, nullptr, 0.05f, sink.Get())) || FAILED(sink->Close()) ||
+        FAILED(p.raw()->CreateSolidColorBrush(toD2D(c), &brush)))
+        return;
+    p.raw()->FillGeometry(light.Get(), brush.Get());
+}
+
+void punchHole(Painter& p, Rect r, float radius) {
+    ComPtr<ID2D1SolidColorBrush> nothing;
+    if (FAILED(p.raw()->CreateSolidColorBrush({0, 0, 0, 0}, &nothing))) return;
+    const D2D1_PRIMITIVE_BLEND before = p.raw()->GetPrimitiveBlend();
+    p.raw()->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
+    p.raw()->FillRoundedRectangle({snapped(p, r), radius, radius}, nothing.Get());
+    p.raw()->SetPrimitiveBlend(before);
+}
+
+void drawAppTile(Painter& p, Rect r) {
+    constexpr float kRadius = 8, kIcon = 14, kAcross = 0.5f, kDown = 0.8660254f;     // 150 degrees, clockwise from upwards
+    Devices* d = devices();
+    ID2D1LinearGradientBrush* brush = d ? gradientBrush(*d, theme::appTileTop, theme::appTileBottom) : nullptr;
+    if (!brush) return;
+    const Point c{r.x + r.w / 2, r.y + r.h / 2};
+    const float half = (r.w * kAcross + r.h * kDown) / 2, radius = kRadius * r.w / 26;
+    brush->SetStartPoint({c.x - kAcross * half, c.y - kDown * half});
+    brush->SetEndPoint({c.x + kAcross * half, c.y + kDown * half});
+    p.raw()->FillRoundedRectangle({snapped(p, r), radius, radius}, brush);
+    fillTopLight(p, r, radius, theme::appTileEdge);
+    const float icon = kIcon * r.w / 26;
+    p.icon(Icon::Play, r.centered(icon, icon), theme::glyph);
 }
 
 }  // namespace ui

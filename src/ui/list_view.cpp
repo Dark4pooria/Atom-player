@@ -3,7 +3,7 @@
 namespace ui {
 namespace {
 
-constexpr float kRow = theme::rowHeight, kBar = 7, kBarZone = 14, kMinThumb = 28, kDragStart = 4, kEdge = 26;
+constexpr float kRow = theme::row, kBar = 7, kBarZone = 14, kMinThumb = 28, kDragStart = 4, kEdge = 26;
 constexpr int kBarMs = 900, kAutoScrollMs = 15;
 
 double nowMs() {
@@ -126,7 +126,7 @@ struct ListView::Impl {
         if (maxScroll() <= 0 || (!barVisible && !hot)) return;
         Rect t = thumb();
         if (!hot) t = {t.x + 2, t.y, t.w - 2, t.h};
-        p.fillRounded(t, t.w / 2, white(press == Press::Thumb ? 0.55f : hot ? 0.45f : 0.3f));
+        p.fillRounded(t, t.w / 2, press == Press::Thumb ? theme::scrollThumbDown : hot ? theme::scrollThumbHover : theme::scrollThumb);
     }
 };
 
@@ -163,6 +163,10 @@ std::vector<size_t> ListView::selection() const {
 
 void ListView::scrollTo(size_t row) { if (row < impl_->count) impl_->reveal(row); }
 
+Rect ListView::rowBounds(size_t row) const {
+    return {bounds_.x + theme::rowInset, static_cast<float>(bounds_.y + static_cast<double>(row) * kRow - impl_->scroll), bounds_.w - 2 * theme::rowInset, kRow};
+}
+
 std::optional<size_t> ListView::dropIndexAt(Point p) const {
     return bounds_.contains(p) ? std::optional(impl_->boundaryAt(p.y)) : std::nullopt;
 }
@@ -184,21 +188,24 @@ void ListView::paint(Painter& p) {
     const auto snap = [&p](double v) { return static_cast<float>(std::floor(v * p.scale() + 0.5) / p.scale()); };
     const std::optional<size_t> hover = d.pointer && d.press == Impl::Press::None && !d.overBar(*d.pointer) ? d.rowAt(*d.pointer) : std::nullopt;
     p.pushClip(bounds_);
-    p.fill(bounds_, theme::list);
+    p.fill(bounds_, theme::sheet);
     size_t row = static_cast<size_t>(d.scroll / kRow);
-    for (float y = bounds_.y + snap(static_cast<double>(row) * kRow - d.scroll); y < bounds_.bottom(); y += kRow, ++row) {
-        const Rect line{bounds_.x, y, bounds_.w, kRow};
-        const bool exists = row < d.count, selected = exists && d.selected[row], hovered = exists && hover == row;
-        if (selected) p.fill(line, windowActive ? theme::selection : theme::selectionInactive);
-        else if (hovered) p.fill(line, theme::rowHover);
-        else if (row % 2) p.fill(line, theme::listAlt);                                      // stripes go on below the last row
-        if (exists) model->paintRow(p, row, line, selected, hovered);
+    for (float y = bounds_.y + snap(static_cast<double>(row) * kRow - d.scroll); y < bounds_.bottom() && row < d.count; y += kRow, ++row) {
+        const Rect body{bounds_.x + theme::rowInset, y, bounds_.w - 2 * theme::rowInset, kRow};
+        const bool selected = d.selected[row], hovered = hover == row;
+        if (selected) {
+            p.fillRounded(body, theme::rowRadius, windowActive ? theme::rowOn : theme::rowOnInactive);
+            if (windowActive) p.strokeRounded(body, theme::rowRadius, theme::rowOnEdge);
+        } else if (hovered) {
+            p.fillRounded(body, theme::rowRadius, theme::rowHover);
+        }
+        model->paintRow(p, row, body, selected, hovered);
     }
     if (d.drop) {
         const float y = bounds_.y + snap(static_cast<double>(*d.drop) * kRow - d.scroll);
         const float at = std::clamp(y, bounds_.y + 4, bounds_.bottom() - 4);
-        p.fillRounded({bounds_.x + 8, at - 1, bounds_.w - 12, 2}, 1, theme::dropActive);
-        p.circle({bounds_.x + 6, at}, 3, theme::dropActive);
+        p.fillRounded({bounds_.x + theme::rowInset + 2, at - 1, bounds_.w - 2 * theme::rowInset - 2, 2}, 1, theme::drop);
+        p.circle({bounds_.x + theme::rowInset, at}, 3, theme::drop);
     }
     d.paintBar(p);
     p.popClip();

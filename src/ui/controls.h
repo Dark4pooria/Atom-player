@@ -1,19 +1,22 @@
-// Drawing shared by the controls.
+// Shared by the controls.
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include "ui/widgets.h"
 
 namespace ui {
 
-constexpr Color white(float alpha) { return {1, 1, 1, alpha}; }
-constexpr Color black(float alpha) { return {0, 0, 0, alpha}; }
+using theme::black, theme::white;
 
 inline float hairline(const Painter& p) { return std::max(1.0f, std::floor(p.scale() + 0.01f)) / p.scale(); }
 
-// Raised grey body: dark rim, vertical gradient, light hairline along the top edge.
-void paintRaised(Painter&, Rect, float radius, Color top, Color bottom);
-// White round knob with a soft rim.
+inline constexpr float kKnobRadius = 6, kTrackHeight = 4;
+
 void paintKnob(Painter&, Point center, float radius, bool enabled);
+void paintAccent(Painter&, Rect, float radius, bool hovered, bool down);        // the blue body with its shadow and light edge
+
+void releaseGlows();
+void useSystemFontOnly(bool);                     // tests only: as if Inter were missing
 
 }  // namespace ui

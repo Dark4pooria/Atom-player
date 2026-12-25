@@ -3,7 +3,7 @@
 namespace ui {
 namespace {
 
-constexpr float kKnob = 5, kTrack = 4, kVerticalKnob = 6, kVerticalTrack = 6;
+constexpr float kVerticalKnob = 5;               // equalizer bands stand close together
 constexpr double kSnap = 0.015;                  // of the whole range
 
 }  // namespace
@@ -18,10 +18,10 @@ void Slider::setValue(double v) {
     invalidate();
 }
 
-Point Slider::knobCenter() const {
-    const double f = (value_ - min_) / (max_ - min_);
+Point Slider::pointAt(double v) const {
+    const double f = (v - min_) / (max_ - min_);
     if (vertical_) return {bounds_.x + bounds_.w / 2, static_cast<float>(bounds_.bottom() - kVerticalKnob - f * (bounds_.h - 2 * kVerticalKnob))};
-    return {static_cast<float>(bounds_.x + kKnob + f * (bounds_.w - 2 * kKnob)), bounds_.y + bounds_.h / 2};
+    return {static_cast<float>(bounds_.x + kKnobRadius + f * (bounds_.w - 2 * kKnobRadius)), bounds_.y + bounds_.h / 2};
 }
 
 void Slider::change(double v) {
@@ -34,45 +34,41 @@ void Slider::change(double v) {
 
 void Slider::setFrom(Point p) {
     const double f = vertical_ ? (bounds_.bottom() - kVerticalKnob - p.y) / (bounds_.h - 2 * kVerticalKnob)
-                               : (p.x - bounds_.x - kKnob) / (bounds_.w - 2 * kKnob);
+                               : (p.x - bounds_.x - kKnobRadius) / (bounds_.w - 2 * kKnobRadius);
     const double v = min_ + std::clamp(f, 0.0, 1.0) * (max_ - min_);
     change(notch && std::abs(v - *notch) <= kSnap * (max_ - min_) ? *notch : v);
 }
 
 void Slider::paint(Painter& p) {
-    const Point knob = knobCenter();
-    const auto along = [&](double v) {
-        const double f = (v - min_) / (max_ - min_);
-        return static_cast<float>(vertical_ ? bounds_.bottom() - kVerticalKnob - f * (bounds_.h - 2 * kVerticalKnob)
-                                            : bounds_.x + kKnob + f * (bounds_.w - 2 * kKnob));
-    };
-    const Color edge = enabled_ ? theme::tabEdge : rgb(0x4E4E50), done = enabled_ ? rgb(0x9A9A9C) : rgb(0x4E4E50);
+    const Point knob = pointAt(value_);
+    const bool active = enabled_ && (hovered() || dragging_);
+    const Color track = onGlass ? theme::trackOnGlass : theme::track;
+    const Color fill = !enabled_ ? theme::glyphDisabled : !quiet ? theme::accentBar : onGlass ? theme::volumeFillOnGlass : theme::volumeFill;
+    constexpr float radius = kTrackHeight / 2;
     if (vertical_) {
-        const Rect track = bounds_.centered(kVerticalTrack, bounds_.h);
-        p.fillRounded(track, kVerticalTrack / 2, rgb(0x2A2A2C));
-        const float from = notch ? along(*notch) : track.bottom() - 1;                // an equalizer band fills from 0 dB
-        p.fill({track.x + 1, std::min(from, knob.y), track.w - 2, std::abs(from - knob.y)}, done);
-        p.strokeRounded(track, kVerticalTrack / 2, edge);
+        const Rect whole = bounds_.centered(kTrackHeight, bounds_.h);
+        p.fillRounded(whole, radius, track);
+        p.fillRounded({whole.x, knob.y, whole.w, whole.bottom() - knob.y}, radius, fill);
         if (notch)
-            for (const float side : {-9.0f, 6.0f})
-                p.line({knob.x + side, along(*notch)}, {knob.x + side + 3, along(*notch)}, theme::glyphDisabled);
-        paintKnob(p, knob, kVerticalKnob - (hovered() || dragging_ ? 0.0f : 0.5f), enabled_);
+            for (const float side : {-10.0f, 7.0f})
+                p.line({knob.x + side, pointAt(*notch).y}, {knob.x + side + 3, pointAt(*notch).y}, theme::glyphDisabled);
+        paintKnob(p, knob, kVerticalKnob + (active ? 0.5f : 0.0f), enabled_);
         return;
     }
-    const Rect track{bounds_.x + 1, bounds_.y + (bounds_.h - kTrack) / 2, bounds_.w - 2, kTrack};
-    p.fillRounded(track, kTrack / 2, theme::trough);
-    p.strokeRounded(track, kTrack / 2, rgb(0x474747));
-    p.fillRounded({track.x, track.y, knob.x - track.x, track.h}, kTrack / 2, done);
-    if (notch) p.line({along(*notch), track.bottom() + 2}, {along(*notch), track.bottom() + 5}, theme::glyphDisabled);
-    paintKnob(p, knob, kKnob, enabled_);
+    const Rect whole = bounds_.centered(bounds_.w, kTrackHeight);
+    p.fillRounded(whole, radius, track);
+    const auto done = static_cast<float>((value_ - min_) / (max_ - min_) * whole.w);           // the knob covers the small difference
+    if (done > 0.5f) p.fillRounded({whole.x, whole.y, std::max(done, whole.h), whole.h}, radius, fill);
+    if (notch) p.line({pointAt(*notch).x, whole.bottom() + 3}, {pointAt(*notch).x, whole.bottom() + 6}, theme::textQuiet);
+    if (!quiet || active) paintKnob(p, knob, kKnobRadius, enabled_);
 }
 
 std::wstring Slider::tooltipAt(Point) const { return dragging_ && valueText ? valueText(value_) : tooltip_; }
 
 std::optional<Point> Slider::bubbleAt(Point) const {
     if (!dragging_) return std::nullopt;
-    const Point knob = knobCenter();
-    return Point{knob.x, knob.y - kVerticalKnob - 4};
+    const Point knob = pointAt(value_);
+    return Point{knob.x, knob.y - kKnobRadius - 4};
 }
 
 bool Slider::onMouseDown(const MouseEvent& e) {
@@ -104,5 +100,11 @@ void Slider::onMouseLeave() {
     invalidate();
 }
 void Slider::onCaptureLost() { if (std::exchange(dragging_, false)) invalidate(); }
+
+void Slider::setEnabled(bool enabled) {
+    if (enabled == enabled_) return;
+    onCaptureLost();                              // while disabled the release never arrives
+    Widget::setEnabled(enabled);
+}
 
 }  // namespace ui

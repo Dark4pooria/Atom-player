@@ -22,9 +22,13 @@ struct Rect {
 enum class Icon { Previous, Play, Pause, Next, Stop, List, Repeat, RepeatOne, VolumeMute, VolumeLow, VolumeHigh,
                   Sliders, FullscreenEnter, FullscreenExit, RotateLeft, RotateRight, MirrorHorizontal, MirrorVertical,
                   Close, Minus, Plus, Search, ChevronRight, ChevronUpDown, Check, Bullet, ArrowDown, ArrowLeft,
-                  PlaylistFile, Film, Music, Download, Folder, Trash, Warning };
+                  PlaylistFile, Film, Music, Download, Folder, Trash, Warning,
+                  Back10, Forward10, Menu, Subtitles, Maximize, Restore, Enlarge };
+inline constexpr int kIconCount = static_cast<int>(Icon::Enlarge) + 1;
 
-enum class TextStyle { Body /*12*/, BodyStrong, Small /*11*/, Heading /*11 semibold*/, Title /*12 semibold*/, Time /*11.5 tabular digits*/, Large /*17*/, Display /*22*/ };
+// Size and weight (400 to 600). The digits of the two times have one width.
+enum class TextStyle { Body /*12, 400*/, Medium /*12, 500*/, BodyStrong /*12, 600*/, Small /*11, 400*/, SmallMedium /*11, 500*/, Heading /*11, 600*/,
+                       Title /*12, 600*/, Name /*13, 600*/, Page /*15, 600*/, Time /*12, 500*/, TimeSmall /*11, 400*/, Large /*17, 600*/, Display /*22, 600*/ };
 enum class Align { Left, Center, Right };
 
 class Painter {
@@ -50,10 +54,19 @@ float measureText(std::wstring_view, TextStyle);                       // width 
 
 // Soft shadow under a floating box (HUD, panels, menus). Needs `blur` of free space around it and a quarter more below.
 void drawShadow(Painter&, Rect box, float radius, float blur = 16, float opacity = 0.5f);
+// Blue light under what is accent, drawn before it. Reaches at most `shadowReach` beyond the box.
+inline constexpr float shadowReach = 16;
+void drawAccentShadow(Painter&, Rect box, float radius);
+void fillTopLight(Painter&, Rect box, float radius, Color);            // a line of light along the upper edge, round corners included
+
+void drawGlows(Painter&, Size window);                                 // red, blue and brown behind the sidebar; theme::window comes first
+void punchHole(Painter&, Rect, float radius);                          // makes our pixels transparent: what lies behind the window's own shows
+void drawAppTile(Painter&, Rect);                                      // the program's sign, 26 as a rule
 
 // Creates the shared D3D11, Direct2D, DirectWrite and DirectComposition devices. Safe to call again.
 // Draws in software (WARP), on the graphics card where that fails. Windows rebuild themselves after device loss.
 bool initGraphics();
+void prepareFonts();                              // optional, before initGraphics(): reads the font on a second thread meanwhile
 void shutdownGraphics();
 
 }  // namespace ui

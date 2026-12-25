@@ -1,7 +1,5 @@
 // Behaviour of the library view, driven by real window messages on a window that is never shown.
 
-constexpr float kFirstRow = 24 + 20;                 // header and column headings
-ui::Point row(int i, float x = 400) { return {x, kFirstRow + 24 * i + 12}; }
 constexpr ui::Point kPlaylistEntry{60, 40}, kVideosEntry{60, 92}, kMusicEntry{60, 116};
 
 struct Library : Preview {
@@ -202,7 +200,7 @@ TEST(folders_are_entered_and_left) {
     CHECK(!lib.key(VK_BACK));                        // at the top
     lib.click(kPlaylistEntry);
     lib.settle();
-    CHECK_EQ(lib.library->dropIndex({400, kFirstRow + 24 + 2}), size_t{1});
+    CHECK_EQ(lib.library->dropIndex({400, kFirstRow + kRow + 2}), size_t{1});
 }
 
 TEST(a_folder_opened_twice_while_it_is_read) {
@@ -257,8 +255,8 @@ TEST(context_menu) {
 TEST(dropped_files_find_their_place) {
     Library lib;
     CHECK_EQ(lib.library->dropIndex({400, kFirstRow + 2}), size_t{0});
-    CHECK_EQ(lib.library->dropIndex({400, kFirstRow + 24 * 2 + 1}), size_t{2});
-    CHECK_EQ(lib.library->dropIndex({400, kFirstRow + 24 * 2 + 20}), size_t{3});
+    CHECK_EQ(lib.library->dropIndex({400, kFirstRow + kRow * 2 + 1}), size_t{2});
+    CHECK_EQ(lib.library->dropIndex({400, kFirstRow + kRow * 3 - 4}), size_t{3});
     CHECK_EQ(lib.library->dropIndex({400, 500}), size_t{5});
     CHECK_EQ(lib.library->dropIndex({100, 300}), size_t{5});      // over the sidebar: to the end
     lib.library->focusSearch();
