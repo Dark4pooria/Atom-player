@@ -1,4 +1,4 @@
-// Dark popup menus with submenus, check marks and shortcuts.
+// Popup menus on glass, with submenus, check marks and shortcuts.
 #pragma once
 #include "ui/window.h"
 

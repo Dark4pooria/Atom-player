@@ -15,8 +15,8 @@ namespace {
 
 using namespace ui;
 
-constexpr Size kContent{360, 304};
-constexpr float kIcon = 72, kIconTop = 22;
+constexpr Size kContent{360, 306};
+constexpr float kIcon = 72, kIconTop = 6, kButton = 28;
 
 // The program's icon in exactly the size it has on this monitor.
 void drawProgramIcon(Painter& p, Rect box) {
@@ -55,15 +55,16 @@ bool AboutPanel::createFor(HWND owner, std::function<void(Cmd)> onCommand) {
         y += height + gap;
     };
     const std::string engine = engineVersion();
-    line(L"Atom Player", TextStyle::Display, theme::glyphOn, 30);
+    line(L"Atom Player", TextStyle::Display, theme::text, 30);
     line(L"Version " + fromUtf8(toString(appVersion())), TextStyle::Body, theme::textSecondary, 18, 12);
     line(L"Plays media with libmpv and FFmpeg. Both are free software under the GNU Lesser General Public License; "
-         L"the licences are in the program folder.", TextStyle::Small, theme::textSecondary, 46, 4);
+         L"the licences are in the program folder.", TextStyle::Small, theme::textSecondary, 46, 6);
+    line(L"The font is Inter, under the SIL Open Font License 1.1.", TextStyle::Small, theme::textSecondary, 16, 6);
     if (!engine.empty()) line(L"Engine " + fromUtf8(engine), TextStyle::Small, theme::textSecondary, 16);
 
     auto* page = root().emplace<PushButton>(L"Project page");
     const float width = page->preferredWidth();
-    page->setBounds({c.x + std::floor((c.w - width) / 2), c.bottom() - 22 - 18, width, 22});
+    page->setBounds({c.x + std::floor((c.w - width) / 2), c.bottom() - kButton - 18, width, kButton});
     page->onClick = [onCommand = std::move(onCommand)] { onCommand(Cmd::OpenWebsite); };
     return true;
 }

@@ -15,10 +15,11 @@ void EffectsPage::layout() {
     for (const auto& [widget, r] : places_) widget->setBounds({bounds_.x + r.x, bounds_.y + r.y, r.w, r.h});
 }
 
-Label* EffectsPage::caption(std::wstring text, float y) { return put<Label>({20, y, 84, ValueSlider::kHeight}, std::move(text)); }
+Label* EffectsPage::caption(std::wstring text, float y) { return put<Label>({kPageLeft, y, kControls - kPageLeft, kLine}, std::move(text)); }
 
-PushButton* EffectsPage::resetButton(std::function<void()> reset) {
-    auto* button = put<PushButton>({310, 234, 74, 22}, L"Reset");
+PushButton* EffectsPage::resetButton(float y, std::function<void()> reset) {
+    constexpr float kWidth = 68;
+    auto* button = put<PushButton>({kPageRight - kWidth, y, kWidth, kLine}, L"Reset");
     button->onClick = std::move(reset);
     return button;
 }
@@ -32,6 +33,7 @@ void EffectsPage::enable(std::initializer_list<Widget*> widgets, bool on) {
 ValueSlider::ValueSlider(std::wstring name, Range range, std::wstring (*text)(double))
     : name_(emplace<Label>(std::move(name))), slider_(emplace<Slider>(range.min, range.max, range.normal, range.step)),
       value_(emplace<Label>(text(range.normal), TextStyle::Time, theme::textSecondary, Align::Right)), text_(text) {
+    slider_->onGlass = true;
     if (range.normal > range.min) slider_->notch = range.normal;
     slider_->onChange = [this](double v) {
         value_->setText(text_(v));
@@ -50,7 +52,7 @@ void ValueSlider::setEnabled(bool on) {
 }
 
 void ValueSlider::layout() {
-    constexpr float kName = 84, kValue = 48;
+    constexpr float kName = kControls - kPageLeft, kValue = 48;
     name_->setBounds({bounds_.x, bounds_.y, kName, bounds_.h});
     slider_->setBounds({bounds_.x + kName, bounds_.y, bounds_.w - kName - kValue, bounds_.h});
     value_->setBounds({bounds_.right() - kValue, bounds_.y, kValue, bounds_.h});
@@ -63,7 +65,7 @@ EffectsTabs::EffectsTabs(std::vector<std::wstring> names, std::vector<std::uniqu
         pages_.push_back(page.get());
         adopt(std::move(page));
     }
-    tabs_ = emplace<Tabs>(std::move(names));     // last: the pages lie below it
+    tabs_ = emplace<Segments>(std::move(names));     // last: the pages lie below it
     tabs_->onSelect = [this](int page) { show(page); };
     show(0);
 }
@@ -77,9 +79,8 @@ void EffectsTabs::refresh(uint32_t changes) {
 }
 
 void EffectsTabs::layout() {
-    const float w = tabs_->preferredWidth();
     for (EffectsPage* page : pages_) page->setBounds(bounds_);
-    tabs_->setBounds({bounds_.x + std::floor((bounds_.w - w) / 2), bounds_.y + 12, w, 22});
+    tabs_->setBounds({bounds_.x + kPageLeft, bounds_.y + 2, kPageRight - kPageLeft, Segments::kHeight});
 }
 
 }  // namespace atom

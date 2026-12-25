@@ -1,4 +1,4 @@
-// "About Atom Player": icon, version, engine and licences.
+// "About Atom Player": icon, version, engine, font and licences.
 #pragma once
 #include "app/commands.h"
 #include "ui/panel.h"

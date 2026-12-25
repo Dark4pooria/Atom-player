@@ -16,20 +16,21 @@ std::wstring timingText(double seconds) {
 class SubtitlePage : public EffectsPage {
 public:
     SubtitlePage(App& app, CommandHost& host) : app_(app) {
-        trackName_ = caption(L"Track", 58);
-        track_ = put<Dropdown>({104, 58, 280, 22});
+        constexpr float kTrack = EffectsTabs::kPageTop, kAdd = kTrack + 38, kTiming = kAdd + 38, kSize = kTiming + 38, kStep = 28, kValue = 72;
+        trackName_ = caption(L"Track", kTrack);
+        track_ = put<Dropdown>({kControls, kTrack, kPageRight - kControls, kLine});
         track_->onSelect = [this](int i) { if (i < static_cast<int>(ids_.size())) app_.selectTrack(TrackType::Subtitle, ids_[i]); };
-        add_ = put<PushButton>({104, 92, 130, 22}, L"Add subtitle file\u2026");
+        add_ = put<PushButton>({kControls, kAdd, 2 * kStep + kValue + 20, kLine}, L"Add subtitle file\u2026");
         add_->onClick = [this, &host] { runCommand(Cmd::AddSubtitle, app_, host); };
 
-        timingName_ = caption(L"Timing", 130);
-        earlier_ = step({104, 130, 28, 22}, Icon::Minus, L"50 ms earlier", -kTimingStep);
-        timing_ = put<Label>({132, 130, 72, 22}, L"", TextStyle::Time, theme::text, Align::Center);
-        later_ = step({204, 130, 28, 22}, Icon::Plus, L"50 ms later", kTimingStep);
+        timingName_ = caption(L"Timing", kTiming);
+        earlier_ = step({kControls, kTiming, kStep, kLine}, Icon::Minus, L"50 ms earlier", -kTimingStep);
+        timing_ = put<Label>({kControls + kStep, kTiming, kValue, kLine}, L"", TextStyle::Time, theme::text, Align::Center);
+        later_ = step({kControls + kStep + kValue, kTiming, kStep, kLine}, Icon::Plus, L"50 ms later", kTimingStep);
 
-        size_ = put<ValueSlider>(ValueSlider::place(164), L"Size", ValueSlider::Range{50, 250, 100, 5}, percentText);
+        size_ = put<ValueSlider>(ValueSlider::place(kSize + (kLine - ValueSlider::kHeight) / 2), L"Size", ValueSlider::Range{50, 250, 100, 5}, percentText);
         size_->onChange = [this](double v) { change([v](VideoEffects& e) { e.subtitleScale = std::round(v) / 100; }); };
-        resetButton([this] { change([](VideoEffects& e) { e.subtitleDelay = 0; e.subtitleScale = 1; }); });
+        resetButton(EffectsTabs::kResetTop, [this] { change([](VideoEffects& e) { e.subtitleDelay = 0; e.subtitleScale = 1; }); });
     }
 
     void refresh(uint32_t changes) override {

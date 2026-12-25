@@ -22,31 +22,32 @@ enum : int { kLeft = 1, kRight, kHalf, kMirrorH, kMirrorV };
 class GeometryPage : public EffectsPage {
 public:
     explicit GeometryPage(App& app) : app_(app) {
-        captions_[0] = caption(L"Rotate", 54);
-        turn_ = put<ButtonGroup>({104, 54, 96, 22});
+        constexpr float kTop = EffectsTabs::kPageTop, kLast = EffectsTabs::kResetTop;
+        captions_[0] = caption(L"Rotate", kTop);
+        turn_ = put<ButtonGroup>({kControls, kTop, 100, kLine});
         turn_->setItems({{.id = kLeft, .icon = Icon::RotateLeft, .tooltip = L"Rotate left", .width = 30}, {.id = kRight, .icon = Icon::RotateRight, .tooltip = L"Rotate right", .width = 30},
-                         {.id = kHalf, .text = L"180\u00B0", .tooltip = L"Turn upside down", .width = 36}});
+                         {.id = kHalf, .text = L"180\u00B0", .tooltip = L"Turn upside down", .width = 40}});
         turn_->onClick = [this](int id) { app_.rotateBy(id == kLeft ? -90 : id == kRight ? 90 : 180); };
-        angle_ = put<Label>({208, 54, 40, 22}, L"", TextStyle::Time, theme::textSecondary);
-        captions_[1] = put<Label>({256, 54, 62, 22}, L"Mirror", TextStyle::Body, theme::text, Align::Right);
-        mirror_ = put<ButtonGroup>({324, 54, 60, 22});
+        angle_ = put<Label>({kControls + 110, kTop, 40, kLine}, L"", TextStyle::Time, theme::textSecondary);
+        captions_[1] = put<Label>({kPageRight - 130, kTop, 60, kLine}, L"Mirror", TextStyle::Body, theme::text, Align::Right);
+        mirror_ = put<ButtonGroup>({kPageRight - 60, kTop, 60, kLine});
         mirror_->setItems({{.id = kMirrorH, .icon = Icon::MirrorHorizontal, .tooltip = L"Mirror horizontally", .width = 30},
                            {.id = kMirrorV, .icon = Icon::MirrorVertical, .tooltip = L"Mirror vertically", .width = 30}});
         mirror_->onClick = [this](int id) {
             change([id](VideoEffects& e) { bool& side = id == kMirrorH ? e.mirrorH : e.mirrorV; side = !side; });
         };
-        float y = 86;
-        for (size_t i = 0; i < kSides.size(); ++i, y += 25) {
+        float y = kTop + 41;
+        for (size_t i = 0; i < kSides.size(); ++i, y += 33) {
             crop_[i] = put<ValueSlider>(ValueSlider::place(y), kSides[i].name, ValueSlider::Range{0, kMostCrop, 0, 1}, percentText);
             crop_[i]->onChange = [this, i](double v) { change([&](VideoEffects& e) { e.crop.*kSides[i].value = std::round(v) / 100; }); };
         }
-        captions_[2] = caption(L"Aspect ratio", 196);
-        aspect_ = put<Dropdown>({104, 196, 162, 22});
+        captions_[2] = caption(L"Aspect ratio", kLast);
+        aspect_ = put<Dropdown>({kControls, kLast, 162, kLine});
         std::vector<std::wstring> names;
         for (const Aspect& a : kAspects) names.push_back(a.name);
         aspect_->setItems(std::move(names), 0);
         aspect_->onSelect = [this](int i) { change([i](VideoEffects& e) { e.aspect = kAspects[i].value; }); };
-        reset_ = resetButton([this] { app_.resetGeometry(); });
+        reset_ = resetButton(kLast, [this] { app_.resetGeometry(); });
     }
 
     void refresh(uint32_t changes) override {

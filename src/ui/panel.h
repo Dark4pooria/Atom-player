@@ -1,4 +1,4 @@
-// Floating dark panel: title strip with a round x at the left, draggable, rounded corners, soft shadow, fades in.
+// Floating panel on glass: title line with a close button at the right, draggable by it, fades in.
 #pragma once
 #include "ui/window.h"
 
