@@ -332,6 +332,26 @@ std::vector<Covered> covered(const ui::Widget& root) {
     return found;
 }
 
+TEST(a_notice_stands_in_the_middle_of_its_space) {
+    Panels p;
+    EnableWindow(p.notice.hwnd(), FALSE);                                           // shows without taking the focus
+    const auto middleOf = [&](const wchar_t* text, int lines) {
+        p.notice.say(text);
+        const ui::Label* label = named<ui::Label>(p.notice.root(), text);
+        const float height = lines * 12 * 1.35f, y = label->bounds().y;
+        CHECK_EQ(label->wrap, lines > 1);
+        if (lines > 1) CHECK_EQ(linesOf(text, label->style, label->bounds().w), lines);
+        CHECK(label->bounds().h >= height);
+        p.notice.hide();
+        return lines > 1 ? y + height / 2 : middle(label->bounds()).y;
+    };
+    const float one = middleOf(L"Atom Player 2.0.0 is up to date.", 1);
+    CHECK_NEAR(middleOf(L"The video engine file was changed or is damaged. Please reinstall Atom Player.", 2), one, 1);
+    CHECK_NEAR(middleOf(L"The video engine file cannot be read. Another program may be using it. Please start Atom Player again.", 2), one, 1);
+    CHECK_NEAR(middleOf(L"This copy of Atom Player is not installed, so it cannot update itself. New versions are at github.com/example-name/Atom-player/releases.", 3), one, 1);
+    CHECK_NEAR(middleOf(L"Atom Player 2.0.0 is up to date.", 1), one, 0);
+}
+
 TEST(no_label_is_cut) {
     for (const float scale : {1.0f, 1.25f, 1.5f, 2.0f, 3.0f}) {
         ui::forceScale(scale);
