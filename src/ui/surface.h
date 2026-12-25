@@ -1,4 +1,4 @@
-// The pixels of one window: a flip-model swap chain shown by DirectComposition, behind the window's children.
+// Pixels of our own: a flip-model swap chain for a rectangle of a window, drawn with Direct2D. The stage puts it on the screen.
 #pragma once
 #include "ui/internal.h"
 
@@ -6,26 +6,26 @@ namespace ui {
 
 class Surface {
 public:
-    void attach(HWND hwnd, bool transparent) { hwnd_ = hwnd; transparent_ = transparent; }
-    // Repaints `dirty` (px) and shows it. `roomy` over-allocates, so that live resizing rarely reallocates.
-    HRESULT draw(SIZE client, bool roomy, float scale, RECT dirty, UINT vsyncs, const std::function<void(Painter&, Rect area)>& paint);
-    bool exactFor(SIZE client) const { return size_.cx == client.cx && size_.cy == client.cy; }
-    void fade(float opacity, int ms);
+    Surface() = default;
+    ~Surface() { releaseBuffers(); }
+    Surface(const Surface&) = delete;
+    Surface& operator=(const Surface&) = delete;
+    void setTransparent(bool on) { transparent_ = on; }
+    // Repaints `dirty` and presents it. `area` is what the pixels cover; both in px of the window. `roomy` over-allocates, so that
+    // live resizing rarely reallocates.
+    HRESULT draw(RECT area, bool roomy, float scale, RECT dirty, UINT vsyncs, const std::function<void(Painter&, Rect clip)>& paint);
+    bool exactFor(RECT area) const { return size_.cx == area.right - area.left && size_.cy == area.bottom - area.top; }
+    IDXGISwapChain1* chain() const { return fresh_ ? nullptr : chain_.Get(); }   // null until something was presented
     void releaseBuffers();                        // while hidden
-    void release();
 private:
-    HRESULT prepare(SIZE client, bool roomy);
-    bool ensureTarget();
+    HRESULT prepare(SIZE wanted, bool roomy);
     HRESULT createChain(SIZE);
-    float opacityNow() const;
 
-    HWND hwnd_ = nullptr; bool transparent_ = false;
-    ComPtr<IDCompositionTarget> target_; ComPtr<IDCompositionVisual2> visual_;
+    bool transparent_ = false;
     ComPtr<IDXGISwapChain1> chain_; ComPtr<ID2D1Bitmap1> bitmap_;
     SIZE size_{}; unsigned generation_ = 0;
-    bool fresh_ = true, shown_ = false;           // nothing presented yet; chain is the visual's content
+    bool fresh_ = true;                           // nothing presented yet
     RECT previous_{};                             // the other buffer misses this part
-    struct { float from = 1, to = 1; ULONGLONG start = 0; int ms = 0; } fade_;
 };
 
 }  // namespace ui

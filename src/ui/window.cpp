@@ -51,6 +51,8 @@ float monitorScale(POINT at) {
     return x / 96.0f;
 }
 
+const std::vector<Window*>& allWindows() { return g_windows; }
+
 void repaintAllWindows() {
     for (Window* w : g_windows) w->invalidate();
 }
@@ -63,19 +65,36 @@ SIZE Window::Impl::clientPx() const {
     return {r.right, r.bottom};
 }
 
-void Window::Impl::invalidate(Rect r) {
+RECT Window::Impl::toPx(Rect r) const {
+    constexpr float kBleed = 2;
+    return {static_cast<LONG>(std::floor((r.x - kBleed) * scale)), static_cast<LONG>(std::floor((r.y - kBleed) * scale)),
+            static_cast<LONG>(std::ceil((r.right() + kBleed) * scale)), static_cast<LONG>(std::ceil((r.bottom() + kBleed) * scale))};
+}
+
+void Window::Impl::invalidate(Rect r, Layer* layer) {
     if (!self.hwnd_ || r.w <= 0 || r.h <= 0) return;
-    constexpr float kBleed = 2;                   // glows and anti-aliased edges just outside the widget
-    const RECT px{static_cast<LONG>(std::floor((r.x - kBleed) * scale)), static_cast<LONG>(std::floor((r.y - kBleed) * scale)),
-                  static_cast<LONG>(std::ceil((r.right() + kBleed) * scale)), static_cast<LONG>(std::ceil((r.bottom() + kBleed) * scale))};
-    UnionRect(&dirty, &dirty, &px);
-    InvalidateRect(self.hwnd_, nullptr, FALSE);
+    RECT& stale = layer ? layer->impl_->dirty : dirty;
+    const RECT px = toPx(r);
+    UnionRect(&stale, &stale, &px);
+    if (layer ? layer->visible_ : baseOn) InvalidateRect(self.hwnd_, nullptr, FALSE);
 }
 
 void Window::Impl::invalidateAll() {
     if (!self.hwnd_) return;
-    dirty = {0, 0, 1 << 15, 1 << 15};
+    dirty = kEverything;
+    for (Layer* layer : layersNow()) layer->impl_->dirty = kEverything;
     InvalidateRect(self.hwnd_, nullptr, FALSE);
+}
+
+bool Window::Impl::outOfDate() {
+    return (baseOn && !IsRectEmpty(&dirty)) || !layersToPaint().empty();
+}
+
+bool Window::Impl::exact() {
+    const SIZE client = clientPx();
+    const auto& all = layersNow();
+    return (!surface.chain() || surface.exactFor({0, 0, client.cx, client.cy})) &&
+           std::all_of(all.begin(), all.end(), [](const Layer* l) { return !l->impl_->surface.chain() || l->impl_->surface.exactFor(l->impl_->area); });
 }
 
 void Window::Impl::layout() {
@@ -86,40 +105,68 @@ void Window::Impl::layout() {
     invalidateAll();
 }
 
+void Window::Impl::paintTree(Painter& p, Rect clip, Widget& top) {
+    const auto paint = [&](auto& recurse, Widget& w) -> void {
+        if (!w.visible_ || (w.asLayer() && &w != &top)) return;
+        const bool touched = intersects(w.bounds_, clip);
+        if (touched || &w == &top) w.paint(p);    // a layer has its shadow outside its bounds
+        for (auto& child : w.children_) recurse(recurse, *child);
+        if (touched) w.paintOver(p);
+    };
+    paint(paint, top);
+}
+
+HRESULT Window::Impl::paintBase(SIZE client, UINT vsyncs) {
+    if (!baseOn || (surface.chain() && IsRectEmpty(&dirty))) return S_OK;
+    const RECT part = std::exchange(dirty, {});
+    const HRESULT hr = surface.draw({0, 0, client.cx, client.cy}, sizing, scale, part, vsyncs, [this](Painter& p, Rect clip) {
+        if (glassMargin > 0) paintGlass(p, popupBox(), glassMargin, blurred);
+        self.onPaint(p, self.size());
+        paintTree(p, clip, self.root_);
+    });
+    if (FAILED(hr)) dirty = part;
+    return hr;
+}
+
 void Window::Impl::render(UINT vsyncs) {
     const SIZE client = clientPx();
     if (rendering || client.cx <= 0 || client.cy <= 0) return;
     if (layoutPending) layout();
+    if (hasGlass() && canBlur() != blurred) {
+        blurred = !blurred;
+        markGlass();
+    }
     rendering = true;
     for (int attempt = 0; attempt < 2; ++attempt) {
-        const RECT area = std::exchange(dirty, {});
-        const HRESULT hr = surface.draw(client, sizing, scale, area, vsyncs, [this](Painter& p, Rect clip) {
-            self.onPaint(p, self.size());
-            const auto paint = [&](auto& recurse, Widget& w) -> void {
-                if (!w.visible_) return;
-                const bool touched = intersects(w.bounds_, clip);
-                if (touched) w.paint(p);
-                for (auto& child : w.children_) recurse(recurse, *child);
-                if (touched) w.paintOver(p);
-            };
-            paint(paint, self.root_);
-        });
-        if (SUCCEEDED(hr)) break;
-        dirty = area;
-        if (!deviceLost(hr)) break;
+        const std::vector<Layer*> waiting = layersToPaint();
+        HRESULT hr = paintBase(client, waiting.empty() ? vsyncs : 0);          // only the last one waits for the screen
+        for (Layer* layer : waiting)
+            if (SUCCEEDED(hr)) hr = paintLayer(*layer, layer == waiting.back() ? vsyncs : 0);
+        if (SUCCEEDED(hr) || !deviceLost(hr)) break;
         rebuildDevices();
     }
     rendering = false;
+    sync();
 }
 
 void Window::Impl::setShown(bool now) {
     if (now == shown) return;
     shown = now;
-    if (now) return;
+    if (now) return tellPopups();
     cancelTip();
     surface.releaseBuffers();
+    releaseLayers(self.root_);
     invalidateAll();
+    sync();
+    tellPopups();
     releaseUnusedMemory(std::any_of(g_windows.begin(), g_windows.end(), [](Window* w) { return w->impl_->shown; }));
+}
+
+// The glass of a popup stays where it is while the main window's pixels move below it.
+void Window::Impl::moved() {
+    if (glassMargin <= 0) return tellPopups();
+    followGlass();
+    sync();
 }
 
 void Window::Impl::setScale(float s) {
@@ -144,18 +191,24 @@ LRESULT CALLBACK Window::Impl::proc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         dismissMenus();
         hideTooltip();
     }
+    noteGlassMessage(msg, w, l);
     Impl& impl = *self->impl_;
     ++impl.depth;
     const std::optional<LRESULT> handled = self->onMessage(msg, w, l);
     const LRESULT result = handled ? *handled : impl.handle(msg, w, l);
     if (--impl.depth == 0) impl.graveyard.clear();
+    if (msg == WM_WINDOWPOSCHANGED) impl.moved();
     if (msg == WM_NCDESTROY) {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        unwatchEnergySaver(hwnd);
         std::erase(g_windows, self);
         impl.setShown(false);
-        impl.surface.release();
-        impl.timers.clear();
         self->hwnd_ = nullptr;
+        impl.surface.releaseBuffers();
+        impl.releaseLayers(self->root_);
+        impl.stage.release();
+        commitComposition();
+        impl.timers.clear();
     }
     return result;
 }
@@ -165,12 +218,13 @@ LRESULT Window::Impl::handle(UINT msg, WPARAM w, LPARAM l) {
     switch (msg) {
     case WM_PAINT:
         ValidateRect(hwnd, nullptr);              // first, so that paint() may ask for the next frame
-        if (!IsRectEmpty(&dirty)) render(1);
+        if (outOfDate()) render(1);
+        else sync();                              // after device loss the ground is a new one
         return 0;
     case WM_ERASEBKGND:
         return 1;
     case WM_SHOWWINDOW:
-        if (w && !IsRectEmpty(&dirty)) render(0); // never appears empty
+        if (w && outOfDate()) render(0);          // never appears empty
         break;
     case WM_WINDOWPOSCHANGED: {
         const UINT flags = reinterpret_cast<const WINDOWPOS*>(l)->flags;
@@ -182,10 +236,13 @@ LRESULT Window::Impl::handle(UINT msg, WPARAM w, LPARAM l) {
             setShown(false);
             return 0;
         }
-        layout();
-        if (IsWindowVisible(hwnd)) {
-            setShown(true);
-            render(0);                            // at once, so that the picture follows the frame
+        {
+            const HoldCommits together;           // everything moves in one frame
+            layout();
+            if (IsWindowVisible(hwnd)) {
+                setShown(true);
+                render(0);                        // at once, so that the picture follows the frame
+            }
         }
         return 0;
     case WM_ENTERSIZEMOVE:
@@ -193,7 +250,7 @@ LRESULT Window::Impl::handle(UINT msg, WPARAM w, LPARAM l) {
         break;
     case WM_EXITSIZEMOVE:
         sizing = false;
-        if (shown && !surface.exactFor(clientPx())) {
+        if (shown && !exact()) {
             invalidateAll();
             render(0);
         }
@@ -261,6 +318,10 @@ LRESULT Window::Impl::handle(UINT msg, WPARAM w, LPARAM l) {
         if (w == kTipTimer) {
             KillTimer(hwnd, kTipTimer);
             showTip();
+            return 0;
+        }
+        if (w == kLeaveTimer) {
+            letLayersGo();
             return 0;
         }
         if (const auto it = std::find(timers.begin(), timers.end(), reinterpret_cast<Widget*>(w)); it != timers.end()) {
@@ -389,6 +450,21 @@ void Window::Impl::forget(const Widget& branch) {
     });
 }
 
+void Window::Impl::letGo(const Widget& branch) {
+    const auto within = [&branch](const Widget* w) {
+        while (w && w != &branch) w = w->parent_;
+        return w != nullptr;
+    };
+    if (within(captured)) {
+        dropCapture();
+        ReleaseCapture();
+    }
+    if (within(hot)) {
+        cancelTip();
+        setHot(nullptr);
+    }
+}
+
 // ---- tooltip ---------------------------------------------------------------------------------------------------
 
 void Window::Impl::updateTip(Widget* w, Point pos) {
@@ -430,8 +506,9 @@ Window::~Window() { destroy(); }
 
 bool Window::create(const Params& p) {
     if (hwnd_ || !initGraphics()) return false;
-    impl_->surface.release();
     impl_->activates = p.activates;
+    impl_->overChildren = p.overChildren;
+    impl_->glassMargin = p.glassMargin;
     impl_->scale = monitorScale({(p.bounds.left + p.bounds.right) / 2, (p.bounds.top + p.bounds.bottom) / 2});
     impl_->layoutPending = true;
     g_windows.push_back(this);
@@ -443,7 +520,9 @@ bool Window::create(const Params& p) {
         std::erase(g_windows, this);
         return false;
     }
-    impl_->surface.attach(hwnd, p.transparent);
+    impl_->surface.setTransparent(p.transparent || p.glassMargin > 0);
+    impl_->stage.attach(hwnd, p.overChildren);
+    if (!p.owner) watchEnergySaver(hwnd);
     ImmAssociateContextEx(hwnd, nullptr, 0);      // letters are commands; a search field switches input methods on for itself
     if (p.icon) {
         SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(p.icon));
@@ -471,11 +550,37 @@ void Window::invalidate() { impl_->invalidateAll(); }
 void Window::paintNow() {
     if (!hwnd_) return;
     ValidateRect(hwnd_, nullptr);
-    if (impl_->layoutPending || !IsRectEmpty(&impl_->dirty)) impl_->render(0);
+    if (impl_->layoutPending || impl_->outOfDate()) impl_->render(0);
 }
 
 void Window::fadeTo(float opacity, int ms) {
-    if (hwnd_) impl_->surface.fade(opacity, ms);
+    if (hwnd_ && impl_->stage.fade(opacity, ms)) commitComposition();
+}
+
+void Window::showBase(bool on) {
+    if (on == impl_->baseOn) return;
+    impl_->baseOn = on;
+    impl_->dirty = kEverything;
+    if (!on) impl_->surface.releaseBuffers();
+    if (!on) impl_->sync();
+    else if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);    // it comes when it is painted
+}
+
+void Window::setPicture(IDXGISwapChain* chain, RECT px, bool scaled) {
+    if (impl_->stage.setPicture(chain, px, scaled)) impl_->sync(true);
+}
+
+void Window::setGround(bool on) {
+    impl_->ground = on;
+    impl_->followGlass();
+    impl_->sync(true);
+}
+
+Window::Batch::Batch(Window& window) : window_(window) { holdCommits(); }
+
+Window::Batch::~Batch() {
+    window_.paintNow();
+    releaseCommits();
 }
 
 void Window::releaseCapture() {
