@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include "setup/resource.h"
-#include "ui/internal.h"
+#include "ui/internal.h"                                   // textLayout: the public measureText knows no lines
 
 namespace atom::setup {
 
