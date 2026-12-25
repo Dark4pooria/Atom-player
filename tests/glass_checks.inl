@@ -183,16 +183,19 @@ void paintWords(Painter& p, Rect box) {
 
 struct WordsWidget : Widget { void paint(Painter& p) override { paintWords(p, bounds()); } };
 
-// The worst place counts: behind stripes the glass is not the same everywhere.
+// Of the kind number `index`. The worst place counts: behind stripes the glass is not the same everywhere.
+double worstContrast(const Shot& shot, int left, int top, int width, size_t index) {
+    const int y = top + 14 + static_cast<int>(kLine * index);
+    const uint32_t ink = shot.at(left + 80, y + 7);
+    double worst = 99;
+    for (int x = left + 22; x < left + width - 22; ++x) worst = std::min(worst, contrast(ink, shot.at(x, y + 2)));
+    return worst;
+}
+
 void checkWords(const Shot& shot, int left, int top, int width, const char* where) {
-    int y = top + 14;
-    for (const Words& words : kWords) {
-        const uint32_t ink = shot.at(left + 80, y + 7);
-        double worst = 99;
-        for (int x = left + 22; x < left + width - 22; ++x) worst = std::min(worst, contrast(ink, shot.at(x, y + 2)));
-        if (worst < words.needed) atom::test::fail(__FILE__, __LINE__, std::string(words.name) + " over " + where + " has only " + std::to_string(worst) + ":1");
-        y += static_cast<int>(kLine);
-    }
+    for (size_t i = 0; i < std::size(kWords); ++i)
+        if (const double worst = worstContrast(shot, left, top, width, i); worst < kWords[i].needed)
+            atom::test::fail(__FILE__, __LINE__, std::string(kWords[i].name) + " over " + where + " has only " + std::to_string(worst) + ":1");
 }
 
 TEST(words_on_glass_can_be_read) {
@@ -391,7 +394,11 @@ TEST(a_bar_stays_at_the_edge_while_the_window_is_resized) {
     const AsWindowsSays normal;
     struct Sized : Screen {
         Layer* bar = nullptr;
-        void onLayout(Size s) override { if (bar) bar->setBounds({10, s.h - 60, s.w - 20, 50}); }
+        void onLayout(Size s) override {
+            if (!bar) return;
+            setPicture(film.chain(), {0, 0, std::lround(s.w), std::lround(s.h)}, true);
+            bar->setBounds({10, s.h - 60, s.w - 20, 50});
+        }
     } screen;
     screen.film.show(0xFFFFFFu);
     screen.bar = screen.layer({10, 340, 620, 50});
@@ -402,7 +409,7 @@ TEST(a_bar_stays_at_the_edge_while_the_window_is_resized) {
         const int w = 640 - 11 * i, h = 400 - 6 * i;
         const unsigned commits = compositionCommits();
         SetWindowPos(screen.hwnd(), nullptr, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-        CHECK_EQ(compositionCommits(), commits + 1);          // bar, glass and base go together
+        CHECK_EQ(compositionCommits(), commits + 1);          // picture, bar and glass go together
         if (i % 10) continue;
         const Shot shot = capture(screen.hwnd());
         CHECK_COLOR(shot.at(w / 2, h - 35), behindGlass(0xFFFFFF), 3);

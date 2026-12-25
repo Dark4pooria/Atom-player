@@ -142,8 +142,23 @@ int takePictures(const std::filesystem::path& folder) {
 
 // ---- costs -----------------------------------------------------------------------------------------------------
 
+void measureWords() {
+    forceScale(1);
+    Screen screen;
+    screen.film.show(0xFFFFFFu);
+    Layer* layer = screen.layer({40, 40, 240, 130});
+    layer->emplace<WordsWidget>()->setBounds(layer->bounds());
+    layer->show();
+    screen.appear();
+    const Shot shot = capture(screen.hwnd());
+    std::printf("contrast over a white picture:");
+    for (size_t i = 0; i < std::size(kWords); ++i) std::printf("%s %s %.2f", i ? "," : "", kWords[i].name, worstContrast(shot, 40, 40, 240, i));
+    std::printf("\n");
+}
+
 int measure() {
     pretendGlass(GlassConditions{});
+    measureWords();
     const auto now = [] { LARGE_INTEGER t, f; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&f); return 1000.0 * t.QuadPart / f.QuadPart; };
     for (const float scale : {1.0f, 2.0f}) {
         forceScale(scale);
