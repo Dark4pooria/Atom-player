@@ -905,6 +905,7 @@ int main(int argc, char** argv) {
         way = each;
         if (mode == "--close-hanging") return closeWhileHanging();
         std::printf("---- the engine draws in a %s\n", name);
+        atom::test::skipped = 0;
         code |= atom::test::run(argc, argv);
     }
     return code;
