@@ -169,7 +169,8 @@ struct Player::Impl {
     SIZE drawnSize{}, wantedSize{}, askedSize{};             // the chain has, shall have, was last told to have
     bool sizing = false;                                // the engine has not answered to askedSize yet
     const char* lost = nullptr;                         // the engine has no output any more: why
-    std::shared_ptr<std::atomic<bool>> hdr = std::make_shared<std::atomic<bool>>(false);     // the monitor's, as last seen
+    struct Monitor { std::atomic<unsigned> asked{0}; std::atomic<bool> hdr{false}; };
+    std::shared_ptr<Monitor> monitor = std::make_shared<Monitor>();     // as last seen
 
     struct Queued { uint64_t id; Command command; };
     std::vector<Queued> waiting;                        // until the engine is ready, or while `holding`
@@ -244,6 +245,8 @@ struct Player::Impl {
     void takeWayOut(const char* why);
     void askAgain();
     void openAgain();
+    void leaveEnd();
+    size_t subtitleTracks() const { return static_cast<size_t>(std::ranges::count(state.tracks, TrackType::Subtitle, &Track::type)); }
     void askForSize();
     void checkOutput(const mpv_event& answer);
     void keepAwake(bool on);
@@ -322,7 +325,7 @@ void Player::Impl::load(const std::wstring& path) {
     ++loadSerial;
     forgetFile();
     url.clear();
-    if (drawing == Drawing::Composition && mpv && *hdr) takeWayOut("hdr");      // not in the middle of a film
+    if (drawing == Drawing::Composition && mpv && monitor->hdr) takeWayOut("hdr");      // not in the middle of a film
     const std::optional<std::wstring> file = localMediaPath(path);
     if (!file) {
         send({"stop"});
@@ -427,7 +430,7 @@ void Player::Impl::nextSubtitle() {
         }
         if (file->chosen && std::ranges::find(chosenSubtitles, file->path) == chosenSubtitles.end()) chosenSubtitles.push_back(file->path);
         const bool select = file->preferred && !subtitleChosen && !subtitlesOff;
-        const char* how = file->chosen ? "cached" : select ? "select" : "auto";     // "cached" selects it if it is in the list already
+        const char* how = file->chosen && !subtitlesOff ? "cached" : select ? "select" : "auto";    // "cached" selects it if it is in the list already
         send({"sub-add", toUtf8(file->path), how}, makeId(Tag::Subtitle, loadSerial << 1 | static_cast<uint64_t>(file->chosen)));
         addingSubtitle = true;
     }
@@ -695,7 +698,10 @@ void Player::Impl::onProperty(Property property, const mpv_event_property& chang
     // These belong to the current file.
     case Property::Position:
         if (!opened || !known) return;
-        if (device && state.hasVideo && device->GetDeviceRemovedReason() != S_OK) lost = "device";       // the picture stands still, and nobody says so
+        if (device && state.hasVideo && deviceLost(device.Get())) {         // the picture stands still, and nobody says so
+            lost = "device";
+            return;                         // this place counts only when its picture has been shown
+        }
         if (reopening) return;
         if (std::exchange(arrived, false)) heading.reset();
         state.position = std::max(0.0, real());
@@ -756,7 +762,7 @@ void Player::Impl::onTracks(const mpv_node& list) {
         }
         state.tracks.push_back({info.number, info.type, trackLabel(info), selected, flag(node, "external")});
     }
-    if (subtitleAgain && static_cast<size_t>(std::ranges::count(state.tracks, TrackType::Subtitle, &Track::type)) >= subtitleAgain->of)
+    if (subtitleAgain && subtitleTracks() >= subtitleAgain->of)
         setTrack("sid", std::to_string(std::exchange(subtitleAgain, std::nullopt)->id));
     chooseLead();
     updatePictureState();
@@ -890,8 +896,14 @@ void Player::Impl::shutDown() {
 
 // ------------------------------------------------------------------------------------------ the two ways of drawing
 
+// What was asked of an earlier engine is set before anything is observed. Else this one would first tell what it does by itself, and a
+// paused film would look as if it played.
 void Player::Impl::startEngine() {
-    starter = std::thread([engine = engine, setup = Engine::Setup{drawing, host, wantedSize, logFile, prepare}] {
+    const auto prepareAgain = [asked = asked](const MpvApi& api, mpv_handle* mpv) {
+        for (const auto& [property, value] : asked) api.set_property_string(mpv, property.c_str(), value.c_str());
+        prepare(api, mpv);
+    };
+    starter = std::thread([engine = engine, setup = Engine::Setup{drawing, host, wantedSize, logFile, prepareAgain}] {
         engine->start(setup);
         engine->started = true;
         engine->bell->ring();
@@ -933,10 +945,10 @@ void Player::Impl::takeWayOut(const char* why) {
     askAgain();
 }
 
+// For all that is no property, see startEngine().
 void Player::Impl::askAgain() {
     waiting.clear();
     holding = addingSubtitle = false;
-    for (const auto& [property, value] : asked) send({"set", property, value});
     sentMirror = {};
     holdMirror = false;
     applyGeometry();
@@ -951,9 +963,10 @@ void Player::Impl::openAgain() {
     if (heading) startAt = heading->seconds;
     else if (state.loaded && state.position > 0) startAt = state.position;
     if (!state.seekable) startAt.reset();
+    if (heading || seekWhenOpened) leaveEnd();
     if (const auto shownNow = std::ranges::find_if(state.tracks, [](const Track& t) { return t.type == TrackType::Subtitle && t.selected; });
         state.loaded && !subtitleAgain && shownNow != state.tracks.end())
-        subtitleAgain = {shownNow->id, static_cast<size_t>(std::ranges::count(state.tracks, TrackType::Subtitle, &Track::type))};
+        subtitleAgain = {shownNow->id, subtitleTracks()};
     opened = loadedDue = firstPictureDue = false;
     snapshotsDue = 0;
     format.clear();
@@ -967,6 +980,11 @@ void Player::Impl::openAgain() {
     subtitles.reset();
     subtitles.find(fromUtf8(url));
     for (const std::wstring& path : chosenSubtitles) subtitles.choose(path);
+}
+
+// A jump away from the end. While another engine takes over, its own word about the end is not heard.
+void Player::Impl::leaveEnd() {
+    if (reopening && std::exchange(state.atEnd, false)) emit(PlayerEvent::StateChanged);
 }
 
 // As 1.0.0 did through the engine's window: while anything plays, also sound alone. This thread's wish ends with it.
@@ -1011,7 +1029,10 @@ void Player::setPictureSize(SIZE px) {
 
 void Player::screenChanged() {
     if (impl_->drawing != Drawing::Composition) return;
-    std::thread([host = impl_->host, hdr = impl_->hdr] { *hdr = shownInHdr(host); }).detach();
+    std::thread([host = impl_->host, monitor = impl_->monitor, mine = ++impl_->monitor->asked] {
+        const bool hdr = shownInHdr(host);
+        if (monitor->asked == mine) monitor->hdr = hdr;         // else a later question gets the later answer
+    }).detach();
 }
 
 void Player::load(const std::wstring& path) { impl_->load(path); }
@@ -1026,6 +1047,7 @@ void Player::stop() {
 void Player::setPaused(bool paused) { impl_->set("pause", yesNo(paused)); }
 
 void Player::seek(double seconds, bool exact) {
+    impl_->leaveEnd();
     if (impl_->format.empty() && (!impl_->opened || impl_->snapshotsDue > 0)) {
         impl_->seekWhenOpened = {seconds, exact};       // how to do it depends on the kind of file
     } else {
@@ -1068,6 +1090,7 @@ void Player::selectTrack(TrackType type, int id) {
         impl_->subtitleChosen = true;
         impl_->subtitlesOff = id <= 0;
         impl_->subtitleAgain.reset();
+        if (id > 0 && impl_->reopening && !impl_->opened) impl_->subtitleAgain = {id, impl_->subtitleTracks()};     // the new engine has none yet
         impl_->setTrack("sid", choice);
         break;
     case TrackType::Video:

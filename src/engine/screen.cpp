@@ -1,5 +1,7 @@
 #include "engine/screen.h"
 
+#include <d3d11.h>
+
 #include <atomic>
 #include <cwchar>
 #include <vector>
@@ -10,6 +12,7 @@ namespace {
 
 enum class Pretended { Nothing, No, Yes };
 std::atomic<Pretended> pretended = Pretended::Nothing;
+std::atomic<bool> pretendedLoss = false;
 
 std::vector<DISPLAYCONFIG_PATH_INFO> activePaths() {
     std::vector<DISPLAYCONFIG_PATH_INFO> paths;
@@ -52,5 +55,8 @@ bool shownInHdr(HWND window) {
 }
 
 void pretendHdr(std::optional<bool> answer) { pretended = !answer ? Pretended::Nothing : *answer ? Pretended::Yes : Pretended::No; }
+
+bool deviceLost(ID3D11Device* device) { return pretendedLoss || device->GetDeviceRemovedReason() != S_OK; }
+void pretendDeviceLost(bool lost) { pretendedLoss = lost; }
 
 }  // namespace atom

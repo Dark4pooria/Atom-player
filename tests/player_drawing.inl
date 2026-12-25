@@ -242,7 +242,11 @@ TEST(a_lost_output_goes_on_in_a_window) {
         s.clear();
         const double before = s.state().position;
         double lowest = 1e9;
-        s.onEvent = [&](PlayerEvent) { lowest = std::min(lowest, s.state().position); };
+        int wrong = 0;
+        s.onEvent = [&](PlayerEvent) {
+            lowest = std::min(lowest, s.state().position);
+            wrong += s.state().paused != paused || s.state().speed != 1.5;
+        };
         const auto start = Clock::now();
         s.player().setRotation(90);                         // the picture changes its size, and with it the output breaks away
         REQUIRE(s.waitFor(PlayerEvent::PictureChanged, 3000));
@@ -253,6 +257,7 @@ TEST(a_lost_output_goes_on_in_a_window) {
         CHECK(s.wait([&] { return s.state().tracks == tracks; }, 3000));
         CHECK_NEAR(s.state().position, before, paused ? kFrame : 3);
         CHECK(lowest >= before - kFrame);                   // it was never said to be at its start
+        CHECK_EQ(wrong, 0);                                 // or to do what a new engine does by itself: the play button would flash
         CHECK_EQ(s.corners("RBGW"), "RBGW");                // turned, and still mirrored as seen
         CHECK_EQ(s.state().paused, paused);
         CHECK_EQ(s.state().speed, 1.5);
@@ -302,6 +307,113 @@ TEST(a_lost_output_at_the_end_or_while_opening) {
         s.run(300);
         CHECK(!s.state().loaded);
     }
+}
+
+// As after a new graphics driver: the engine says nothing, its picture stands still.
+TEST(a_lost_device_is_noticed) {
+    if (way == Drawing::Window) return;
+    struct Loss {
+        Loss() { pretendDeviceLost(true); }
+        ~Loss() { pretendDeviceLost(false); }
+    };
+    {
+        Stage s;
+        REQUIRE(s.open(corners()));
+        REQUIRE(s.seek(12));
+        s.clear();
+        const Loss loss;
+        REQUIRE(s.waitFor(PlayerEvent::PictureChanged, 1000));
+        CHECK_EQ(s.player().drawing(), Drawing::Window);
+        REQUIRE(s.waitFor(PlayerEvent::PlaybackRestart));
+        CHECK_NEAR(s.state().position, 12.5, 1);
+        CHECK_EQ(s.count(PlayerEvent::FileLoaded), 0);
+        CHECK_EQ(s.corners("RGBW"), "RGBW");
+    }
+    for (const bool atEnd : {false, true}) {                // while the picture stands anyway nobody notices, until the next jump
+        Stage s;
+        REQUIRE(s.open(film()));
+        s.player().setPaused(!atEnd);
+        s.player().seek(atEnd ? 30 : 10, true);
+        REQUIRE(atEnd ? s.waitFor(PlayerEvent::EndReached) : s.wait([&] { return s.state().paused && std::abs(s.state().position - 10) < kFrame; }));
+        s.run(200);
+        const Loss loss;
+        s.clear();
+        s.run(300);
+        CHECK_EQ(s.count(PlayerEvent::PictureChanged), 0);
+        s.player().seek(19.5, true);
+        REQUIRE(s.waitFor(PlayerEvent::PictureChanged, 3000));
+        s.clear();
+        REQUIRE(s.waitFor(PlayerEvent::PlaybackRestart));
+        if (atEnd) CHECK(s.wait([&] { return s.state().position > 20 && s.state().position < 28; }, 3000));
+        else CHECK(s.wait([&] { return std::abs(s.state().position - 19.5) < kFrame; }, 1000));
+        CHECK(!s.state().atEnd);                            // else a tap on the space bar would start the film again
+        CHECK_EQ((wishesOfThisThread() & ES_DISPLAY_REQUIRED) != 0, atEnd);
+    }
+}
+
+// What the user does while the other engine starts, or did just before, counts.
+TEST(a_lost_output_keeps_the_last_wishes) {
+    if (way == Drawing::Window) return;
+    const auto lose = [](Stage& s, const std::function<void()>& meanwhile = {}) {       // returns when the other engine has been asked to start
+        const ComPtr<IDXGISurface> buffer = holdBuffer(s);
+        s.clear();
+        s.player().setRotation(90);
+        if (meanwhile) meanwhile();
+        return s.waitFor(PlayerEvent::PictureChanged, 3000) && s.player().drawing() == Drawing::Window;
+    };
+    for (const bool before : {false, true}) {               // from the end back into the film, far behind a key frame: that takes a while
+        Stage s;
+        REQUIRE(s.open(film()));
+        s.player().seek(30, true);
+        REQUIRE(s.waitFor(PlayerEvent::EndReached));
+        s.run(200);
+        const auto back = [&s] { s.player().seek(19.5, true); };
+        REQUIRE(lose(s, before ? back : std::function<void()>()));
+        if (!before) back();
+        REQUIRE(s.waitFor(PlayerEvent::PlaybackRestart));
+        CHECK(s.wait([&] { return s.state().position > 20 && s.state().position < 28; }, 3000));
+        CHECK(!s.state().atEnd);
+        CHECK(wishesOfThisThread() & ES_DISPLAY_REQUIRED);
+        CHECK_EQ(s.count(PlayerEvent::EndReached), 0);
+    }
+
+    const fs::path in = emptyFolder(L"wishes");
+    const std::wstring path = (in / "film.mkv").wstring();
+    fs::copy_file(clip(L"two sounds.mkv", L"-i \"" + corners() + L"\" -f lavfi -i sine=440:d=60 -f lavfi -i sine=880:d=60 -map 0:v -map 1:a -map 2:a -c:v copy -c:a aac"), path);
+    for (const fs::path& name : {in / "film.a.srt", in / "film.b.srt", in / "mine.srt"}) write(name);
+    using Names = std::vector<std::wstring>;
+    {                                                       // the user's own subtitle file, and then none
+        Stage s;
+        REQUIRE(s.open(path));
+        s.player().addSubtitle(in / "mine.srt");
+        REQUIRE(s.wait([&] { return externalSubtitles(s.state(), true) == Names{L"mine.srt"}; }, 3000));
+        s.player().selectTrack(TrackType::Subtitle, 0);
+        REQUIRE(s.wait([&] { return externalSubtitles(s.state(), true).empty(); }, 3000));
+        const size_t all = externalSubtitles(s.state()).size();
+        REQUIRE(lose(s));
+        REQUIRE(s.waitFor(PlayerEvent::PlaybackRestart));
+        CHECK(s.wait([&] { return externalSubtitles(s.state()).size() == all; }, 3000));
+        s.run(300);
+        CHECK(externalSubtitles(s.state(), true).empty());
+    }
+    {                                                       // other tracks, chosen while there is no engine to tell
+        Stage s;
+        REQUIRE(s.open(path));
+        REQUIRE(s.wait([&] { return externalSubtitles(s.state()).size() == 2; }, 3000));
+        s.player().selectTrack(TrackType::Subtitle, 1);
+        REQUIRE(s.wait([&] { return externalSubtitles(s.state(), true) == Names{L"film.a.srt"}; }, 3000));
+        REQUIRE(lose(s));
+        s.player().selectTrack(TrackType::Subtitle, 2);
+        s.player().selectTrack(TrackType::Audio, 2);
+        s.player().setPaused(true);
+        REQUIRE(s.waitFor(PlayerEvent::PlaybackRestart));
+        CHECK(s.wait([&] { return externalSubtitles(s.state(), true) == Names{L"film.b.srt"}; }, 3000));
+        s.run(300);
+        CHECK(externalSubtitles(s.state(), true) == Names{L"film.b.srt"});
+        CHECK(std::ranges::any_of(s.state().tracks, [](const Track& t) { return t.type == TrackType::Audio && t.id == 2 && t.selected; }));
+        CHECK(s.state().paused);
+    }
+    fs::remove_all(in);
 }
 
 TEST(an_hdr_monitor_gets_the_engines_window) {
