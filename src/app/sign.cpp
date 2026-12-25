@@ -32,6 +32,23 @@ Icon iconOf(const Message& message) {
 
 float widthOf(std::wstring_view words, TextStyle style) { return std::ceil(measureText(words, style)); }
 
+// "Skipped <name>: it cannot be played": the reason is worth more than the end of the name.
+std::wstring shortened(const std::wstring& text, float room, TextStyle style) {
+    const size_t reason = text.rfind(L": ");
+    if (reason == std::wstring::npos || widthOf(text, style) <= room) return text;
+    const auto cut = [&](size_t letters) {
+        if (letters > 0 && IS_HIGH_SURROGATE(text[letters - 1])) --letters;
+        while (letters > 0 && text[letters - 1] == L' ') --letters;
+        return text.substr(0, letters) + L"\u2026" + text.substr(reason);
+    };
+    size_t fits = 0, tooMany = reason;
+    while (tooMany - fits > 1) {
+        const size_t half = (fits + tooMany) / 2;
+        (widthOf(cut(half), style) <= room ? fits : tooMany) = half;
+    }
+    return cut(fits);
+}
+
 }  // namespace
 
 void Sign::say(const Message& message) {
@@ -43,10 +60,6 @@ void Sign::say(const Message& message) {
     const float detail = message_.detail.empty() ? 0 : kGap + widthOf(message_.detail, TextStyle::TimeSmall);
     const float width = 2 * padding + (isSkip() ? kSkipIcon : kIcon) + kGap + words + detail;
     width_ = isSkip() && sameSign ? std::max(width_, width) : width;    // stands still while quick taps count up
-
-    // "Skipped <name>: it cannot be played": the reason is worth more than the end of the name.
-    tailAt_ = message_.kind == Message::Kind::Warning ? message_.text.rfind(L": ") : std::wstring::npos;
-    tail_ = tailAt_ == std::wstring::npos ? 0 : widthOf(std::wstring_view(message_.text).substr(tailAt_), style);
 
     setBounds(box());
     invalidate();
@@ -88,17 +101,13 @@ void Sign::paint(Painter& p) {
         p.text(words, {x, bounds_.y, std::max(0.0f, width) + 1, bounds_.h}, in, color);      // 1: the last letter may lean over
         x += width;
     };
-    const std::wstring_view text = message_.text;
-    if (!message_.detail.empty()) {
-        write(text, widthOf(text, style), style, theme::text);
-        x += kGap;
-        write(message_.detail, end - x, TextStyle::TimeSmall, theme::textSecondary);
-    } else if (tail_ > 0 && widthOf(text, style) > end - x) {
-        write(text.substr(0, tailAt_), end - x - tail_, style, theme::text);
-        write(text.substr(tailAt_), tail_, style, theme::text);
-    } else {
-        write(text, end - x, style, theme::text);
+    if (message_.detail.empty()) {
+        write(message_.kind == Message::Kind::Warning ? shortened(message_.text, end - x, style) : message_.text, end - x, style, theme::text);
+        return;
     }
+    write(message_.text, widthOf(message_.text, style), style, theme::text);
+    x += kGap;
+    write(message_.detail, end - x, TextStyle::TimeSmall, theme::textSecondary);
 }
 
 void Sign::onTimer() {

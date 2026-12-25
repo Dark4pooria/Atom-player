@@ -25,8 +25,7 @@ private:
     Message message_;
     ui::Rect area_{};
     bool overVideo_ = true, menuRow_ = false;
-    float width_ = 0, tail_ = 0;                            // tail: of the words that stay when a long name is cut
-    size_t tailAt_ = std::wstring::npos;
+    float width_ = 0;
 };
 
 }  // namespace atom

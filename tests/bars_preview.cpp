@@ -275,6 +275,7 @@ void enter(Stage& s, const std::wstring& state) {
     if (state == L"sound") s.player().hasVideo = false;
     s.app.setVolume(is(L"footer") ? 60 : 75);
     s.app.setRepeat(state == L"one-file" ? RepeatMode::One : state == L"no-repeat" || is(L"footer") ? RepeatMode::Off : RepeatMode::All);
+    s.player().speed = 0;                                             // stands still, shown as playing
     s.effects = state != L"no-repeat" && !is(L"footer");
     s.controls().refresh(kAll, s.form == Form::List, false);
     s.sign->hide(0);
@@ -302,7 +303,7 @@ void enter(Stage& s, const std::wstring& state) {
 bool takePicture(const Scene& scene, const std::wstring& path) {
     Stage stage(scene.size, scene.form);
     enter(stage, scene.name);
-    pump(60);
+    pump(300);                                    // the compositor draws the blur of a new layer a few frames later
     movePointer(stage, scene.name);               // once more: Windows soon sees that no pointer is there
     stage.paintNow();
     return save(capture(stage.hwnd()), path);
