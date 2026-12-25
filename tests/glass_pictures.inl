@@ -43,7 +43,9 @@ struct TitleWords : Widget {
 };
 
 void paintMenu(Painter& p, Rect box) {
-    const std::pair<const wchar_t*, const wchar_t*> lines[] = {{L"Open files\u2026", L"Ctrl+O"}, {L"Play from the start", L""}, {L"Speed", L""}, {L"Audio effects\u2026", L"Ctrl+E"}, {L"Video effects\u2026", L"Ctrl+Shift+E"}, {L"Full screen", L"F"}};
+    const std::pair<const wchar_t*, const wchar_t*> lines[] = {
+        {L"Open files\u2026", L"Ctrl+O"}, {L"Play from the start", L""}, {L"Speed", L""},
+        {L"Audio effects\u2026", L"Ctrl+E"}, {L"Video effects\u2026", L"Ctrl+Shift+E"}, {L"Full screen", L"F"}};
     float y = box.y + 6;
     for (const auto& [name, keys] : lines) {
         const bool under = y > box.y + 50 && y < box.y + 80;

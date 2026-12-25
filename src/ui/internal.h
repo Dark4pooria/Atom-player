@@ -40,7 +40,12 @@ void compositionChanged();
 void commitComposition();
 void holdCommits();
 void releaseCommits();
-struct HoldCommits { HoldCommits() { holdCommits(); } ~HoldCommits() { releaseCommits(); } HoldCommits(const HoldCommits&) = delete; HoldCommits& operator=(const HoldCommits&) = delete; };
+struct HoldCommits {
+    HoldCommits() { holdCommits(); }
+    ~HoldCommits() { releaseCommits(); }
+    HoldCommits(const HoldCommits&) = delete;
+    HoldCommits& operator=(const HoldCommits&) = delete;
+};
 unsigned compositionCommits();                    // so many there were
 size_t bufferBytes();                             // so much memory the pixels of all windows and layers take
 

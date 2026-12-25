@@ -627,7 +627,8 @@ struct EngineWindow {
                 ComPtr<IDXGISwapChain1> chain;
                 ComPtr<ID3D11Texture2D> back;
                 ComPtr<ID3D11RenderTargetView> view;
-                const DXGI_SWAP_CHAIN_DESC1 desc{640, 400, DXGI_FORMAT_B8G8R8A8_UNORM, FALSE, {1, 0}, DXGI_USAGE_RENDER_TARGET_OUTPUT, 2, DXGI_SCALING_STRETCH, DXGI_SWAP_EFFECT_FLIP_DISCARD};
+                const DXGI_SWAP_CHAIN_DESC1 desc{640, 400, DXGI_FORMAT_B8G8R8A8_UNORM, FALSE, {1, 0}, DXGI_USAGE_RENDER_TARGET_OUTPUT, 2,
+                                                 DXGI_SCALING_STRETCH, DXGI_SWAP_EFFECT_FLIP_DISCARD};
                 if (SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context)) &&
                     SUCCEEDED(device.As(&dxgi)) && SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetParent(IID_PPV_ARGS(&factory))) &&
                     SUCCEEDED(factory->CreateSwapChainForHwnd(device.Get(), inner, &desc, nullptr, nullptr, &chain)) && SUCCEEDED(chain->GetBuffer(0, IID_PPV_ARGS(&back))) &&
