@@ -223,6 +223,7 @@ public:
         virtual ~Model() = default;
         virtual size_t count() const = 0;
         virtual void paintRow(Painter&, size_t row, Rect, bool selected, bool hovered) = 0;   // content only, the body is done; the Rect is that body
+        virtual bool current(size_t /*row*/) const { return false; }                          // the one that plays: its body is lit too
     };
     Model* model = nullptr;
     bool reorderable = false;

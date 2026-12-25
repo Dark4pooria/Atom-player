@@ -30,7 +30,14 @@ window back and the glass turns solid; the layout is the same.
   elsewhere, write it into your result. Build in `build/<your name>`. One window test, setup test or full-screen test at a time on this PC.
 - **Several builders at once:** each task of a group works in a Git worktree of its own (`build/work/<task>`, branch `v2-<task>`) and commits there. When all tasks of a group are done, one worker
   joins the branches into `version-2`, builds everything and runs all tests before the next group starts. Programs that open windows, the installer or its preview run through `build/plan/turn.py`, one at a time.
-- Between groups 1 and 3 the checks of `app_preview` and `window_preview` may fail where a place moved. Task 6 and task 8 make them green again; nobody removes a check to get there.
+- Between groups 1 and 3 the checks of `app_preview` and `window_preview` may fail where a place moved. Task 6 and task 8 make them green again; nobody removes a check to get there. **After group 1 was joined these are known; anything else is yours:**
+  - `window_preview`: `the_view_follows_what_the_user_does` clicks at a fixed place for rows of 24 (`window_checks.inl`, `doubleClickRow`), and rows are 38 high now. Task 8. `app_preview`: none.
+  - `window_preview` ends now and then (about 1 run in 20, 1.0.0 too) with 0xC000041D before its last line: freed memory in `VideoHost`. Run it again. Task 8 repairs it.
+  - `app_tests`: `a_held_key_runs_and_stops_exactly` fails while another program uses the graphics card's video decoder (1.0.0 too): the exact jump before it then takes more than 300 ms, and the first tap rightly shows a key frame first. Look at `nvidia-smi` and repeat it when the decoder is free.
+  - `player_tests`: `mouse_and_keyboard_stay_with_the_host` fails when another window lies on top of the test window. Repeat it.
+  - `updater_tests`: `download_tries_again_after_a_failure` fails in whole runs on this PC, in 1.0.0 too, and passes alone. See task 9.
+- **Group 1 is joined** (tasks 1 to 3). Where this plan and the headers differ, the headers in `src/` are right; the interfaces below were brought in line with them.
+- `turn.py` loses the output of the two window programs `app_preview` and `window_preview`: let a small Python script start them with `stdout` in a file. Give it the program with its whole path.
 - Words on glass must stay readable: at least 4.5:1 for `#f1f2f6` over a white picture, 3:1 for icons and quiet words. On glass quiet words are `textSecondary`; `textQuiet` (3.20) only for the shortcuts in menus and for a window that is not in front.
 
 ## What was proven before this plan (this PC: Windows 11 26200, RTX 4070 Ti)
@@ -46,8 +53,9 @@ window back and the glass turns solid; the layout is the same.
 | Task 3, read from the screen, 1.0.0 / engine's window / composition: exact 4K60 jump 627 / 627 / 628 ms, every one of 372 on the right frame; first picture after the start 314 / 316 / 309 ms; 1080p while playing equal tap by tap | keys tapped through `App::skip`, bare picture |
 | **A trap:** with nothing drawn over a paused 1080p film, NVIDIA's driver clocks the decoder down after about 11 s of tapping (2130 to 1185 MHz): exact picture 370 instead of 245 ms. 1.0.0 without its message does the same; its message kept the clock up. With bars on the glass it stays up (244 to 267 ms, 1.0.0: 246 to 271) | the same, `nvidia-smi` beside it |
 
-**Not proven:** Windows 10, an HDR screen, other graphics cards, a graphics device that is really lost, a real screen at 150 %, battery use. Also not: the engine's own chain in the trees of two windows
-(it was one of ours), the mouse through a disabled `VideoHost` with the engine's window in it, and the 20 MB (they are not in the stored numbers). Tasks 2, 3 and 8 test the first two, task 9 measures the last.
+| Task 2, with the real engine in a throwaway program: its own chain shows in the main window and in two popups at once, and the engine still ends in 46 ms; above a disabled child with the engine's window in it the main window gets the mouse at 198 of 198 points | `build/shots/group1/glass-real-engine-*.png` |
+
+**Not proven:** Windows 10, an HDR screen, other graphics cards, a graphics device that is really lost, a real screen at 150 %, battery use, and the 20 MB (they are not in the stored numbers; task 9 measures them).
 
 ## Review focus
 1. Arrow keys hammered or held: while bars fade, the menu row is lit, the view changes, the file opens, in both ways of drawing. The sign adds up; the jump is exact. In an **open** menu Left and Right walk, as in 1.0.0.
@@ -61,8 +69,8 @@ window back and the glass turns solid; the layout is the same.
 ## Tasks
 | # | Group | Task | Files (only these) | Proof |
 |---|---|---|---|---|
-| 1 | 1 | Look of the toolkit: theme, Inter, glows, icons, base widgets | `src/ui/theme.h`, `gfx.h`, `controls.h`, `widgets.h`, `text.cpp`, `icons.cpp`, `painter.cpp`, `buttons.cpp`, `slider.cpp`, `timeline.cpp`, `search_field.cpp`, `list_view.cpp`; new `glows.cpp`, `segments.cpp`, `caption_buttons.cpp`, `inter.rc`, `assets/fonts/Inter.ttf`, `licenses/OFL-Inter.txt`; `CMakeLists.txt`, `tests/tests.cmake`, `tests/ui_gallery.cpp`, `ui_checks.inl`, `app_preview.cpp`, `library_checks.inl`; new `tests/popup_checks.inl`, `panel_checks.inl`, `panel_pictures.inl` | `ui_gallery --test`, gallery pictures |
-| 2 | 1 | Glass: composition tree, layers, fallbacks | new `src/ui/glass.*`, `stage.*`, `layer.*`; `surface.*`, `window.*` (with the class `Widget`), `widget.cpp`, `window_impl.h`, `devices.cpp`, `internal.h`; new `tests/glass_tests.cpp` | `glass_tests` |
+| 1 | 1 | Look of the toolkit: theme, Inter, glows, icons, base widgets | `src/ui/theme.h`, `gfx.h`, `controls.h`, `widgets.h`, `text.cpp`, `icons.cpp`, `painter.cpp`, `buttons.cpp`, `slider.cpp`, `timeline.cpp`, `search_field.cpp`, `list_view.cpp`; new `glows.cpp` (with the hole and the app tile), `segments.cpp`, `caption_buttons.cpp`, `inter.rc`, `assets/fonts/Inter.ttf`, `licenses/OFL-Inter.txt`; `CMakeLists.txt`, `tests/tests.cmake`, `tests/ui_gallery.cpp`, `ui_checks.inl`, `app_preview.cpp`, `library_checks.inl`; new `tests/popup_checks.inl`, `panel_checks.inl`, `panel_pictures.inl` | `ui_gallery --test`, gallery pictures |
+| 2 | 1 | Glass: composition tree, layers, fallbacks | new `src/ui/glass.*`, `stage.*`, `layer.*`; `surface.*`, `window.*` (with the class `Widget`), `widget.cpp`, `window_impl.h`, `devices.cpp`, `internal.h`; new `tests/glass_tests.cpp`, `glass_scene.inl`, `glass_checks.inl`, `glass_pictures.inl` | `glass_tests` |
 | 3 | 1 | Engine in composition mode, messages, places | `src/engine/player.*`, `engine_options.*`, `mpv_api.*`; new `src/engine/engine.*` (the engine from loading it to its end, taken out of `player.cpp`), `screen.*` (HDR), `drawing.h`; new `src/core/test_switches.*`, `src/app/message.h`, `places.h`; `src/app/app.h`, `app_impl.h`, `app.cpp`, `app_playback.cpp`, `app_effects.cpp`, `commands.*`; `tests/player_tests.cpp`, `player_subtitles.inl`, `player_security.inl`, `player_stage.h`, new `player_drawing.inl`, `app_tests.cpp`, `app_stage.h`, `app_command_tests.cpp`, `core_tests.cpp`, `fake_app.cpp`; the 2.0 design (section "Security") | `player_tests`, `app_tests` |
 | 4 | 2 | Menus, tooltips, panels | `src/ui/menu.*`, `panel.*`, `tooltip.cpp`; `src/app/effects_pages.*`, `picture_page.cpp`, `geometry_page.cpp`, `subtitle_page.cpp`, `audio_pages.cpp`, `effects_panels.*`, `about_panel.*`, `notice_panel.*`; `tests/popup_checks.inl`, `panel_checks.inl`, `panel_pictures.inl` | checks, pictures |
 | 5 | 2 | Control bars, glass title, menu row, sign | `src/app/control_bar.*`, `menu_bar.*`; new `glass_title.*`, `sign.*`; new `tests/bars_preview.cpp`, `bars_checks.inl` | `bars_preview --test`, pictures |
@@ -118,26 +126,41 @@ On the blue only `onAccent`: pure white has 4.58:1 there, `f1f2f6` only 4.09. Ho
 **Icons:** all 35 drawn anew by hand as lines on a 24 grid, 1.5 wide, round ends and joins, and new: `Back10`, `Forward10` (arrow with a "10" that is part of the drawing and readable from
 16 up), `Menu`, `Subtitles`, `Maximize`, `Restore`, `Enlarge`. Play is an outline, as in the mockup. Do not take over the outlines of Tabler (the mockup's icons). Line width in px: `max(1, 1.5 × size/24 × scale)`.
 
+**Font, as built:** Inter costs 10 to 13 ms at the first line, so `initGraphics()` calls `prepareFonts()`, which reads it on a second thread while the devices are made. Nobody else has to. First paint of the gallery: 39 ms, 1.0.0 33 (medians of 9).
+
 **Drawing:** `void drawGlows(Painter&, Size window)`: radial, 330x270 at (50, -10) red, 150x170 at (0, 66 %) blue, 150x110 at (165, 60 %) brown; the places in x and y stay, the sizes do
 not grow with the window. `void punchHole(Painter&, Rect, float radius)`: makes our pixels transparent with a smooth edge (copy blend). `void drawAppTile(Painter&, Rect)`: 26, radius 8, `5a5b5b` to `2f2f30` at 150 degrees,
 light upper edge white 30 %.
 
+Also in `gfx.h`: `drawAccentShadow(Painter&, Rect, radius)` (reaches `shadowReach` = 16 beyond the box) and `fillTopLight(Painter&, Rect, radius, Color)`, for everything blue that is no button, such as the chosen entry of the sidebar.
+`theme.h` has more names than the table, so that no file needs a colour of its own: `rowBoth`, `rowBothEdge` (playing and selected), `countPill`, `countPillText`, `countPillQuiet`, `tileVideo`, `tileMusic`, `tileFolder`, `tileDanger`, `button`, `buttonEdge`, `checkEdge`, `onLoop`,
+`knobDisabled`, `segmentHover`, `scrollThumb…` and others. Look there before you ask for one.
+
 **Widgets** (`widgets.h`; the old ones keep their interfaces):
 ```cpp
-class IconButton : public Widget { public: IconButton(Icon, float iconSize = 16);   // nothing until hovered, then controlHover, 8 round
-    std::function<void()> onClick; void setIcon(Icon); void setOn(bool);            // on: accentText, on and hovered: accentPillText
-    void setEnabled(bool) override; float hitInset = 6; };                          // clickable that much around the drawing
-class PlayButton : public Widget { public: std::function<void()> onClick; void setPlaying(bool); };      // round, 34, accent
-class Segments : public Widget { public: explicit Segments(std::vector<std::wstring>); std::function<void(int)> onSelect;
-    int selected() const; void select(int); float preferredWidth() const; };        // changes on release; never takes the arrow keys
-class CaptionButtons : public Widget { public: enum class Button { None, Minimize, Maximize, Close }; explicit CaptionButtons(bool withMaximize = true);
-    std::function<void(Button)> onButton; Button buttonAt(Point) const; void setMaximized(bool); void setActive(bool);
-    void maximizeHover(bool); void maximizePress(bool down); };                     // 36 x 28 each; what Snap Layouts needs, as TitleBar had
-class PushButton …  bool isDefault = accent, with shadow and light edge; else white 8 %, edge white 12 %; std::optional<Icon> icon;
+class Button : public Widget { public: std::function<void()> onClick; };           // base of the next three: press, release, shadow
+class PushButton : public Button { std::wstring text; bool isDefault; std::optional<Icon> icon; float preferredWidth() const; };   // default: accent with shadow and light edge; else white 8 %, edge 12 %
+class PlayButton : public Button { static constexpr float kSize = 34; void setPlaying(bool); };          // round, accent, takes clicks in the circle only
+class IconButton : public Button { IconButton(Icon, float iconSize = 16);           // nothing until hovered, then controlHover, 8 round
+    void setIcon(Icon); void setOn(bool); bool on() const;                          // on: accentText, on and hovered: accentPillText
+    float hitInset = 6; float preferredWidth() const; };                            // the BOUNDS are the body: 28 x 28 for an icon of 16. Clickable hitInset around the icon, at least the bounds
+class Segments : public Widget { explicit Segments(std::vector<std::wstring>); std::function<void(int)> onSelect; int selected() const; void select(int);
+    static constexpr float kHeight = 27; float preferredWidth() const; Rect segmentBounds(int) const; };  // changes on release; never takes the arrow keys
+class CaptionButtons : public Widget { enum class Button { None, Minimize, Maximize, Close }; explicit CaptionButtons(bool withMaximize = true);
+    static constexpr float kWidth = 36, kHeight = 28; float preferredWidth() const; std::function<void(Button)> onButton;
+    Button buttonAt(Point) const; Rect buttonBounds(Button) const; void setMaximized(bool); void setActive(bool);
+    void maximizeHover(bool); void maximizePress(bool down); };                     // for the WM_NC mouse messages of the middle button. No tooltips yet
+Timeline: bool onGlass; Point pointAt(fraction); Rect gripBounds(bool isA);     Slider: bool quiet, onGlass; Point pointAt(value);
+ListView: Rect rowBounds(size_t row); bool windowActive;                        SearchField: std::wstring shortcut = L"Ctrl F"; Rect clearBounds();
 ```
+- `CaptionButtons` draws from the **lower left** of its bounds; room above and to the right belongs to the button beside it. In a maximised window its bounds go into the corner of the screen.
+- `ListView` paints fill and edge of a row by itself and hands `paintRow` the inset body (6 from each side, 38 high). New in the model: `virtual bool current(size_t row) const` for the row that plays. `Tabs` stays until task 4 has put `Segments` in its place.
+- A quiet slider shows its knob only while hovered or dragged. An upright slider fills from the bottom.
+- `setVisible` and `setEnabled` of any widget, also of one that holds others, repaint the shadows in it too. A control that is disabled while pressed gets `onCaptureLost()` instead of the release; nobody has to think of it.
+
 Timeline: track 4, knob 12, hit height stays 22, section `loopFill` 10 high with edges of 2 in `loop`, grips of 10 that win over the knob, letters A and B only on hover or while dragged. Slider: the same track; `bool quiet`
 fills with `volumeFill` instead of `accentBar`; mark at the notch. List: rows `theme::row`, no stripes, inset 6, radius 9, scroll bar as today. Search field: magnifier 14, hint left, keycap "Ctrl F" that gives way to the
-clear button. A widget with a shadow invalidates `shadowReach` around itself.
+clear button. A widget that paints beyond its bounds calls `invalidate(bounds().inset(-reach, -reach))`; what lies beside it repaints the shadow only if a child as large as the shadow paints it, as in `Button`.
 
 **Tests:** all of `ui_gallery --test` with places taken from the widgets; new: `segments_change_on_release_and_leave_the_arrow_keys`, `inter_is_built_in` (family "Inter" for three weights, no file opened), `text_falls_back_without_inter`,
 `digits_have_one_width`, `other_scripts_are_drawn` (no missing glyph in seven scripts), `every_icon_draws_at_every_size` (8 to 40, at 1, 1.5, 2, 3), `words_have_contrast` (the pairs of the table on sheet, sidebar, blue, row, solid glass:
@@ -158,17 +181,24 @@ constexpr bool glassAllowed(const GlassConditions& c) { return c.transparency &&
 GlassConditions glassConditions();            // read again when Windows says that something changed, never on a timer
 void forceGlass(std::optional<bool>);         // tests and ATOM_TEST, as forceScale
 namespace glass { tint = rgb(0x26272B, .54f), solid = rgb(0x26272B), edge = white 12 %; dim = .64f, blur = 18, radius = 12, barShadow = 32, menuShadow = 24, panelShadow = 32, shadowOpacity = .6f; }
-// layer.h
-class Layer : public Widget { public: explicit Layer(float shadow = glass::barShadow); void show(); void hide(int ms); bool shown() const; };   // paints glass, edge and shadow; children on top
+// layer.h                                    // the bounds are the glass box; hidden at first; its shadow lies outside the bounds
+class Layer : public Widget { public: explicit Layer(float shadow = glass::barShadow); void show(int ms = 0); void hide(int ms); bool shown() const; };
 // window.h
 Params::overChildren   // our pixels lie above child windows (target with topmost = TRUE). Default false, as today. A hole also needs Params::transparent
-Params::glassMargin    // a popup whose box, this far inside, lies on glass of the main window's pixels
+Params::glassMargin    // a popup whose box, this far inside, lies on glass of the main window's pixels. Order in Params: transparent, overChildren, glassMargin, activates
 void showBase(bool);
-void setPicture(IDXGISwapChain*, RECT px, bool scaled = false);     // null: none. scaled: until the engine has the new size (change of view)
-void setGround(bool);                                               // off while a child window shows the picture
+void setPicture(IDXGISwapChain*, RECT px, bool scaled = false);     // null or an empty RECT: none. scaled: until the engine has the new size (change of view)
+void setGround(bool);                                               // off while a child window shows the picture: glass is solid then
+class Window::Batch { explicit Batch(Window&); };                   // all changes while it lives reach the screen in one Commit, with the repaint
+// Widget
+void invalidate(Rect);                                              // a part of the widget, or more than it
 ```
-- **Glass of a layer:** a visual with `IDCompositionRectangleClip` (radii 12 × scale); in it black, then a visual with `CreateGaussianBlurEffect` (`SetInput(0, nullptr, 0)`, border HARD, deviation 18 × scale) at opacity
-  `dim`; in that the picture's chain and, if shown, the base's chain, clipped to the box grown by 3 deviations. Above it the layer's own premultiplied chain (WARP): shadow only outside the box, tint, edge, content.
+- **What users of a layer have to know:** a class of its own that overrides `paint()` calls `Layer::paint()` first. A click on bare glass goes to the layer and, if that does not handle it, to its parent, never to a widget beside the layer that lies under it. A layer cannot hold another layer. It may rebuild its children while it is shown or fading.
+  `Widget::setVisible` on a layer is `show()` / `hide(0)`. A second `hide()` does not start the fade again; `show()` during a fade turns it round.
+- **What users of a glass popup have to know:** the window paints shadow, tint and edge of the box itself, **before** `onPaint()`. So a menu or panel with `glassMargin` drops its own `drawShadow`, ground and edge. The box is the client area less the margin.
+- Every call outside a `Batch` reaches the screen at once, for popups too. What `onLayout` does during `WM_SIZE` is one Commit with the repaint. New pixels in a chain that is already shown appear when they are presented, not with the Commit.
+- **Glass of a layer:** a visual with `IDCompositionRectangleClip` (radii 12 × scale); in it black, then a visual with `CreateGaussianBlurEffect` (`SetInput(0, nullptr, 0)`, border HARD, deviation 18 × scale), dimmed to
+  `dim` by a black sheet of 36 % on top of the copies (the same result as an opacity, with one picture less); in that the picture's chain and, if shown, the base's chain, clipped to the box grown by 3 deviations. Above it the layer's own premultiplied chain (WARP): shadow only outside the box, tint, edge, content.
 - **Why `dim`:** tint 54 % alone gives `f1f2f6` 3.07:1 over a white film. With the blurred picture at 64 % over black: `text` 5.61, `textSecondary` 4.11, `accentText` 3.56, `textQuiet` 3.20, and on the pills of the bars `loop` on `loopPill` 3.10,
   `textSecondary` on `controlHover` 3.03. (At 70 % the pills have 2.87 and 2.78, `textQuiet` 2.88: too little.) An icon that is on and hovered takes `accentPillText`, because `accentText` has only 2.63 there. Over dark pictures nothing
   changes. Glass over a bright scene is therefore darker than in the mockup. On purpose.
@@ -183,7 +213,8 @@ void setGround(bool);                                               // off while
 
 **Tests** (`glass_tests.cpp`, own small windows on a moving test picture, `PrintWindow`): `glass_shows_what_is_behind_it`, `glass_is_solid_when_windows_says_so` (all five conditions, also switched while shown), `words_on_glass_can_be_read` (white, black,
 stripes; on a layer and on a popup, measured in the picture: 4.5:1 for `text`, 3:1 for `textSecondary`, `textQuiet` and the pills), `a_hidden_layer_takes_no_click_and_no_memory` (and draws nothing while its widgets change), `two_layers_fade_apart`, `a_layer_repaints_only_itself`, `the_window_without_base_shows_the_picture`,
-`a_popup_blurs_the_main_window_at_the_right_place` (moved, half outside, 1.5, a submenu, a dropdown of a panel), `a_new_picture_chain_reaches_every_glass`, `controls_lie_above_a_child_window` (and the main window gets the mouse), `layers_survive_device_loss`, `nothing_is_committed_without_a_change`.
+`a_popup_blurs_the_main_window_at_the_right_place` (moved, half outside, 1.5, a submenu, a dropdown of a panel), `a_new_picture_chain_reaches_every_glass`, `controls_lie_above_a_child_window` (and the main window gets the mouse), `layers_survive_device_loss`, `nothing_is_committed_without_a_change`. As built there are 27, also for resizing, fading popups, layers in hidden parts, a picture without room and leaks. `glass_tests --pictures <folder>` and `--measure` exist too.
+A dropdown of a panel is checked only as a popup owned by a popup; task 4 looks at the real one.
 All window tests of `ui_checks.inl` still pass unchanged, `child_window_is_above_our_pixels` too (default).
 
 ## Task 3: engine, messages, places
@@ -251,6 +282,7 @@ Colours: HDR10, HLG and SDR clip in both ways at most 2/255 apart (it was 1/255 
 
 ## Task 4: menus, tooltips, panels
 Answers for 17, 21, 50, 51, 52, 53, 57 (texts), 58 and 59 (window titles stay) of map section 17.
+- **How glass comes in:** `Params::glassMargin = glass::menuShadow` or `glass::panelShadow`; then `drawShadow` and the own ground and edge go (the window has painted them before `onPaint()`), and places count from the box, the client area less the margin. Colours of the old block (`menu…`, `panel…`) go too.
 - **Menu:** glass popup, margin `menuShadow` 24, radius 12, padding 6, item 28, radius 8, separator 9, check column 24, shortcut right in `textQuiet`. The item under the pointer is solid `accent` with `onAccent`, its shortcut too. Disabled `textDisabled`. Behaviour, keys,
   scroll strips, walking and `trackMenu…` signatures stay. Dropdown lists use the same.
 - **Tooltip and value bubble:** solid `glass::solid`, edge white 12 %, radius 8, Small, no blur (it is gone in a second). Times as today: 500 ms.
@@ -264,6 +296,9 @@ Answers for 17, 21, 50, 51, 52, 53, 57 (texts), 58 and 59 (window titles stay) o
 
 ## Task 5: bars and sign
 Answers for 1, 3 to 14, 16, 19, 22 (glass title), 44 to 46, 58.
+- **Parts that are there:** `PlayButton`, `IconButton` (the row's sizes are those of the icons; its bounds are 12 larger, so the gaps of this plan are measured between the icons), `Timeline` and `Slider` with `onGlass = true` on glass, `quiet = true` for the volume in both forms. The shadow of `PlayButton` reaches 16 beyond it.
+  Glass, edge and shadow come from `Layer::paint()`; bars come with `show(140)`, go with `hide(260)`, the sign with `show()` and `hide(160)`. A bar that takes the wheel or a click on its bare glass handles it itself.
+- **Until the sign is in the window (task 8) the player shows no messages at all**: no "+10 s", no volume, no refused subtitle file. The engine writes none any more. `App::message()` with `kMessage` has them; `serial` changes with every one, also when the words are the same.
 - **ControlBar** keeps constructor and `refresh`; `hud` now means "floating". Both forms share the parts and `places()`.
 - **Footer** (52, ground `sheet` to `sheetBottom`, line `hairlineStrong`; padding 12, gap 11): previous 16, back 20, play 34, forward 20, next 16, stop 16, A-B pill, time, track, time left, speaker 18, volume 84, sliders 18, video view (`Enlarge`) 18, full screen 18. If the track
   would get narrower than 90, these go in this order: volume shrinks to 46, previous and next, video view, A-B, sliders, time left, stop, time. Never: back, play, forward, track, speaker, volume 46, full screen.
@@ -282,6 +317,9 @@ Answers for 1, 3 to 14, 16, 19, 22 (glass title), 44 to 46, 58.
 
 ## Task 6: playlist view
 Answers for 2, 15, 18, 20, 22 to 25, 28, 29, 31 to 43 and 58.
+- **Known fault to repair here:** `List::rowAt` in `library_view.cpp` counts with half an old row (`theme::rowHeight / 2`, 12), but rows are 38 high: tooltips can belong to the wrong row or be missing. Use `rowBounds` or `theme::row`, with a check.
+- **Parts that are there:** fill the window with `theme::window`, then `drawGlows`; `drawAppTile` for the tile; `drawAccentShadow`, `theme::accent` and `fillTopLight` for the chosen entry; `countPill…` for the pills, `tile…` for the tiles. `paintRow` gets the inset body with fill and edge already painted, so the columns are laid out
+  anew. The model says with `current(row)` which row plays; the list then lights its body as this task wants it (plays, selected, both, not in front). `punchHole` needs a window with `transparent = true`.
 - `LibraryView` now covers the whole client area. `library_layout.h`: `struct LibraryLayout { ui::Rect sidebar, sheet, toolbar, titleBlock, list, footer; bool small; }; LibraryLayout libraryLayout(ui::Size, bool maximized);` For 960x620: sidebar 6,6 164x608; sheet 176,6 778x608;
   toolbar 44, title block 53, list 176,103 778x459, footer 176,562 778x52. Below a width of 640 the sidebar is 44 wide: icons with tooltips, no caption, no card.
 - New: `footerSlot()` (where the main window puts the control bar), `captions()`, `isDragArea(Point)`, `setUpdate(text, tooltip)`, `setMaximized(bool)`, `std::function<void(RECT)> onMenu`. `previewSlot()`, `dragOver`, `dropIndex`, search and key functions stay. The view paints glows, sidebar, sheet and
@@ -308,16 +346,23 @@ Answers for 54 to 57.
 - **Update from 1.0.0**, only in the test boxes of `setup_tests`, never on the real account: `an_update_from_1_0_0_brings_the_new_files` (file list of the 1.0.0 stage, then 2.0.0: `OFL-Inter.txt` there, nothing old left, choices and shortcuts kept, removal leaves nothing), `settings_of_1_0_0_are_read` (an ini written once by `build/v1/AtomPlayer.exe` in a
   `--data-dir`: volume, equalizer, place, automatic updates). Ini and file list lie as small files in `tests/data/v1`, so that the tests run in a clean copy. Never start the real 1.0.0 setup: it would work on the real account. That 1.0.0 refuses to replace 2.0.0 is the rule of `an_update_never_goes_back_a_version`
   and `newer_version_is_left_alone`: run both also with 2.0.0 installed and 1.0.0 offered. In the setups' resources and in "Apps" the version reads 2.0.0.
+- **Parts that are there:** `PushButton` with `isDefault` for the main one (its shadow needs 16 around it), `CaptionButtons(false)`, `ProgressBar` (6 high), `drawGlows`. Inter is already built into both programs (+0.88 MB each).
 - **Tests:** all of `setup_preview --test` with places from the widgets; new `the_card_holds_every_text` (longest reason, longest path, at 1, 1.5, 2, 3), `setup_has_inter_and_glows`.
 - **Pictures** at 100, 150, 200 %: the 17 of today; the first page beside the mockup (glows, card, button).
 
 ## Task 8: main window
 Answers for 2, 13, 22, 24 to 30, 47 to 49, 52, 59 (window titles stay) and 60 as a whole.
+- **First, a real fault of 1.0.0:** `MainWindow` frees its `Impl` with the `VideoHost` in it before the base class destroys the window; `VideoHost::handle` then writes `hwnd_` into freed memory at `WM_NCDESTROY` (`video_host.cpp`). It happens when a `MainWindow` is destroyed while its window is open, as the checks do, so `window_preview --test` ends now and then with 0xC000041D.
+  Tried in a throwaway copy: `~VideoHost() { if (hwnd_) DestroyWindow(hwnd_); }` gave no crash in 170 runs (one of them had 8 failed checks whose text is lost, 110 more were clean). `destroy()` in `~MainWindow` is wrong: it leaves a quit message behind and two checks fail.
+- `window_checks.inl`: `doubleClickRow` and the click in `a_removed_file_does_not_open_the_video_view` count with rows of 24 and the old bars. Ask `places()`.
 - One window, `overChildren = true` and `transparent = true` (else its chain ignores alpha and the hole is black). Playlist view: base on, control bar in `footerSlot()`, picture under the hole. Video view: base off; ground, picture over the whole client area, layers `GlassTitle`, `ControlBar`, `MenuBar`, `Sign`. Sound file in the video view: base on with glows, note tile and title (Large), bars stay.
-- **Change of view:** new size to the engine at once; until its chain has it, the picture is scaled to its new place (`scaled`). **Resizing:** layout, Commit, then the size to the engine; never scaled, a black strip for a frame or two is right.
-- `MainWindow` passes `App::start` the way and the size of the picture: `Composition`, or `Window` if `testSwitch("engine-window")`. With `Window`: `VideoHost` (disabled for the mouse, so all input comes to the main window) goes where the picture goes, `setGround(false)`, glass solid. `VideoView` takes click, double click, right click, wheel and pointer in both cases; `VideoHost` loses its callbacks.
+- **Change of view:** `showBase`, `setPicture` and the new places of the layers in one `Window::Batch`; new size to the engine at once; until its chain has it, the picture is scaled to its new place (`scaled`). **Resizing:** what `onLayout` does, `setPicture` too, is one Commit with the repaint; after it the size goes to the engine; never scaled, a black strip for a frame or two is right.
+- `MainWindow` passes `App::start` the way and the size of the picture: `Composition`, or `Window` if `testSwitch("engine-window")`. With `Window`: `VideoHost` (disabled for the mouse, so all input comes to the main window) goes where the picture goes, `setGround(false)`, glass solid. `VideoView` takes click, double click, right click, wheel and pointer in both cases; `VideoHost` loses its callbacks. When `App::drawing()` becomes `Window` later (`kPictureChain`), the same is done then; after `setGround(false)` comes `setGround(true)` only if a chain is there again.
+- `App::screenChanged()` at `WM_DISPLAYCHANGE` and when the window reaches another monitor. The size of the picture comes from `App::pictureSize()`, never from the chain itself.
+- `main.cpp` reads `solid` and `bare` (`testSwitch`): `ui::forceGlass(false)` for the first, the word to `BarsLife` for the second. `prepareFonts()` as the first statement of a start with a window may win a little more; measure it.
+- `CaptionButtons` has no tooltips yet, and the `WM_NC` mouse messages of the middle button have to be handed to `maximizeHover` and `maximizePress`.
 - **The picture:** at `kPictureChain` the window calls `setPicture(app.pictureChain(), …)`, also when it is null, and commits in the same turn. `MainWindow::Impl::close()` calls `setPicture(nullptr, {})` and commits **before** `app.shutdown()`.
-- **Arrow keys:** a skip now brings `kMessage` with every tap, which would leave the short path of `changed()` (`changes == kPosition`). It becomes `!(changes & ~(kPosition | kMessage))` and touches only the shown bar, the playing row and the sign: no layout, no title, no list. (Task 3 has done so for the bar; the row and the sign are still to come.)
+- **Arrow keys:** a skip now brings `kMessage` with every tap, which would leave the short path of `changed()` (`changes == kPosition`). It becomes `!(changes & ~(kPosition | kMessage))` and touches only the shown bar, the playing row and the sign: no layout, no title, no list. Task 3 has done so, but passes on only `kPosition` to the bar: the row and the sign have to be added **there**, or no message will ever show.
 - **BarsLife** (`bars_life.*`, from `hud.*`; one timer, no poll): `struct Stay { bool paused, atEnd, sound, pointerOnBar, pointerOnPanel, menu, menuRow, dragging, filesOver; };` Bars show when a real move comes (a repeated position does not count) and while any of `Stay` is true. 2.5 s after the last move they go in 260 ms, and come in 140; the pointer hides with them, only over
   the picture and only while the program is in front. Both bars together. The same in the window and in full screen. Pausing brings them. `testSwitch("bare")`: never shown, all else works.
 - **Frame:** `WindowFrame` keeps its rules. `HTMAXBUTTON` from `captions()` of the bar on show, or none while it is away. The upper 5 and the corners resize, except when maximised; then the close button also takes the edge and the corner. Empty parts of toolbar, sidebar head and glass title are caption (drag, double click, system menu). Restore icon while maximised.
@@ -340,6 +385,9 @@ Answers for 2, 13, 22, 24 to 30, 47 to 49, 52, 59 (window titles stay) and 60 as
 - **Formats:** `test_formats.py` in composition mode; the line about "the 1.0.0 installer" in `docs/formats.md` follows the result.
 - **Mockup:** put own pictures beside `mockup-100/150/200.png`, go through them part by part, list every difference and why (known: rows 38, more controls, sign of forward right of the middle, darker glass over bright pictures).
 - **Security again:** `test_security.py` with `build/hostile`, `player_security.inl` in both ways, `setup_security.inl`, no new import in the three programs (`dumpbin /imports` against `build/v1`), CFG, CET and `DEPENDENTLOADFLAG` still set, no traffic while playing.
+- **`updater_tests` must be green before `package.ps1`:** `download_tries_again_after_a_failure` fails in whole runs on this PC since 2026-12-25, with the untouched 1.0.0 too, and passes alone. Defender takes the stub of the first checks (a copy of the test program, called `AtomPlayer-Setup-<next>.exe`) for `Trojan:Win32/Bearfoos.A!ml` and removes that
+  path about 20 s later, when the harmless file of this check lies there. Never switch Defender off or add an exclusion, and do not dress the stub up so that Defender misses it: tell the owner, who can report the false alarm to Microsoft. Scan the 2.0 setup with current signatures before anybody gets it.
+- Every state without anything over a paused picture (`ATOM_TEST=bare`; the sign alone was never measured): there 370 instead of 245 ms may come from the decoder's clock, see the trap above. Write down which states these are.
 - `scripts/package.ps1 -AllTests`: two equal builds, `dist\AtomPlayer-Setup-2.0.0.exe` below 45 MB (1.0.0: 33.4 MB, expected about 2 MB more). `AtomPlayer-Setup-1.0.0.exe` in `dist` stays untouched. Nothing is signed, committed to `main`, pushed or published.
 
 ---

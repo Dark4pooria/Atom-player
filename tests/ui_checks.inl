@@ -1067,6 +1067,42 @@ TEST(a_hole_is_transparent) {
     }
 }
 
+TEST(the_row_that_plays_is_lit_like_a_selected_one) {
+    initGraphics();
+    struct Films : ListView::Model {
+        size_t count() const override { return 5; }
+        bool current(size_t row) const override { return row == 1 || row == 2; }
+        void paintRow(Painter&, size_t, Rect, bool, bool) override {}
+    } films;
+    ListView list;
+    list.model = &films;
+    list.setBounds({0, 0, 200, 5 * theme::row});
+    list.modelChanged();
+    list.setSelection({2, 3});
+    const auto over = [](Color c, Color ground) {
+        const auto mix = [&](float a, float b) { return static_cast<int>(std::lround((a * c.a + b * (1 - c.a)) * 255)); };
+        return std::array{mix(c.b, ground.b), mix(c.g, ground.g), mix(c.r, ground.r)};
+    };
+    for (const bool active : {true, false}) {
+        list.windowActive = active;
+        const Picture p = drawn({200, 5 * theme::row}, 1, [&](Painter& painter) { list.paint(painter); });
+        REQUIRE(!p.pixels.empty());
+        const auto shows = [&](float x, float y, Color c) {
+            const uint32_t px = p.pixels[static_cast<size_t>(y) * p.w + static_cast<size_t>(x)];
+            const auto wanted = over(c, theme::sheet);
+            for (int i = 0; i < 3; ++i) if (std::abs(static_cast<int>(px >> 8 * i & 255) - wanted[i]) > 1) return false;
+            return true;
+        };
+        const auto body = [&](size_t row) { return middle(list.rowBounds(row)); };
+        const Color one = active ? theme::rowOn : theme::rowOnInactive, both = active ? theme::rowBoth : theme::rowOnInactive;
+        CHECK(shows(body(0).x, body(0).y, {0, 0, 0, 0}));
+        CHECK(shows(body(1).x, body(1).y, one));              // plays
+        CHECK(shows(body(2).x, body(2).y, both));             // plays and is selected
+        CHECK(shows(body(3).x, body(3).y, one));              // is selected
+        if (active) CHECK(shows(body(2).x, list.rowBounds(2).y, theme::rowBothEdge));
+    }
+}
+
 TEST(a_progress_bar_is_six_high) {
     initGraphics();
     for (const float scale : {1.0f, 1.5f, 2.0f}) {

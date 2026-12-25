@@ -192,10 +192,10 @@ void ListView::paint(Painter& p) {
     size_t row = static_cast<size_t>(d.scroll / kRow);
     for (float y = bounds_.y + snap(static_cast<double>(row) * kRow - d.scroll); y < bounds_.bottom() && row < d.count; y += kRow, ++row) {
         const Rect body{bounds_.x + theme::rowInset, y, bounds_.w - 2 * theme::rowInset, kRow};
-        const bool selected = d.selected[row], hovered = hover == row;
-        if (selected) {
-            p.fillRounded(body, theme::rowRadius, windowActive ? theme::rowOn : theme::rowOnInactive);
-            if (windowActive) p.strokeRounded(body, theme::rowRadius, theme::rowOnEdge);
+        const bool selected = d.selected[row], hovered = hover == row, current = model->current(row), both = selected && current;
+        if (selected || current) {
+            p.fillRounded(body, theme::rowRadius, !windowActive ? theme::rowOnInactive : both ? theme::rowBoth : theme::rowOn);
+            if (windowActive) p.strokeRounded(body, theme::rowRadius, both ? theme::rowBothEdge : theme::rowOnEdge);
         } else if (hovered) {
             p.fillRounded(body, theme::rowRadius, theme::rowHover);
         }
