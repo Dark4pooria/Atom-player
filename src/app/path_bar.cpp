@@ -8,67 +8,93 @@ namespace {
 
 using namespace ui;
 
-constexpr float kLeft = 10, kBack = 22, kPadding = 6, kChevron = 10;
-
-TextStyle styleOf(bool last) { return last ? TextStyle::BodyStrong : TextStyle::Body; }
+constexpr float kLeft = 14, kTitleTop = 10, kTitle = 20, kDetailTop = 30, kDetail = 15;
+constexpr float kBack = 28, kBackLeft = 7, kBackTop = 14, kBackGap = 6, kStepPadding = 5, kStepHeight = 19, kChevron = 9;
 
 }  // namespace
 
 void PathBar::setPath(std::vector<std::wstring> names) {
     if (names == names_) return;
     names_ = std::move(names);
+    detail_.clear();
     layout();
     invalidate();
+}
+
+void PathBar::setDetail(std::wstring detail) {
+    if (detail == detail_) return;
+    detail_ = std::move(detail);
+    invalidate();
+}
+
+Rect PathBar::backBounds() const { return steps_.empty() ? Rect{} : steps_[0].box; }
+
+Rect PathBar::titleBounds() const {
+    const float left = steps_.empty() ? bounds_.x + kLeft : steps_[0].box.right() + kBackGap;
+    return {left, bounds_.y + kTitleTop, std::max(0.0f, bounds_.right() - left), kTitle};
+}
+
+Rect PathBar::detailBounds() const {
+    const Rect title = titleBounds();
+    return {title.x, bounds_.y + kDetailTop, title.w, kDetail};
 }
 
 void PathBar::layout() {
     steps_.clear();
     hot_ = down_ = -1;
     if (names_.size() < 2) return;
-    const Rect back{bounds_.x + 5, bounds_.y + 2, kBack, bounds_.h - 4};
-    const float left = back.right() + 4;
-    // As many of the last steps as fit; the open folder always shows.
+    const size_t above = names_.size() - 1;                    // the open folder itself is the title
+    steps_.push_back({{bounds_.x + kBackLeft, bounds_.y + kBackTop, kBack, kBack}, above - 1});
+    const Rect line = detailBounds();
+    // As many of the last steps as fit; the folder right above always shows.
     std::vector<float> widths;
     float total = 0;
-    for (size_t i = names_.size(); i-- > 0;) {
-        const float w = std::ceil(measureText(names_[i], styleOf(i + 1 == names_.size()))) + 2 * kPadding + (widths.empty() ? 0 : kChevron);
-        if (!widths.empty() && left + total + w > bounds_.right()) break;
+    for (size_t i = above; i-- > 0;) {
+        const float w = std::ceil(measureText(names_[i], TextStyle::Small)) + 2 * kStepPadding + (widths.empty() ? 0 : kChevron);
+        if (!widths.empty() && total + w > line.w + kStepPadding) break;
         widths.push_back(w);
         total += w;
     }
-    steps_.push_back({back, names_.size() - 2});
-    float x = left;
+    float x = line.x - kStepPadding;                           // the words stand below the title, not their boxes
     for (size_t i = widths.size(); i-- > 0;) {
-        const size_t depth = names_.size() - 1 - i;
         const float w = std::min(widths[i] - (i ? kChevron : 0), bounds_.right() - x);
-        steps_.push_back({{x, back.y, w, back.h}, depth});
+        steps_.push_back({Rect{x, line.y, w, line.h}.inset(0, (line.h - kStepHeight) / 2), above - 1 - i});
         x += widths[i];
     }
 }
 
 int PathBar::stepAt(Point p) const {
-    for (size_t i = 0; i < steps_.size(); ++i)
-        if (steps_[i].box.contains(p) && steps_[i].depth + 1 < names_.size()) return static_cast<int>(i);
+    for (size_t i = 0; i < steps_.size(); ++i) if (steps_[i].box.contains(p)) return static_cast<int>(i);
     return -1;
 }
 
 void PathBar::paint(Painter& p) {
-    if (names_.size() == 1) p.text(names_[0], {bounds_.x + kLeft, bounds_.y, bounds_.w - kLeft, bounds_.h}, TextStyle::BodyStrong, theme::text);
+    if (names_.empty()) return;
+    p.text(names_.back(), titleBounds(), TextStyle::Page, theme::text);
+    if (steps_.empty()) return p.text(detail_, detailBounds(), TextStyle::Small, theme::textQuiet);
     for (size_t i = 0; i < steps_.size(); ++i) {
         const Rect box = steps_[i].box;
-        const bool hot = hot_ == static_cast<int>(i), last = steps_[i].depth + 1 == names_.size();
-        if (hot) p.fillRounded(box, theme::radius, {1, 1, 1, down_ == hot_ ? 0.06f : 0.12f});
-        const Color ink = hot || last ? theme::glyphOn : theme::textSecondary;
+        const bool hot = hot_ == static_cast<int>(i);
+        if (hot) p.fillRounded(box, i ? box.h / 4 : theme::controlRadius, down_ == hot_ ? theme::controlDown : theme::controlHover);
         if (i == 0) {
-            p.icon(Icon::ArrowLeft, box.centered(13, 13), hot ? theme::glyphOn : theme::glyph);
+            p.icon(Icon::ArrowLeft, box.centered(16, 16), theme::glyph);
             continue;
         }
-        if (!last) p.icon(Icon::ChevronRight, Rect{box.right(), box.y, kChevron, box.h}.centered(9, 9), theme::textSecondary);
-        p.text(names_[steps_[i].depth], box.inset(kPadding, 0), styleOf(last), ink);
+        p.text(names_[steps_[i].depth], box.inset(kStepPadding, 0), TextStyle::Small, hot ? theme::text : theme::textQuiet);
+        if (i + 1 < steps_.size()) p.icon(Icon::ChevronRight, Rect{box.right(), box.y, kChevron, box.h}.centered(kChevron, kChevron), theme::textQuiet);
     }
 }
 
-std::wstring PathBar::tooltipAt(Point p) const { return stepAt(p) == 0 ? L"Back to " + names_[steps_[0].depth] : L""; }
+std::wstring PathBar::tooltipAt(Point p) const {
+    const int step = stepAt(p);
+    if (step == 0) return L"Back to " + names_[steps_[0].depth] + L" (Backspace)";
+    if (step > 0) {
+        const std::wstring& name = names_[steps_[step].depth];
+        return std::ceil(measureText(name, TextStyle::Small)) + 2 * kStepPadding > steps_[step].box.w ? name : L"";
+    }
+    const Rect title = titleBounds();
+    return !names_.empty() && title.contains(p) && measureText(names_.back(), TextStyle::Page) > title.w ? names_.back() : L"";
+}
 
 void PathBar::setHot(int step) {
     if (step == hot_) return;
