@@ -6,7 +6,20 @@ struct Shot {
     uint32_t at(int x, int y) const { return x < 0 || y < 0 || x >= w || y >= h ? 0xDEAD00 : pixels[static_cast<size_t>(y) * w + x] & 0xFFFFFF; }
 };
 
+// Until everything that was drawn is there: on a busy PC that takes longer than a frame.
+void finish(ID3D11Device* device) {
+    ComPtr<ID3D11DeviceContext> context;
+    ComPtr<ID3D11Query> done;
+    const D3D11_QUERY_DESC desc{D3D11_QUERY_EVENT, 0};
+    device->GetImmediateContext(&context);
+    if (FAILED(device->CreateQuery(&desc, &done))) return;
+    context->End(done.Get());
+    context->Flush();
+    for (int i = 0; i < 2000 && context->GetData(done.Get(), nullptr, 0, 0) == S_FALSE; ++i) Sleep(1);
+}
+
 Shot capture(HWND hwnd) {
+    if (devices()) finish(devices()->d3d.Get());
     RECT r;
     GetWindowRect(hwnd, &r);
     Shot shot{r.right - r.left, r.bottom - r.top, {}};
@@ -107,6 +120,7 @@ public:
         if (FAILED(chain_->GetBuffer(0, IID_PPV_ARGS(&back)))) return;
         context_->UpdateSubresource(back.Get(), 0, nullptr, pixels.data(), w_ * 4, 0);
         chain_->Present(0, 0);
+        finish(device_.Get());
     }
     void show(uint32_t color) { show([color](int, int) { return color; }); }
     IDXGISwapChain1* chain() const { return chain_.Get(); }

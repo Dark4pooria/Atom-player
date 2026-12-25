@@ -255,7 +255,7 @@ TEST(a_hidden_layer_takes_no_click_and_no_memory) {
     screen.press(130, 130);                       // held down while the layer goes
     CHECK_EQ(button->clicks, 1);
     CHECK_EQ(below->clicks, 1);
-    layer->hide(300);
+    layer->hide(1000);
     CHECK_EQ(button->lost, 1);
     screen.release(130, 130);
     screen.press(130, 130);                       // still to be seen, but gone for the mouse
@@ -267,8 +267,8 @@ TEST(a_hidden_layer_takes_no_click_and_no_memory) {
     pump(100);
     CHECK_EQ(button->paints, paints);
     CHECK(bufferBytes() > without);
-    layer->hide(300);                             // asked again: it does not start over
-    pump(280);
+    layer->hide(1000);                            // asked again: it does not start over
+    pump(980);
     CHECK_EQ(bufferBytes(), without);
     CHECK_COLOR(capture(screen.hwnd()).at(130, 130), 0x204060u, 0);
     layer->show();
@@ -310,25 +310,25 @@ TEST(two_layers_fade_apart) {
         return std::pair{part(shot.at(100, 140), 0), part(shot.at(440, 140), 0)};
     };
     CHECK(levels() == std::pair(255, 255));
-    a->hide(500);
-    pump(150);
+    a->hide(1500);                                // long, so that a pause of the PC does not matter
+    pump(300);
     auto [first, second] = levels();
     CHECK(first > 20 && first < 235);
     CHECK_EQ(second, 255);
-    b->hide(500);
-    a->show(500);                                 // turns back from where it is
-    pump(100);
+    b->hide(1500);
+    a->show(1500);                                // turns back from where it is
+    pump(300);
     std::tie(first, second) = levels();
     CHECK(first > 60);
     CHECK(second > 20 && second < 235);
-    pump(600);
+    pump(1400);
     CHECK(levels() == std::pair(255, 0));
-    b->show(400);
-    pump(120);
+    b->show(1500);
+    pump(300);
     std::tie(first, second) = levels();
     CHECK_EQ(first, 255);
     CHECK(second > 20 && second < 235);
-    pump(450);
+    pump(1400);
     CHECK(levels() == std::pair(255, 255));
 }
 
@@ -543,11 +543,11 @@ TEST(a_popup_fades_with_its_glass) {
     popup.fadeTo(0, 0);
     popup.appear();
     CHECK_COLOR(capture(popup.hwnd()).at(94, 84), 0u, 0);
-    popup.fadeTo(1, 400);
-    pump(120);
+    popup.fadeTo(1, 1500);
+    pump(300);
     const int half = part(capture(popup.hwnd()).at(94, 84), 8), full = part(behindGlass(0xFFFFFF), 8);
     CHECK(half > 8 && half < full - 6);
-    pump(450);
+    pump(1400);
     CHECK_COLOR(capture(popup.hwnd()).at(94, 84), behindGlass(0xFFFFFF), 3);
 }
 
@@ -685,12 +685,18 @@ TEST(controls_lie_above_a_child_window) {
         POINT at = client;
         ClientToScreen(screen.hwnd(), &at);
         HWND hit = WindowFromPoint(at);
-        for (int attempt = 0; attempt < 10 && hit != screen.hwnd() && GetAncestor(hit, GA_ROOT) != screen.hwnd(); ++attempt) {      // something else covers it
+        for (int attempt = 0; attempt < 50 && GetAncestor(hit, GA_ROOT) != screen.hwnd(); ++attempt) {
             SetWindowPos(screen.hwnd(), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             pump(100);
             hit = WindowFromPoint(at);
         }
-        CHECK(hit == screen.hwnd());
+        char other[64]{};
+        if (GetAncestor(hit, GA_ROOT) != screen.hwnd()) {
+            GetClassNameA(hit, other, sizeof other);
+            atom::test::fail(__FILE__, __LINE__, std::string("covered by a window of another program: ") + other);
+        } else {
+            CHECK(hit == screen.hwnd());
+        }
     }
     // With the picture as a chain the child is covered, and the glass is glass again.
     screen.film.show(0x00FF00u);
