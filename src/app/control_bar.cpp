@@ -19,7 +19,7 @@ enum Part { Previous, Back, Play, Forward, Next, Stop, Repeat, Ab, Subtitles, Ti
 constexpr std::string_view kNames[kParts] = {"previous", "back", "play", "forward", "next", "stop", "repeat", "ab", "subtitles", "time", "track", "left",
                                              "speaker", "volume", "percent", "sliders", "view", "full"};
 
-constexpr float kIcon = 16, kLargeIcon = 17, kReach = 6;                       // large: signs that do not fill their square, as big as in the mockup
+constexpr float kIcon = 16, kReach = 6;
 constexpr float kFooterSkip = 20, kGlassSkip = 21;                              // the 10 seconds are the largest signs of the bar
 constexpr float kFooterPadding = 12, kFooterGap = 11;
 constexpr float kGlassPadding = 15, kGlassGap = 13, kTimeGap = 10;              // the edge of the glass and 14
@@ -98,12 +98,12 @@ struct ControlBar::Impl {
         play->onClick = [this] { runCommand(Cmd::PlayPause, app, host); };
         button(Forward, Icon::Forward10, L"Forward 10 seconds (Right)", Cmd::SkipForward10, skip);
         button(Next, Icon::Next, L"Next (N)", Cmd::Next);
-        button(Stop, Icon::Stop, L"Stop (S)", Cmd::Stop, kLargeIcon);
+        button(Stop, Icon::Stop, L"Stop (S)", Cmd::Stop);
         repeat = button(Repeat, Icon::Repeat, repeatText(RepeatMode::Off), Cmd::RepeatCycle);
         loop = add(Ab, bar.emplace<LoopButton>(), LoopButton::width());
         loop->setTooltip(L"Repeat a section: set point A (B)");
         loop->onClick = [this] { runCommand(Cmd::AbPress, app, host); };
-        subtitles = button(Subtitles, Icon::Subtitles, L"Subtitles (V)", Cmd::None, kLargeIcon);
+        subtitles = button(Subtitles, Icon::Subtitles, L"Subtitles (V)", Cmd::None);
         subtitles->onClick = [this] { openMenu(Subtitles, subtitleMenu(app)); };
 
         elapsed = add(Time, bar.emplace<Label>(L"", TextStyle::Time), 0);
@@ -115,7 +115,7 @@ struct ControlBar::Impl {
         remaining = add(Left, bar.emplace<RemainingTime>(hud), 0);
         remaining->onToggle = [this] { showTimes(); };
 
-        speaker = button(Speaker, Icon::VolumeHigh, L"Mute (M)", Cmd::Mute, kLargeIcon);
+        speaker = button(Speaker, Icon::VolumeHigh, L"Mute (M)", Cmd::Mute);
         volume = add(Volume, bar.emplace<Slider>(0, 200, 100, 5), kWideVolume);
         volume->quiet = true;
         volume->onGlass = hud;
@@ -125,8 +125,8 @@ struct ControlBar::Impl {
         percent = add(Percent, bar.emplace<Label>(L"", TextStyle::TimeSmall, theme::textSecondary), std::ceil(measureText(L"200 %", TextStyle::TimeSmall)));
         effects = button(Effects, Icon::Sliders, L"Video and audio effects (Ctrl+E, Ctrl+Shift+E)", Cmd::None);
         effects->onClick = [this] { openMenu(Effects, effectsMenu()); };
-        view = button(View, Icon::Enlarge, L"Video view (L)", Cmd::LibraryToggle, kLargeIcon);
-        full = button(Full, Icon::FullscreenEnter, L"Full screen (F)", Cmd::FullscreenToggle, kLargeIcon);
+        view = button(View, Icon::Enlarge, L"Video view (L)", Cmd::LibraryToggle);
+        full = button(Full, Icon::FullscreenEnter, L"Full screen (F)", Cmd::FullscreenToggle);
         reserveTimes(0);
     }
 
