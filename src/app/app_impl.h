@@ -20,7 +20,7 @@ struct App::Impl {
     void stateChanged();
 
     // New versions (app_updates.cpp)
-    void startUpdater(HWND, UINT message, const std::wstring& testFeed, std::span<const PublicKey> testKeys);
+    void startUpdater(HWND, UINT msg, const std::wstring& testFeed, std::span<const PublicKey> testKeys);
     void updateChanged();
     void installWaitingUpdate();
 

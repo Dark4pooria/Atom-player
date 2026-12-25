@@ -386,6 +386,7 @@ void Window::Impl::mouseDown(MouseEvent e) {
         if (!w->onMouseDown(e)) continue;
         // The handler may have run a menu, which saw the release, or removed the widget.
         if (e.left && buttonDown && menus == menusShown() && w->window() == &self) {
+            if (!w->enabled_) return w->onCaptureLost();      // by its own press, so the release will not reach it
             captured = w;
             SetCapture(self.hwnd_);
             if (w->bubbleAt(e.pos)) updateTip(w, e.pos);

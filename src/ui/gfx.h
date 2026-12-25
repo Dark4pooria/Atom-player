@@ -66,7 +66,7 @@ void drawAppTile(Painter&, Rect);                                      // the pr
 // Creates the shared D3D11, Direct2D, DirectWrite and DirectComposition devices. Safe to call again.
 // Draws in software (WARP), on the graphics card where that fails. Windows rebuild themselves after device loss.
 bool initGraphics();
-void prepareFonts();                              // optional, before initGraphics(): reads the font on a second thread meanwhile
+void prepareFonts();                              // reads the font on a second thread. initGraphics() does so too; first thing in main() is earlier
 void shutdownGraphics();
 
 }  // namespace ui

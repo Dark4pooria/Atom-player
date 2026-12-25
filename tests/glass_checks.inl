@@ -162,13 +162,13 @@ double contrast(uint32_t a, uint32_t b) {
 struct Words { const char* name; Color ink, pill; double needed; };
 
 const Words kWords[] = {
-    {"text", rgb(0xF1F2F6), {0, 0, 0, 0}, 4.5},
-    {"textSecondary", rgb(0xCFD1D8), {0, 0, 0, 0}, 3},
-    {"textQuiet", rgb(0xB7B9C0), {0, 0, 0, 0}, 3},
-    {"accentText", rgb(0x9CC6FF), {0, 0, 0, 0}, 3},
-    {"loop on loopPill", rgb(0xFFD25C), rgb(0xFFD25C, .20f), 3},
-    {"textSecondary on controlHover", rgb(0xCFD1D8), rgb(0xFFFFFF, .13f), 3},
-    {"accentPillText on accentPill", rgb(0xB9D6FF), rgb(0x1874F4, .38f), 3},
+    {"text", theme::text, {0, 0, 0, 0}, 4.5},
+    {"textSecondary", theme::textSecondary, {0, 0, 0, 0}, 3},
+    {"textQuiet", theme::textQuiet, {0, 0, 0, 0}, 3},
+    {"accentText", theme::accentText, {0, 0, 0, 0}, 3},
+    {"loop on loopPill", theme::loop, theme::loopPill, 3},
+    {"textSecondary on controlHover", theme::textSecondary, theme::controlHover, 3},
+    {"accentPillText on accentPill", theme::accentPillText, theme::accentPill, 3},
 };
 constexpr float kLine = 14;                       // every kind of word: its pill, and in it a block of its ink
 

@@ -35,7 +35,7 @@ public:
     bool visible() const { return visible_; }
     void setVisible(bool);
     bool enabled() const { return enabled_; }
-    virtual void setEnabled(bool);
+    virtual void setEnabled(bool);               // false: a press that is under way ends with onCaptureLost()
     void setTooltip(std::wstring t) { tooltip_ = std::move(t); }
     virtual std::wstring tooltipAt(Point) const { return tooltip_; }
 
@@ -71,6 +71,7 @@ public:
     virtual void onTimer() {}
 
 protected:
+    void invalidateBranch();                     // with everything in it, however far that reaches
     bool hovered() const { return hovered_; }
     void startTimer(int ms);                     // one per widget, repeats onTimer(); only while something really moves
     void stopTimer();

@@ -23,23 +23,23 @@ Film::Pixels dusk(int w, int h, float time) {
 struct BarWords : Widget {
     void paint(Painter& p) override {
         const Rect b = bounds();
-        const Color ink = rgb(0xF1F2F6), quiet = rgb(0xCFD1D8);
+        const Color ink = theme::text, quiet = theme::textSecondary;
         p.text(L"12:41", {b.x + 14, b.y + 12, 50, 16}, TextStyle::Time, ink);
         p.text(L"-48:07", {b.right() - 64, b.y + 12, 50, 16}, TextStyle::Time, quiet, Align::Right);
         const Rect track{b.x + 64, b.y + 18, b.w - 136, 4};
-        p.fillRounded(track, 2, rgb(0xFFFFFF, .22f));
-        p.fillRounded({track.x, track.y, track.w * 0.21f, 4}, 2, rgb(0x4A95FF));
+        p.fillRounded(track, 2, theme::trackOnGlass);
+        p.fillRounded({track.x, track.y, track.w * 0.21f, 4}, 2, theme::accentBar);
         p.circle({track.x + track.w * 0.21f, track.y + 2}, 6, ink);
         const Icon icons[] = {Icon::Previous, Icon::Pause, Icon::Next};
         for (int i = 0; i < 3; ++i) p.icon(icons[i], Rect{b.x + b.w / 2 - 66 + 44 * i, b.y + 38, 44, 32}.centered(18, 18), ink);
-        p.fillRounded({b.x + 14, b.y + 44, 40, 20}, 6, rgb(0xFFD25C, .20f));
-        p.text(L"A-B", {b.x + 14, b.y + 44, 40, 20}, TextStyle::Small, rgb(0xFFD25C), Align::Center);
+        p.fillRounded({b.x + 14, b.y + 44, 40, 20}, 6, theme::loopPill);
+        p.text(L"A-B", {b.x + 14, b.y + 44, 40, 20}, TextStyle::Small, theme::loop, Align::Center);
         p.text(L"100 %", {b.right() - 64, b.y + 44, 50, 20}, TextStyle::Small, quiet, Align::Right);
     }
 };
 
 struct TitleWords : Widget {
-    void paint(Painter& p) override { p.text(L"Evening by the harbour.mkv", bounds().inset(14, 0), TextStyle::Title, rgb(0xF1F2F6), Align::Center); }
+    void paint(Painter& p) override { p.text(L"Evening by the harbour.mkv", bounds().inset(14, 0), TextStyle::Title, theme::text, Align::Center); }
 };
 
 void paintMenu(Painter& p, Rect box) {
@@ -49,9 +49,9 @@ void paintMenu(Painter& p, Rect box) {
     float y = box.y + 6;
     for (const auto& [name, keys] : lines) {
         const bool under = y > box.y + 50 && y < box.y + 80;
-        if (under) p.fillRounded({box.x + 6, y, box.w - 12, 28}, 8, rgb(0x1874F4));
-        p.text(name, {box.x + 30, y, box.w - 40, 28}, TextStyle::Body, rgb(0xF1F2F6));
-        p.text(keys, {box.x + 30, y, box.w - 48, 28}, TextStyle::Small, rgb(0xB7B9C0), Align::Right);
+        if (under) p.fillRounded({box.x + 6, y, box.w - 12, 28}, 8, theme::accent);
+        p.text(name, {box.x + 30, y, box.w - 40, 28}, TextStyle::Body, theme::text);
+        p.text(keys, {box.x + 30, y, box.w - 48, 28}, TextStyle::Small, theme::textQuiet, Align::Right);
         y += 28;
     }
 }

@@ -18,6 +18,13 @@ void Widget::invalidate(Rect area) {
     }
 }
 
+// Also what reaches out of it: the shadow of a button belongs to a child that is larger than the button.
+void Widget::invalidateBranch() {
+    invalidate();
+    for (auto& child : children_)
+        if (!child->asLayer()) child->invalidateBranch();
+}
+
 void Widget::setBounds(Rect r) {
     if (r.x == bounds_.x && r.y == bounds_.y && r.w == bounds_.w && r.h == bounds_.h) {
         layout();
@@ -32,9 +39,9 @@ void Widget::setBounds(Rect r) {
 void Widget::setVisible(bool visible) {
     if (Layer* layer = asLayer()) return visible ? layer->show() : layer->hide(0);
     if (visible == visible_) return;
-    invalidate();                                 // one of the two calls sees the widget visible
+    invalidateBranch();                           // one of the two calls sees the widget visible
     visible_ = visible;
-    invalidate();
+    invalidateBranch();
     Window* w = window();
     if (!w) return;
     if (!visible) {
@@ -48,7 +55,9 @@ void Widget::setVisible(bool visible) {
 void Widget::setEnabled(bool enabled) {
     if (enabled == enabled_) return;
     enabled_ = enabled;
-    invalidate();
+    invalidateBranch();
+    Window* w = window();
+    if (w && !enabled && w->impl_->captured == this) w->releaseCapture();         // the release would not reach it
 }
 
 void Widget::adopt(std::unique_ptr<Widget> child) {
@@ -62,6 +71,7 @@ void Widget::adopt(std::unique_ptr<Widget> child) {
 
 void Widget::removeAllChildren() {
     Window* w = window();
+    invalidateBranch();
     if (w) w->impl_->forget(*this);
     const bool layers = w && w->impl_->releaseLayers(*this);
     for (auto& child : children_) {
@@ -69,7 +79,6 @@ void Widget::removeAllChildren() {
         if (w) w->impl_->graveyard.push_back(std::move(child));
     }
     children_.clear();
-    invalidate();
     if (layers) w->impl_->sync();
 }
 

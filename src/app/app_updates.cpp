@@ -23,10 +23,10 @@ bool isInstalledCopy() {
 
 }  // namespace
 
-void App::Impl::startUpdater(HWND hwnd, UINT message, const std::wstring& testFeed, std::span<const PublicKey> testKeys) {
+void App::Impl::startUpdater(HWND hwnd, UINT msg, const std::wstring& testFeed, std::span<const PublicKey> testKeys) {
     installed = isInstalledCopy();
     if (!installed) updater.onlyTell();
-    updater.start(hwnd, message, &settings, [this] { updateChanged(); }, testFeed, testKeys);
+    updater.start(hwnd, msg, &settings, [this] { updateChanged(); }, testFeed, testKeys);
 }
 
 void App::Impl::updateChanged() {

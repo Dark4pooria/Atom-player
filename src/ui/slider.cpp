@@ -101,10 +101,4 @@ void Slider::onMouseLeave() {
 }
 void Slider::onCaptureLost() { if (std::exchange(dragging_, false)) invalidate(); }
 
-void Slider::setEnabled(bool enabled) {
-    if (enabled == enabled_) return;
-    onCaptureLost();                              // while disabled the release never arrives
-    Widget::setEnabled(enabled);
-}
-
 }  // namespace ui

@@ -131,12 +131,6 @@ void ButtonGroup::onMouseUp(const MouseEvent& e) {
 void ButtonGroup::onMouseLeave() { hot_ = -1; invalidate(); }
 void ButtonGroup::onCaptureLost() { down_ = -1; invalidate(); }
 
-void ButtonGroup::setEnabled(bool enabled) {
-    if (enabled == enabled_) return;
-    onCaptureLost();                              // while disabled the release never arrives
-    Widget::setEnabled(enabled);
-}
-
 // ---- Button ----------------------------------------------------------------------------------------------------
 
 struct Button::Body : Widget {
@@ -155,20 +149,6 @@ Button::Button(bool withShadow) : body_(emplace<Body>(*this)), reach_(withShadow
 
 void Button::repaint() { body_->invalidate(); }
 void Button::layout() { body_->setBounds(bounds_.inset(-reach_, -reach_)); }
-
-void Button::setVisible(bool visible) {
-    if (visible == visible_) return;
-    repaint();                                    // one of the two calls sees the button visible
-    Widget::setVisible(visible);
-    repaint();
-}
-
-void Button::setEnabled(bool enabled) {
-    if (enabled == enabled_) return;
-    down_ = false;                                // while disabled the release never arrives
-    Widget::setEnabled(enabled);
-    repaint();
-}
 
 bool Button::onMouseDown(const MouseEvent& e) {
     if (!e.left) return false;
@@ -293,6 +273,8 @@ void Checkbox::onMouseUp(const MouseEvent& e) {
     on_ = !on_;
     if (onChange) onChange(on_);
 }
+
+void Checkbox::onCaptureLost() { down_ = false; invalidate(); }
 
 // ---- Tabs ------------------------------------------------------------------------------------------------------
 

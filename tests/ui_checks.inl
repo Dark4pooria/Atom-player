@@ -138,6 +138,44 @@ TEST(a_slider_forgets_a_drag_while_disabled) {
     CHECK_NEAR(slider->value(), 20, 0.01);
 }
 
+TEST(every_control_forgets_a_press_while_disabled) {
+    Pad pad;
+    auto* box = pad.root().emplace<Checkbox>(L"Enable");
+    box->setBounds({10, 10, 80, 22});
+    auto* timeline = pad.root().emplace<Timeline>();
+    timeline->setBounds({10, 50, 200, 22});
+    timeline->setSeekable(true);
+    int changes = 0, ends = 0;
+    box->onChange = [&](bool) { ++changes; };
+    timeline->onSeek = [&](double, Timeline::Phase phase) { ends += phase == Timeline::Phase::End; };
+    pad.move(middle(box->bounds()));
+    pad.down(middle(box->bounds()));
+    box->setEnabled(false);
+    CHECK(GetCapture() != pad.hwnd());
+    box->setEnabled(true);
+    pad.up(middle(box->bounds()));                // of a press that began before
+    CHECK_EQ(changes, 0);
+    pad.move(timeline->pointAt(0.5));
+    pad.down(timeline->pointAt(0.5));
+    timeline->setEnabled(false);
+    CHECK_EQ(ends, 1);                            // its owner hears that the drag is over
+}
+
+TEST(a_control_may_be_disabled_by_its_own_press) {
+    Pad pad;
+    auto* slider = pad.root().emplace<Slider>(0, 100, 50, 5);
+    slider->setBounds({10, 10, 200, 22});
+    slider->onChange = [&](double) { slider->setEnabled(false); };
+    pad.move(slider->pointAt(80));
+    pad.down(slider->pointAt(80));
+    CHECK(GetCapture() != pad.hwnd());
+    pad.up(slider->pointAt(80));
+    slider->onChange = nullptr;
+    slider->setEnabled(true);
+    pad.move(slider->pointAt(20));                // no button is held
+    CHECK_NEAR(slider->value(), 80, 1);
+}
+
 TEST(a_widget_may_remove_itself) {
     Pad pad;
     Widget& root = pad.root();
@@ -1091,6 +1129,34 @@ TEST(a_shadow_leaves_nothing_behind) {
     pump(60);
     button->setEnabled(true);
     CHECK(look(window) == whole);
+}
+
+TEST(what_hides_a_button_hides_its_shadow) {
+    struct Bare : Window { void onPaint(Painter& p, Size s) override { p.fill({0, 0, s.w, s.h}, theme::sheet); } };
+    const auto look = [](Bare& window) { pump(60); return capture(window.hwnd()).pixels; };
+    Bare window;
+    window.create({.exStyle = WS_EX_TOOLWINDOW, .bounds = {40, 40, 240, 180}, .activates = false});
+    Widget* group = window.root().emplace<Widget>();
+    group->setBounds({40, 30, 80, 28});           // no larger than the button in it
+    ShowWindow(window.hwnd(), SW_SHOWNOACTIVATE);
+    const auto empty = look(window);
+    const auto add = [&] {
+        auto* button = group->emplace<PushButton>(L"Open");
+        button->isDefault = true;
+        button->setBounds(group->bounds());
+        return button;
+    };
+    Widget* button = add();
+    const auto whole = look(window);
+    REQUIRE(whole != empty);
+    for (Widget* hidden : {button, group}) {
+        hidden->setVisible(false);
+        CHECK(look(window) == empty);
+        hidden->setVisible(true);
+        CHECK(look(window) == whole);
+    }
+    group->removeAllChildren();
+    CHECK(look(window) == empty);
 }
 
 int runChecks(const std::string& filter) {

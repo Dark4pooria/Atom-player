@@ -145,7 +145,10 @@ void releaseUnusedMemory(bool anythingVisible) {
     if (!anythingVisible) d->dxgi->Trim();
 }
 
-bool initGraphics() { return devices() && directWrite() && composition(); }
+bool initGraphics() {
+    prepareFonts();                                         // while the devices are made, which takes about as long
+    return devices() && directWrite() && composition();
+}
 
 void shutdownGraphics() {
     releaseTooltip();
