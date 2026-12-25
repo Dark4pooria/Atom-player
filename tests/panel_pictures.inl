@@ -203,7 +203,7 @@ bool takePanelPictures(const std::wstring& folder) {
         stage.notice.say(L"Atom Player 2.0.0 is up to date.");
         stage.notice.hide();
         panel(stage.notice, L"notice", 120, 120);
-        stage.notice.say(L"This copy of Atom Player is not installed, so it cannot update itself. New versions are at github.com/Dark4pooria/Atom-player/releases.");
+        stage.notice.say(L"This copy of Atom Player is not installed, so it cannot update itself. New versions are at github.com/example-name/Atom-player/releases.");
         stage.notice.hide();
         panel(stage.notice, L"notice-long", 120, 120);
 

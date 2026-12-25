@@ -365,7 +365,7 @@ TEST(no_label_is_cut) {
         look("About", p.about, p.about.root());
         EnableWindow(p.notice.hwnd(), FALSE);                                       // shows without taking the focus
         for (const wchar_t* text : {L"Atom Player 1.0.0 is up to date.",
-                                    L"This copy of Atom Player is not installed, so it cannot update itself. New versions are at github.com/Dark4pooria/Atom-player/releases."}) {
+                                    L"This copy of Atom Player is not installed, so it cannot update itself. New versions are at github.com/example-name/Atom-player/releases."}) {
             p.notice.say(text);
             look("Notice", p.notice, p.notice.root());
             p.notice.hide();
