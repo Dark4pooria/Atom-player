@@ -142,7 +142,8 @@ bool MainWindow::open(const std::wstring& testFeed) {
 void MainWindow::Impl::changed(uint32_t changes) {
     if (closing) return;
     armTimer();
-    if (changes == kPosition) return refreshControls(changes);
+    // Each tap of an arrow key brings a message with its new position. Nobody shows messages yet, and a tap has to stay cheap.
+    if (!(changes & ~(kPosition | kMessage))) return changes & kPosition ? refreshControls(kPosition) : void();
     const bool wasStopped = std::exchange(stopped, app.stopped());
     const bool fewer = app.playlist().size() < std::exchange(files, app.playlist().size());      // another file follows a removed one
     library->refresh(changes);
