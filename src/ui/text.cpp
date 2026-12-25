@@ -1,29 +1,77 @@
 #include <array>
+#include "ui/controls.h"
 #include "ui/internal.h"
 
 namespace ui {
 namespace {
 
-struct StyleSpec { float size; DWRITE_FONT_WEIGHT weight; };
+struct StyleSpec { float size; DWRITE_FONT_WEIGHT weight; bool tabular = false; };
 constexpr StyleSpec kStyles[] = {
-    {12, DWRITE_FONT_WEIGHT_NORMAL},       // Body
-    {12, DWRITE_FONT_WEIGHT_SEMI_BOLD},    // BodyStrong
-    {11, DWRITE_FONT_WEIGHT_NORMAL},       // Small
-    {11, DWRITE_FONT_WEIGHT_SEMI_BOLD},    // Heading
-    {12, DWRITE_FONT_WEIGHT_SEMI_BOLD},    // Title
-    {11.5f, DWRITE_FONT_WEIGHT_NORMAL},    // Time
-    {17, DWRITE_FONT_WEIGHT_NORMAL},       // Large
-    {22, DWRITE_FONT_WEIGHT_NORMAL},       // Display
+    {12, DWRITE_FONT_WEIGHT_NORMAL},           // Body
+    {12, DWRITE_FONT_WEIGHT_MEDIUM},           // Medium
+    {12, DWRITE_FONT_WEIGHT_SEMI_BOLD},        // BodyStrong
+    {11, DWRITE_FONT_WEIGHT_NORMAL},           // Small
+    {11, DWRITE_FONT_WEIGHT_MEDIUM},           // SmallMedium
+    {11, DWRITE_FONT_WEIGHT_SEMI_BOLD},        // Heading
+    {12, DWRITE_FONT_WEIGHT_SEMI_BOLD},        // Title
+    {13, DWRITE_FONT_WEIGHT_SEMI_BOLD},        // Name
+    {15, DWRITE_FONT_WEIGHT_SEMI_BOLD},        // Page
+    {12, DWRITE_FONT_WEIGHT_MEDIUM, true},     // Time
+    {11, DWRITE_FONT_WEIGHT_NORMAL, true},     // TimeSmall
+    {17, DWRITE_FONT_WEIGHT_SEMI_BOLD},        // Large
+    {22, DWRITE_FONT_WEIGHT_SEMI_BOLD},        // Display
 };
 constexpr size_t kStyleCount = std::size(kStyles);
 static_assert(kStyleCount == static_cast<size_t>(TextStyle::Display) + 1);
 
+// Inter, right from the program's own bytes: no file on disk, nothing installed. Other scripts come from Windows' fonts by themselves.
+struct BuiltInFont {
+    ComPtr<IDWriteInMemoryFontFileLoader> loader;
+    ComPtr<IDWriteFontCollection1> collection;
+};
+
 struct Fonts {
     std::array<Font, kStyleCount> styles;
     ComPtr<IDWriteTypography> tabular;
+    BuiltInFont inter;
     bool ready = false;
 };
 Fonts g_fonts;
+bool g_systemFontOnly = false;
+
+// The resource lives as long as the program. With an owner DirectWrite reads it in place instead of making a copy.
+struct ResourceOwner final : IUnknown {
+    STDMETHOD(QueryInterface)(REFIID id, void** out) override {
+        *out = id == __uuidof(IUnknown) ? this : nullptr;
+        return *out ? S_OK : E_NOINTERFACE;
+    }
+    STDMETHOD_(ULONG, AddRef)() override { return 1; }
+    STDMETHOD_(ULONG, Release)() override { return 1; }
+};
+
+void unload(BuiltInFont& font) {
+    font.collection.Reset();
+    if (font.loader && directWrite()) directWrite()->UnregisterFontFileLoader(font.loader.Get());
+    font.loader.Reset();
+}
+
+bool load(BuiltInFont& font, IDWriteFactory* factory) {
+    static ResourceOwner owner;
+    const HMODULE self = GetModuleHandleW(nullptr);
+    const HRSRC entry = FindResourceW(self, L"INTER", RT_RCDATA);
+    const HGLOBAL handle = entry ? LoadResource(self, entry) : nullptr;
+    const void* bytes = handle ? LockResource(handle) : nullptr;
+    ComPtr<IDWriteFactory5> modern;
+    if (!bytes || FAILED(factory->QueryInterface(IID_PPV_ARGS(&modern))) || FAILED(modern->CreateInMemoryFontFileLoader(&font.loader)) ||
+        FAILED(modern->RegisterFontFileLoader(font.loader.Get())))
+        return false;
+    ComPtr<IDWriteFontFile> file;
+    ComPtr<IDWriteFontSetBuilder1> builder;
+    ComPtr<IDWriteFontSet> set;
+    return SUCCEEDED(font.loader->CreateInMemoryFontFileReference(modern.Get(), bytes, SizeofResource(self, entry), &owner, &file)) &&
+           SUCCEEDED(modern->CreateFontSetBuilder(&builder)) && SUCCEEDED(builder->AddFontFile(file.Get())) && SUCCEEDED(builder->CreateFontSet(&set)) &&
+           SUCCEEDED(modern->CreateFontCollectionFromFontSet(set.Get(), &font.collection));
+}
 
 ComPtr<IDWriteFontFamily> findFamily(IDWriteFontCollection* collection, const wchar_t* name) {
     UINT32 index = 0;
@@ -41,12 +89,16 @@ float capHeightPerEm(IDWriteFontFamily* family, DWRITE_FONT_WEIGHT weight) {
     return static_cast<float>(m.capHeight) / m.designUnitsPerEm;
 }
 
-ComPtr<IDWriteTextFormat> makeFormat(IDWriteFactory* factory, const wchar_t* family, StyleSpec spec, bool wrap) {
+struct Typeface { const wchar_t* name; IDWriteFontCollection* collection; float lineSpacing; };    // collection null: Windows' own fonts
+
+ComPtr<IDWriteTextFormat> makeFormat(IDWriteFactory* factory, const Typeface& face, StyleSpec spec, bool wrap) {
     ComPtr<IDWriteTextFormat> format;
-    if (FAILED(factory->CreateTextFormat(family, nullptr, spec.weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, spec.size, L"", &format)))
+    if (FAILED(factory->CreateTextFormat(face.name, face.collection, spec.weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, spec.size, L"", &format)))
         return nullptr;
     format->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
-    if (!wrap) {
+    if (wrap) {
+        if (face.lineSpacing != 1) format->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_PROPORTIONAL, face.lineSpacing, face.lineSpacing);
+    } else {
         ComPtr<IDWriteInlineObject> ellipsis;
         constexpr DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
         if (SUCCEEDED(factory->CreateEllipsisTrimmingSign(format.Get(), &ellipsis))) format->SetTrimming(&trimming, ellipsis.Get());
@@ -57,15 +109,23 @@ ComPtr<IDWriteTextFormat> makeFormat(IDWriteFactory* factory, const wchar_t* fam
 void loadFonts() {
     g_fonts.ready = true;
     IDWriteFactory* factory = directWrite();
-    ComPtr<IDWriteFontCollection> collection;
-    if (!factory || FAILED(factory->GetSystemFontCollection(&collection))) return;
-    const wchar_t* name = theme::fontFamily;
-    ComPtr<IDWriteFontFamily> family = findFamily(collection.Get(), name);
-    if (!family) family = findFamily(collection.Get(), name = L"Segoe UI");
+    if (!factory) return;
+    // Lines of Inter lie closer together than those of Segoe UI. 1.115 gives the same 1.35 em as the design and nearly that of 1.0.0.
+    Typeface face{L"Inter", nullptr, 1.115f};
+    ComPtr<IDWriteFontFamily> family;
+    if (!g_systemFontOnly && load(g_fonts.inter, factory)) family = findFamily(face.collection = g_fonts.inter.collection.Get(), face.name);
+    if (!family) {
+        unload(g_fonts.inter);
+        ComPtr<IDWriteFontCollection> system;
+        if (FAILED(factory->GetSystemFontCollection(&system))) return;
+        face = {L"Segoe UI Variable Text", nullptr, 1};
+        family = findFamily(system.Get(), face.name);
+        if (!family) family = findFamily(system.Get(), face.name = L"Segoe UI");
+    }
     for (size_t i = 0; i < kStyleCount; ++i) {
         Font& f = g_fonts.styles[i];
-        f.line = makeFormat(factory, name, kStyles[i], false);
-        f.wrapped = makeFormat(factory, name, kStyles[i], true);
+        f.line = makeFormat(factory, face, kStyles[i], false);
+        f.wrapped = makeFormat(factory, face, kStyles[i], true);
         f.capHeight = kStyles[i].size * capHeightPerEm(family.Get(), kStyles[i].weight);
     }
     if (SUCCEEDED(factory->CreateTypography(&g_fonts.tabular)))
@@ -83,7 +143,16 @@ const Font& font(TextStyle style) {
     return g_fonts.styles[static_cast<size_t>(style)];
 }
 
-void releaseFonts() { g_fonts = {}; }
+void releaseFonts() {
+    for (Font& f : g_fonts.styles) f = {};        // they hold on to the collection
+    unload(g_fonts.inter);
+    g_fonts = {};
+}
+
+void useSystemFontOnly(bool on) {
+    releaseFonts();
+    g_systemFontOnly = on;
+}
 
 ComPtr<IDWriteTextLayout> textLayout(std::wstring_view text, TextStyle style, bool wrap, Size box, Align align) {
     const Font& f = font(style);
@@ -99,7 +168,7 @@ ComPtr<IDWriteTextLayout> textLayout(std::wstring_view text, TextStyle style, bo
     ComPtr<IDWriteTextLayout> layout;
     if (FAILED(directWrite()->CreateTextLayout(text.data(), length, format, box.w, box.h, &layout))) return nullptr;
     if (align != Align::Left) layout->SetTextAlignment(alignment(align));
-    if (style == TextStyle::Time && g_fonts.tabular) layout->SetTypography(g_fonts.tabular.Get(), {0, length});
+    if (kStyles[static_cast<size_t>(style)].tabular && g_fonts.tabular) layout->SetTypography(g_fonts.tabular.Get(), {0, length});
     return layout;
 }
 

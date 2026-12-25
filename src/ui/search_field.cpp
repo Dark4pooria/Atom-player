@@ -4,11 +4,9 @@
 namespace ui {
 namespace {
 
-constexpr float kIcon = 12, kTextLeft = 23, kClear = 14;
+constexpr float kLeft = 9, kIcon = 14, kGap = 7, kRight = 7, kClear = 16, kKeyPadding = 4, kKeyHeight = 17;
 constexpr size_t kLongest = 256;                 // every repaint measures the whole text
 constexpr wchar_t kPlaceholder[] = L"Search";
-
-Rect clearButton(Rect bounds) { return {bounds.right() - kClear - 4, bounds.y + (bounds.h - kClear) / 2, kClear, kClear}; }
 
 std::wstring clipboardLine(HWND owner) {
     std::wstring line;
@@ -25,6 +23,8 @@ std::wstring clipboardLine(HWND owner) {
 }
 
 }  // namespace
+
+Rect SearchField::clearBounds() const { return {bounds_.right() - kClear - kRight + 1, bounds_.y + (bounds_.h - kClear) / 2, kClear, kClear}; }
 
 void SearchField::setText(std::wstring t) {
     if (t == text_) return;
@@ -85,17 +85,28 @@ bool SearchField::onKey(WPARAM vk, bool ctrl) {
 }
 
 void SearchField::paint(Painter& p) {
-    constexpr float radius = 5;
+    constexpr float radius = 9;
     p.fillRounded(bounds_, radius, theme::field);
     p.strokeRounded(bounds_, radius, focused_ ? theme::focusRing : theme::fieldEdge);
+    p.icon(Icon::Search, {bounds_.x + kLeft, bounds_.y + (bounds_.h - kIcon) / 2, kIcon, kIcon}, theme::fieldHint);
 
-    const bool resting = text_.empty() && !focused_;                            // icon and hint in the middle, as on macOS
-    const float hint = measureText(kPlaceholder, TextStyle::Body);
-    const float left = resting ? bounds_.x + (bounds_.w - hint - kIcon - 5) / 2 : bounds_.x + 7;
-    p.icon(Icon::Search, {left, bounds_.y + (bounds_.h - kIcon) / 2, kIcon, kIcon}, theme::textSecondary);
-    const float x = resting ? left + kIcon + 5 : bounds_.x + kTextLeft;
-    const Rect area{x, bounds_.y, bounds_.right() - x - (text_.empty() ? 4 : kClear + 7), bounds_.h};
-    if (text_.empty()) p.text(kPlaceholder, {area.x + (resting ? 0 : 2), area.y, hint + 2, area.h}, TextStyle::Body, theme::textQuiet);
+    const float left = bounds_.x + kLeft + kIcon + kGap;
+    float right = bounds_.right() - kRight;
+    if (!text_.empty()) {
+        const Rect clear = clearBounds();
+        right = clear.x - 3;
+        p.icon(Icon::Close, clear.centered(12, 12), theme::textSecondary);
+    } else if (!shortcut.empty()) {
+        const float w = std::ceil(measureText(shortcut, TextStyle::Small)) + 2 * kKeyPadding + 2;
+        const Rect key{right - w, bounds_.y + (bounds_.h - kKeyHeight) / 2, w, kKeyHeight};
+        if (key.x > left + measureText(kPlaceholder, TextStyle::Body) + kGap) {
+            p.strokeRounded(key, 5, theme::keycapEdge);
+            p.text(shortcut, key, TextStyle::Small, theme::fieldHint, Align::Center);
+            right = key.x - 3;
+        }
+    }
+    const Rect area{left, bounds_.y, right - left, bounds_.h};
+    if (text_.empty()) p.text(kPlaceholder, {area.x + (focused_ ? 2 : 0), area.y, area.w, area.h}, TextStyle::Body, theme::fieldHint);
 
     const float width = measureText(text_, TextStyle::Body);
     const float start = std::min(area.x, area.right() - width - 2);             // long text: the end stays in view
@@ -103,23 +114,17 @@ void SearchField::paint(Painter& p) {
     p.text(text_, {start, area.y, width + 1, area.h}, TextStyle::Body, theme::text);
     if (focused_ && caret_) p.line({start + width + 1, area.y + area.h / 2 - 7}, {start + width + 1, area.y + area.h / 2 + 7}, theme::text);
     p.popClip();
-
-    if (!text_.empty()) {
-        const Rect clear = clearButton(bounds_);
-        p.circle({clear.x + clear.w / 2, clear.y + clear.h / 2}, 6, theme::pill);
-        p.icon(Icon::Close, clear.centered(9, 9), theme::field);
-    }
 }
 
 bool SearchField::onMouseDown(const MouseEvent& e) {
     if (!e.left) return false;
-    if (!text_.empty() && clearButton(bounds_).contains(e.pos)) edit({});
+    if (!text_.empty() && clearBounds().contains(e.pos)) edit({});
     setFocused(true);
     return true;
 }
 
 HCURSOR SearchField::cursorAt(Point p) const {
-    return !text_.empty() && clearButton(bounds_).contains(p) ? nullptr : LoadCursorW(nullptr, IDC_IBEAM);
+    return !text_.empty() && clearBounds().contains(p) ? nullptr : LoadCursorW(nullptr, IDC_IBEAM);
 }
 
 }  // namespace ui

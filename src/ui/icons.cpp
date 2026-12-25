@@ -1,135 +1,319 @@
-// Our own icons on a 16 x 16 grid. Upright bars snap to whole pixels, symmetrically, so they stay crisp at every scale.
+// Our own line icons on a 24 x 24 grid: 1.5 wide, round ends and joins. Upright and level lines snap to whole pixels, the same
+// way on both sides of the middle, so that every icon stays crisp and centred at every size and scale.
 #include <algorithm>
 #include <array>
 #include <charconv>
 #include <cmath>
-#include <initializer_list>
+#include <map>
+#include <numbers>
 #include "ui/internal.h"
 
 namespace ui {
 namespace {
 
+// The paths know these commands, with numbers on the grid:
+//   M x y   L x y   H x   V y   A rx ry 0 large clockwise x y      as in SVG
+//   R r x y x y ...      lines with round corners                  P r x y x y ...      the same, closed
+//   O x y r              circle
+//   l dx dy              line that is never bent by the snapping: arrow heads
+//   o r                  circle around the pen, never bent
 struct Glyph {
-    const char* fill = "";                        // absolute M L H V C A Z, even-odd
-    const char* stroke = "";
-    float width = 1.5f;                           // of `stroke`
-    float soften = 0;                             // rounds the corners of `fill`
-    std::array<Rect, 6> bars{};
-    bool blocks = false;                          // `bars` are big: their edges snap. Otherwise they are lines: their centres snap
+    const char* lines = "";
+    const char* fill = "";
+    const char* fixed = "";                       // more lines, which `mirrored` leaves alone
     bool mirrored = false;                        // flipped left to right
 };
 
-constexpr char kLoopArrows[] = "M10.75 1.75 L14.5 4.5 L10.75 7.25 Z M5.25 8.75 L1.5 11.5 L5.25 14.25 Z";
-constexpr char kLoopPath[] = "M2.75 8 V7 A2.5 2.5 0 0 1 5.25 4.5 H10.75 M13.25 8 V9 A2.5 2.5 0 0 1 10.75 11.5 H5.25";
-constexpr char kLoopArrowsOne[] = "M10.75 1.75 L14.5 4.5 L10.75 7.25 Z M5.25 8.75 L1.5 11.5 L5.25 14.25 Z M8 5.75 V7.25 L6.5 8.2 V6.75 Z";
-constexpr char kSpeaker[] = "M1.25 6 H3.5 L7 3 V13 L3.5 10 H1.25 Z";
-constexpr char kTurnArrow[] = "M13.5 7.3 L9.25 6.25 L13.25 2.9 Z";
-constexpr char kTurnArc[] = "M12.7 10.2 A5 5 0 1 1 11.4 4.85";
-constexpr char kDouble[] = "M1.25 3.9 L8 8 L1.25 12.1 Z M8.25 3.9 L15 8 L8.25 12.1 Z";
+constexpr char kNext[] = "P 1.5 5.25 5.25 16.25 12 5.25 18.75 M 18.75 5.25 V 18.75";
+constexpr char kSkip[] = "M 20.25 5.25 H 9.75 A 6 6 0 0 0 7.7 16.89 M 20.25 5.25 l -3 -3 M 20.25 5.25 l -3 3";
+constexpr char kTurn[] = "M 19.1 9 A 7.75 7.75 0 1 0 18.7 15.95 M 19.5 4.5 V 9 H 15";
+#define LOOP "R 3 3.75 11.25 3.75 6.75 20.25 6.75 M 20.25 6.75 l -3 -3 M 20.25 6.75 l -3 3 " \
+             "R 3 20.25 12.75 20.25 17.25 3.75 17.25 M 3.75 17.25 l 3 -3 M 3.75 17.25 l 3 3 "
+#define SPEAKER "P 0.6 3 9 6.75 9 11.75 4.2 11.75 19.8 6.75 15 3 15 "
 
 Glyph describe(Icon icon) {
     switch (icon) {
-    case Icon::Previous: return {.fill = kDouble, .mirrored = true};
-    case Icon::Next: return {.fill = kDouble};
-    case Icon::Play: return {.fill = "M4.5 3.4 L12.75 8 L4.5 12.6 Z"};
-    case Icon::Pause: return {.bars = {{{4, 3.5f, 3, 9}, {9, 3.5f, 3, 9}}}, .blocks = true};
-    case Icon::Stop: return {.bars = {{{4.75f, 4.75f, 6.5f, 6.5f}}}, .blocks = true};
-    case Icon::List: return {.bars = {{{3, 4.25f, 10, 1}, {3, 7.5f, 10, 1}, {3, 10.75f, 10, 1}}}};
-    case Icon::Repeat: return {.fill = kLoopArrows, .stroke = kLoopPath};
-    case Icon::RepeatOne: return {.fill = kLoopArrowsOne, .stroke = kLoopPath, .bars = {{{7.4f, 5.75f, 1.2f, 4.5f}}}};
-    case Icon::VolumeMute: return {.fill = kSpeaker, .stroke = "M10 5.9 L14.2 10.1 M14.2 5.9 L10 10.1", .width = 1.4f};
-    case Icon::VolumeLow: return {.fill = kSpeaker, .stroke = "M9.1 5.9 A3 3 0 0 1 9.1 10.1", .width = 1.3f};
-    case Icon::VolumeHigh: return {.fill = kSpeaker, .stroke = "M9.1 5.9 A3 3 0 0 1 9.1 10.1 M11 3.9 A5.8 5.8 0 0 1 11 12.1 M12.9 2 A8.5 8.5 0 0 1 12.9 14", .width = 1.3f};
-    case Icon::Sliders: return {.bars = {{{3.25f, 2.5f, 1, 11}, {7.5f, 2.5f, 1, 11}, {11.75f, 2.5f, 1, 11}, {1.55f, 9.5f, 4.4f, 2}, {5.8f, 4, 4.4f, 2}, {10.05f, 8, 4.4f, 2}}}};
-    case Icon::FullscreenEnter: return {.fill = "M8.5 2.25 H13.75 V7.5 Z M7.5 13.75 H2.25 V8.5 Z", .stroke = "M11.75 4.25 L9.25 6.75 M4.25 11.75 L6.75 9.25", .width = 1.8f};
-    case Icon::FullscreenExit: return {.fill = "M8.75 2 V7.25 H14 Z M7.25 14 V8.75 H2 Z", .stroke = "M10.75 5.25 L13.25 2.75 M5.25 10.75 L2.75 13.25", .width = 1.8f};
-    case Icon::RotateRight: return {.fill = kTurnArrow, .stroke = kTurnArc, .width = 1.6f};
-    case Icon::RotateLeft: return {.fill = kTurnArrow, .stroke = kTurnArc, .width = 1.6f, .mirrored = true};
-    case Icon::MirrorHorizontal: return {.fill = "M6 3.5 V12.5 H1.25 Z", .stroke = "M10 3.9 V12.2 H14.3 Z", .width = 1.1f, .bars = {{{7.5f, 1.5f, 1, 13}}}};
-    case Icon::MirrorVertical: return {.fill = "M3.5 6 H12.5 V1.25 Z", .stroke = "M3.9 10 H12.2 V14.3 Z", .width = 1.1f, .bars = {{{1.5f, 7.5f, 13, 1}}}};
-    case Icon::Close: return {.stroke = "M4 4 L12 12 M12 4 L4 12", .width = 1.8f};
-    case Icon::Minus: return {.bars = {{{3, 7.25f, 10, 1.5f}}}};
-    case Icon::Plus: return {.bars = {{{3, 7.25f, 10, 1.5f}, {7.25f, 3, 1.5f, 10}}}};
-    case Icon::Search: return {.stroke = "M11 6.75 A4.25 4.25 0 1 1 2.5 6.75 A4.25 4.25 0 1 1 11 6.75 Z M9.9 9.9 L13.75 13.75", .width = 1.5f};
-    case Icon::ChevronRight: return {.fill = "M5.5 3.75 L11 8 L5.5 12.25 Z"};
-    case Icon::ChevronUpDown: return {.fill = "M8 2.5 L11 6.75 H5 Z M8 13.5 L5 9.25 H11 Z"};
-    case Icon::Check: return {.stroke = "M3.25 8.5 L6.5 11.9 L12.75 4.1", .width = 1.8f};
-    case Icon::Bullet: return {.fill = "M10.75 8 A2.75 2.75 0 1 1 5.25 8 A2.75 2.75 0 1 1 10.75 8 Z"};
-    case Icon::ArrowDown: return {.fill = "M5.5 1.5 H10.5 V9.25 H13 L8 14.5 L3 9.25 H5.5 Z"};
-    case Icon::ArrowLeft: return {.fill = "M1.75 8 L7.5 2.75 V6.25 H14.25 V9.75 H7.5 V13.25 Z"};
-    case Icon::PlaylistFile: return {.fill = "M7.4 11.2 A1.35 1.15 0 1 1 4.7 11.2 A1.35 1.15 0 1 1 7.4 11.2 Z M11.1 10.4 A1.35 1.15 0 1 1 8.4 10.4 A1.35 1.15 0 1 1 11.1 10.4 Z M6.5 7.2 L11.1 6.2 V7.6 L6.5 8.6 Z",
-                                     .stroke = "M9 1.5 H2.75 V14.5 H13.25 V5.5 Z M9 1.75 V5.5 H13 M6.9 8 V11 M10.6 7 V10.3", .width = 1.0f};
-    case Icon::Film: return {.fill = "M1.5 2 H14.5 V14 H1.5 Z M4.75 3 V7.5 H11.25 V3 Z M4.75 8.5 V13 H11.25 V8.5 Z "
-                                     "M2.4 3.2 V4.6 H3.8 V3.2 Z M2.4 5.95 V7.35 H3.8 V5.95 Z M2.4 8.65 V10.05 H3.8 V8.65 Z M2.4 11.4 V12.8 H3.8 V11.4 Z "
-                                     "M12.2 3.2 V4.6 H13.6 V3.2 Z M12.2 5.95 V7.35 H13.6 V5.95 Z M12.2 8.65 V10.05 H13.6 V8.65 Z M12.2 11.4 V12.8 H13.6 V11.4 Z"};
-    case Icon::Music: return {.fill = "M6.2 12.4 A2.1 1.75 0 1 1 2 12.4 A2.1 1.75 0 1 1 6.2 12.4 Z M14 10.9 A2.1 1.75 0 1 1 9.8 10.9 A2.1 1.75 0 1 1 14 10.9 Z "
-                                      "M5 3.2 L14 1.5 V4.6 L5 6.3 Z", .stroke = "M5.6 5 V12.2 M13.4 3.5 V10.7", .width = 1.2f};
-    case Icon::Download: return {.fill = "M6.6 1.75 H9.4 V6.5 H12.25 L8 11 L3.75 6.5 H6.6 Z", .stroke = "M2.5 10.75 V13.5 H13.5 V10.75", .width = 1.5f};
-    case Icon::Folder: return {.fill = "M2 4 H6.25 L7.6 5.5 H14 V12.75 H2 Z", .soften = 1};
-    case Icon::Trash: return {.fill = "M4 5.75 H12 L11.4 14 H4.6 Z M6.1 7.2 V12.6 H7 V7.2 Z M9 7.2 V12.6 H9.9 V7.2 Z", .stroke = "M6 3.2 V1.9 H10 V3.2", .width = 1.1f, .soften = 0.5f, .bars = {{{2.5f, 3.25f, 11, 1.25f}}}};
-    case Icon::Warning: return {.fill = "M8 2 L14.5 13.5 H1.5 Z M6.8 5.6 V10.2 H9.2 V5.6 Z M6.8 10.8 V13 H9.2 V10.8 Z", .soften = 0.8f};
+    case Icon::Previous: return {.lines = kNext, .mirrored = true};
+    case Icon::Next: return {.lines = kNext};
+    case Icon::Play: return {.lines = "P 1.6 6.9 3.6 20.4 12 6.9 20.4"};
+    case Icon::Pause: return {.lines = "P 1 6.75 5.25 9.75 5.25 9.75 18.75 6.75 18.75 P 1 14.25 5.25 17.25 5.25 17.25 18.75 14.25 18.75"};
+    case Icon::Stop: return {.lines = "P 1.75 5.25 5.25 18.75 5.25 18.75 18.75 5.25 18.75"};
+    case Icon::List: return {.lines = "M 8.25 6 H 20.25 M 8.25 12 H 20.25 M 8.25 18 H 20.25", .fill = "M 4.5 6 o 1.15 M 4.5 12 o 1.15 M 4.5 18 o 1.15"};
+    case Icon::Repeat: return {.lines = LOOP};
+    case Icon::RepeatOne: return {.lines = LOOP "M 12.75 14.6 V 9.4 l -1.7 1.2"};
+    case Icon::VolumeMute: return {.lines = SPEAKER "M 15.9 9.5 l 5 5 M 15.9 14.5 l 5 -5"};
+    case Icon::VolumeLow: return {.lines = SPEAKER "M 14.9 8.4 A 4.6 4.6 0 0 1 14.9 15.6"};
+    case Icon::VolumeHigh: return {.lines = SPEAKER "M 14.9 8.4 A 4.6 4.6 0 0 1 14.9 15.6 M 17.4 5.6 A 8.2 8.2 0 0 1 17.4 18.4"};
+    case Icon::Sliders: return {.lines = "M 5.25 3.75 V 6.75 M 5.25 11.25 V 20.25 M 5.25 9 o 2.25 M 12 3.75 V 13.5 M 12 18 V 20.25 M 12 15.75 o 2.25 "
+                                         "M 18.75 3.75 V 6.75 M 18.75 11.25 V 20.25 M 18.75 9 o 2.25"};
+    case Icon::FullscreenEnter: return {.lines = "R 1.75 4.5 9 4.5 4.5 9 4.5 R 1.75 15 4.5 19.5 4.5 19.5 9 R 1.75 19.5 15 19.5 19.5 15 19.5 R 1.75 9 19.5 4.5 19.5 4.5 15"};
+    case Icon::FullscreenExit: return {.lines = "R 1.75 9 4.5 9 9 4.5 9 R 1.75 15 4.5 15 9 19.5 9 R 1.75 19.5 15 15 15 15 19.5 R 1.75 9 19.5 9 15 4.5 15"};
+    case Icon::RotateRight: return {.lines = kTurn};
+    case Icon::RotateLeft: return {.lines = kTurn, .mirrored = true};
+    case Icon::MirrorHorizontal: return {.lines = "M 12 3.75 V 20.25 P 0.6 8.25 4.5 8.25 18 2.25 18 P 0.6 15.75 4.5 15.75 18 21.75 18"};
+    case Icon::MirrorVertical: return {.lines = "M 3.75 12 H 20.25 P 0.6 4.5 8.25 18 8.25 18 2.25 P 0.6 4.5 15.75 18 15.75 18 21.75"};
+    case Icon::Close: return {.lines = "M 6 6 L 18 18 M 18 6 L 6 18"};
+    case Icon::Minus: return {.lines = "M 5.25 12 H 18.75"};
+    case Icon::Plus: return {.lines = "M 5.25 12 H 18.75 M 12 5.25 V 18.75"};
+    case Icon::Search: return {.lines = "O 10.5 10.5 6 M 14.9 14.9 L 19.75 19.75"};
+    case Icon::ChevronRight: return {.lines = "M 9 5.25 L 15.75 12 L 9 18.75"};
+    case Icon::ChevronUpDown: return {.lines = "M 7.75 9 L 12 4.75 L 16.25 9 M 7.75 15 L 12 19.25 L 16.25 15"};
+    case Icon::Check: return {.lines = "M 5 12.5 L 9.75 17.25 L 19 7.25"};
+    case Icon::Bullet: return {.fill = "O 12 12 3.5"};
+    case Icon::ArrowDown: return {.lines = "M 12 4.5 V 19.5 M 12 19.5 l -6 -6 M 12 19.5 l 6 -6"};
+    case Icon::ArrowLeft: return {.lines = "M 4.5 12 H 19.5 M 4.5 12 l 6 -6 M 4.5 12 l 6 6"};
+    case Icon::PlaylistFile: return {.lines = "M 3.75 5.25 H 12.75 M 3.75 9.75 H 12.75 M 3.75 14.25 H 8.25 M 17.25 17.25 V 4.5 l 3.4 2.4 O 14.625 17.25 2.625"};
+    case Icon::Film: return {.lines = "P 2 3.75 4.5 20.25 4.5 20.25 19.5 3.75 19.5 M 8.25 4.5 V 19.5 M 15.75 4.5 V 19.5 "
+                                      "M 3.75 9.5 H 8.25 M 3.75 14.5 H 8.25 M 15.75 9.5 H 20.25 M 15.75 14.5 H 20.25"};
+    case Icon::Music: return {.lines = "R 0.5 9 17.25 9 6.25 19.5 4 19.5 15.75 O 6.375 17.25 2.625 O 16.875 15.75 2.625"};
+    case Icon::Download: return {.lines = "M 12 3.75 V 15 M 12 15 l -4.5 -4.5 M 12 15 l 4.5 -4.5 R 2 4.5 16.5 4.5 20.25 19.5 20.25 19.5 16.5"};
+    case Icon::Folder: return {.lines = "P 1.75 3.75 5.25 9 5.25 11.25 7.5 20.25 7.5 20.25 18.75 3.75 18.75"};
+    case Icon::Trash: return {.lines = "M 4.5 6.75 H 19.5 R 1.25 9 6.75 9 3.75 15 3.75 15 6.75 R 2 6 6.75 6 20.25 18 20.25 18 6.75 M 10 10.5 V 16.5 M 14 10.5 V 16.5"};
+    case Icon::Warning: return {.lines = "P 2 12 3.25 21.25 19.5 2.75 19.5 M 12 9 V 13", .fill = "M 12 16.25 o 1"};
+    case Icon::Back10: return {.lines = kSkip, .fixed = "M 5.25 20.25 V 12.75 l -1.9 1.4 P 2.2 8.25 12.75 12.75 12.75 12.75 20.25 8.25 20.25", .mirrored = true};
+    case Icon::Forward10: return {.lines = kSkip, .fixed = "M 12.75 20.25 V 12.75 l -1.9 1.4 P 2.2 15.75 12.75 20.25 12.75 20.25 20.25 15.75 20.25"};
+    case Icon::Menu: return {.lines = "M 3.75 6 H 20.25 M 3.75 12 H 20.25 M 3.75 18 H 20.25"};
+    case Icon::Subtitles: return {.lines = "P 2.25 3 5.25 21 5.25 21 18.75 3 18.75 R 1.5 10.5 9.75 7.5 9.75 7.5 14.25 10.5 14.25 R 1.5 16.5 9.75 13.5 9.75 13.5 14.25 16.5 14.25"};
+    case Icon::Maximize: return {.lines = "P 1.5 5.25 5.25 18.75 5.25 18.75 18.75 5.25 18.75"};
+    case Icon::Restore: return {.lines = "P 1.5 4.5 8.25 15.75 8.25 15.75 19.5 4.5 19.5 R 1.5 8.25 8.25 8.25 4.5 19.5 4.5 19.5 15.75 15.75 15.75"};
+    case Icon::Enlarge: return {.lines = "M 14.25 4.5 H 19.5 V 9.75 M 19.5 4.5 L 13.5 10.5 M 9.75 19.5 H 4.5 V 14.25 M 4.5 19.5 L 10.5 13.5"};
     }
     return {};
 }
 
+struct Figure {                                   // one piece of a path, points still on the grid
+    enum class Kind { Curves, Corners, Circle } kind = Kind::Curves;
+    struct Step { enum class Kind { Line, Curve, Fixed } kind; Point a, b, to; };   // Fixed: `to` is relative
+    Point from{};
+    std::vector<Step> steps;                      // Curves
+    std::vector<Point> corners;                   // Corners
+    float radius = 0;                             // Corners, Circle
+    bool closed = false;
+};
+
+// Reads a path and notes which lines run along the axes: those are the ones to snap.
 class PathReader {
 public:
-    PathReader(const char* text, ID2D1GeometrySink* sink, bool filled) : at_(text), end_(text + std::char_traits<char>::length(text)), sink_(sink), filled_(filled) {}
-    void run() {
+    std::vector<Figure> figures;
+    std::vector<float> upright, level;            // x and y of such lines
+
+    void read(const char* text, bool mirrored) {
+        at_ = text;
+        end_ = text + std::char_traits<char>::length(text);
+        mirrored_ = mirrored;
         char command = 0;
         while (skipSpace(), at_ != end_) {
-            if (*at_ >= 'A' && *at_ <= 'Z') command = *at_++;
+            if (std::isalpha(static_cast<unsigned char>(*at_))) command = *at_++;
             step(command);
         }
-        close(D2D1_FIGURE_END_OPEN);
     }
 private:
     void step(char command) {
         switch (command) {
-        case 'M': close(D2D1_FIGURE_END_OPEN); pen_ = point(); sink_->BeginFigure(pen_, filled_ ? D2D1_FIGURE_BEGIN_FILLED : D2D1_FIGURE_BEGIN_HOLLOW); open_ = true; break;
-        case 'L': pen_ = point(); sink_->AddLine(pen_); break;
-        case 'H': pen_.x = number(); sink_->AddLine(pen_); break;
-        case 'V': pen_.y = number(); sink_->AddLine(pen_); break;
-        case 'A': {
-            const float rx = number(), ry = number(), angle = number();
-            const bool large = number() != 0, clockwise = number() != 0;
-            pen_ = point();
-            sink_->AddArc({pen_, {rx, ry}, angle, clockwise ? D2D1_SWEEP_DIRECTION_CLOCKWISE : D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
-                           large ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL});
+        case 'M': pen_ = point(); figures.push_back({.from = pen_}); break;
+        case 'L': line(point()); break;
+        case 'H': line({flip(number()), pen_.y}); break;
+        case 'V': line({pen_.x, number()}); break;
+        case 'A': arc(); break;
+        case 'l': {
+            const float dx = number() * (mirrored_ ? -1 : 1);
+            figures.back().steps.push_back({Figure::Step::Kind::Fixed, {}, {}, {dx, number()}});
             break;
         }
-        case 'Z': close(D2D1_FIGURE_END_CLOSED); break;
+        case 'o':
+            snapTo(pen_);
+            figures.back() = {.kind = Figure::Kind::Circle, .from = pen_, .radius = number()};
+            break;
+        case 'O': circle(); break;
+        case 'R': case 'P': corners(command == 'P'); break;
         default: at_ = end_;
         }
     }
-    void close(D2D1_FIGURE_END how) { if (std::exchange(open_, false)) sink_->EndFigure(how); }
+    void line(Point to) {
+        note(pen_, to);
+        figures.back().steps.push_back({Figure::Step::Kind::Line, {}, {}, to});
+        pen_ = to;
+    }
+    void corners(bool closed) {
+        Figure f{.kind = Figure::Kind::Corners, .radius = number(), .closed = closed};
+        while (skipSpace(), at_ != end_ && !std::isalpha(static_cast<unsigned char>(*at_))) f.corners.push_back(point());
+        for (size_t i = closed ? 0 : 1; i < f.corners.size(); ++i) note(f.corners[i ? i - 1 : f.corners.size() - 1], f.corners[i]);
+        figures.push_back(std::move(f));
+    }
+    void circle() {
+        const Point c = point();
+        const float r = number();
+        pen_ = {c.x + r, c.y};
+        figures.push_back({.from = pen_, .closed = true});
+        curve(c, r, r, 0, 2 * std::numbers::pi_v<float>);
+    }
+    void arc() {                                  // from the pen, by the formulas of the SVG standard for an ellipse that is not turned
+        float rx = number(), ry = number();
+        number();
+        const bool large = number() != 0, clockwise = (number() != 0) != mirrored_;
+        const Point to = point();
+        const float x = (pen_.x - to.x) / 2, y = (pen_.y - to.y) / 2;
+        const float grow = std::sqrt(x * x / (rx * rx) + y * y / (ry * ry));
+        if (grow > 1) rx *= grow, ry *= grow;
+        const float d = rx * rx * y * y + ry * ry * x * x;
+        const float k = std::sqrt(std::max(0.0f, rx * rx * ry * ry / d - 1)) * (large == clockwise ? -1 : 1);
+        const Point c{k * rx * y / ry + (pen_.x + to.x) / 2, -k * ry * x / rx + (pen_.y + to.y) / 2};
+        const float start = std::atan2((pen_.y - c.y) / ry, (pen_.x - c.x) / rx);
+        float sweep = std::atan2((to.y - c.y) / ry, (to.x - c.x) / rx) - start;
+        constexpr float turn = 2 * std::numbers::pi_v<float>;
+        if (clockwise && sweep < 0) sweep += turn;
+        if (!clockwise && sweep > 0) sweep -= turn;
+        curve(c, rx, ry, start, sweep);
+        pen_ = to;
+    }
+    // Pieces end where the curve touches an axis, so that its highest and widest points snap like lines.
+    void curve(Point c, float rx, float ry, float start, float sweep) {
+        constexpr float quarter = std::numbers::pi_v<float> / 2;
+        const float end = start + sweep, way = sweep < 0 ? -1.0f : 1.0f;
+        for (float from = start; (end - from) * way > 1e-3f;) {
+            float next = way > 0 ? (std::floor(from / quarter + 1e-3f) + 1) * quarter : (std::ceil(from / quarter - 1e-3f) - 1) * quarter;
+            const bool touches = (end - next) * way > -1e-3f;
+            if (!touches) next = end;
+            const float k = 4.0f / 3 * std::tan((next - from) / 4);
+            const auto on = [&](float t) { return Point{c.x + rx * std::cos(t), c.y + ry * std::sin(t)}; };
+            const Point a = on(from), b = on(next);
+            figures.back().steps.push_back({Figure::Step::Kind::Curve, {a.x - k * rx * std::sin(from), a.y + k * ry * std::cos(from)},
+                                            {b.x + k * rx * std::sin(next), b.y - k * ry * std::cos(next)}, b});
+            if (touches) (std::abs(std::sin(next)) > 0.5f ? level : upright).push_back(std::abs(std::sin(next)) > 0.5f ? b.y : b.x);
+            from = next;
+        }
+    }
+    void note(Point a, Point b) {
+        if (a.x == b.x) upright.push_back(a.x);
+        if (a.y == b.y) level.push_back(a.y);
+    }
+    void snapTo(Point p) { upright.push_back(p.x), level.push_back(p.y); }
+    float flip(float x) const { return mirrored_ ? 24 - x : x; }
     void skipSpace() { while (at_ != end_ && *at_ == ' ') ++at_; }
     float number() { skipSpace(); float v = 0; at_ = std::from_chars(at_, end_, v).ptr; return v; }
-    D2D1_POINT_2F point() { const float x = number(); return {x, number()}; }
-    const char *at_, *end_; ID2D1GeometrySink* sink_; D2D1_POINT_2F pen_{}; bool filled_, open_ = false;
+    Point point() { const float x = flip(number()); return {x, number()}; }
+    const char *at_ = nullptr, *end_ = nullptr;
+    Point pen_{};
+    bool mirrored_ = false;
 };
 
-ComPtr<ID2D1PathGeometry> geometry(const char* path, bool filled) {
-    ComPtr<ID2D1PathGeometry> shape;
-    ComPtr<ID2D1GeometrySink> sink;
-    if (!*path || FAILED(direct2d()->CreatePathGeometry(&shape)) || FAILED(shape->Open(&sink))) return nullptr;
-    PathReader(path, sink.Get(), filled).run();
-    return SUCCEEDED(sink->Close()) ? shape : nullptr;
-}
+// Where the coordinates of one axis go, in pixels. Lines get their place first, everything between them follows evenly.
+class AxisSnap {
+public:
+    AxisSnap(std::vector<float> lines, float size, float width) : unit_(size / 24) {
+        std::sort(lines.begin(), lines.end());
+        lines.erase(std::unique(lines.begin(), lines.end(), [](float a, float b) { return b - a < 0.05f; }), lines.end());
+        const bool middle = std::any_of(lines.begin(), lines.end(), [](float v) { return std::abs(v - 12) < 0.05f; });
+        const auto round = [](float v) { return std::floor(v + 0.5f); };
+        const float centre = middle ? round(size / 2 - width / 2) + width / 2 : size / 2;
+        for (const float line : lines) {
+            const float away = std::abs(line - 12) * unit_;
+            // The outer edge of a line falls on a pixel. With a line in the middle all of them share its place on the pixel.
+            const float snapped = middle ? round(away) : round(centre + away + width / 2) - width / 2 - centre;
+            places_.push_back({line, centre + std::copysign(snapped, line - 12)});
+        }
+    }
+    float operator()(float v) const {
+        if (places_.empty()) return v * unit_;
+        if (v <= places_.front().grid) return places_.front().px + (v - places_.front().grid) * unit_;
+        for (size_t i = 1; i < places_.size(); ++i) {
+            const Place &a = places_[i - 1], &b = places_[i];
+            if (v <= b.grid) return a.px + (v - a.grid) / (b.grid - a.grid) * (b.px - a.px);
+        }
+        return places_.back().px + (v - places_.back().grid) * unit_;
+    }
+private:
+    struct Place { float grid, px; };
+    std::vector<Place> places_;
+    float unit_;
+};
 
-struct Built { Glyph glyph; ComPtr<ID2D1PathGeometry> fill, stroke; bool ready = false; };
-struct IconCache { std::array<Built, static_cast<size_t>(Icon::Warning) + 1> icons; ComPtr<ID2D1StrokeStyle> round; };
+// Turns figures into a shape in pixels.
+class Outline {
+public:
+    Outline(const AxisSnap& across, const AxisSnap& down, float unit) : across_(across), down_(down), unit_(unit) {}
+
+    ComPtr<ID2D1PathGeometry> build(const std::vector<Figure>& figures, bool filled) {
+        ComPtr<ID2D1PathGeometry> shape;
+        if (figures.empty() || FAILED(direct2d()->CreatePathGeometry(&shape)) || FAILED(shape->Open(&sink_))) return nullptr;
+        begin_ = filled ? D2D1_FIGURE_BEGIN_FILLED : D2D1_FIGURE_BEGIN_HOLLOW;
+        for (const Figure& f : figures) {
+            if (f.kind == Figure::Kind::Circle) circle(f);
+            else if (f.kind == Figure::Kind::Corners) corners(f);
+            else curves(f);
+        }
+        return SUCCEEDED(sink_->Close()) ? shape : nullptr;
+    }
+private:
+    D2D1_POINT_2F px(Point p) const { return {across_(p.x), down_(p.y)}; }
+    void end(bool closed) { sink_->EndFigure(closed ? D2D1_FIGURE_END_CLOSED : D2D1_FIGURE_END_OPEN); }
+    void curves(const Figure& f) {
+        if (f.steps.empty()) return;
+        D2D1_POINT_2F pen = px(f.from);
+        sink_->BeginFigure(pen, begin_);
+        for (const Figure::Step& s : f.steps) {
+            if (s.kind == Figure::Step::Kind::Fixed) {
+                pen = {pen.x + s.to.x * unit_, pen.y + s.to.y * unit_};
+                sink_->AddLine(pen);
+                continue;
+            }
+            pen = px(s.to);
+            if (s.kind == Figure::Step::Kind::Line) sink_->AddLine(pen);
+            else sink_->AddBezier({px(s.a), px(s.b), pen});
+        }
+        end(f.closed);
+    }
+    void circle(const Figure& f) {
+        const D2D1_POINT_2F c = px(f.from);
+        const float r = f.radius * unit_;
+        sink_->BeginFigure({c.x - r, c.y}, begin_);
+        for (const float x : {c.x + r, c.x - r}) sink_->AddArc({{x, c.y}, {r, r}, 0, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL});
+        end(true);
+    }
+    void corners(const Figure& f) {
+        const size_t n = f.corners.size();
+        for (size_t i = 0; i < n; ++i) {
+            const D2D1_POINT_2F at = px(f.corners[i]), before = px(f.corners[(i + n - 1) % n]), after = px(f.corners[(i + 1) % n]);
+            const bool sharp = !f.closed && (i == 0 || i + 1 == n);
+            const D2D1_POINT_2F in{at.x - before.x, at.y - before.y}, out{after.x - at.x, after.y - at.y};
+            const float inLength = std::hypot(in.x, in.y), outLength = std::hypot(out.x, out.y);
+            const float cross = in.x * out.y - in.y * out.x, dot = in.x * out.x + in.y * out.y;
+            const float bend = std::tan(std::abs(std::atan2(cross, dot)) / 2);         // how far the corner is cut, for radius 1
+            const float radius = sharp ? 0 : std::min(f.radius * unit_, std::min(inLength, outLength) / 2 / bend), cut = sharp ? 0 : radius * bend;
+            const D2D1_POINT_2F start{at.x - in.x / inLength * cut, at.y - in.y / inLength * cut};
+            if (i == 0) sink_->BeginFigure(start, begin_);
+            else sink_->AddLine(start);
+            if (radius > 0)
+                sink_->AddArc({{at.x + out.x / outLength * cut, at.y + out.y / outLength * cut}, {radius, radius}, 0,
+                               cross > 0 ? D2D1_SWEEP_DIRECTION_CLOCKWISE : D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, D2D1_ARC_SIZE_SMALL});
+        }
+        end(f.closed);
+    }
+    const AxisSnap &across_, &down_;
+    ComPtr<ID2D1GeometrySink> sink_;
+    float unit_;
+    D2D1_FIGURE_BEGIN begin_ = D2D1_FIGURE_BEGIN_HOLLOW;
+};
+
+struct Built { ComPtr<ID2D1PathGeometry> lines, fill; };
+struct IconCache { std::map<std::pair<Icon, int>, Built> icons; ComPtr<ID2D1StrokeStyle> round; };   // for each size in pixels
 IconCache g_cache;
 
-const Built& built(Icon icon) {
-    Built& b = g_cache.icons[static_cast<size_t>(icon)];
-    if (!b.ready) {
-        b.glyph = describe(icon);
-        b.fill = geometry(b.glyph.fill, true);
-        b.stroke = geometry(b.glyph.stroke, false);
-        b.ready = true;
-    }
-    return b;
+float lineWidth(int px) { return std::max(1.0f, 1.5f * px / 24); }
+
+const Built& built(Icon icon, int px) {
+    const auto [entry, isNew] = g_cache.icons.try_emplace({icon, px});
+    if (!isNew) return entry->second;
+    const Glyph glyph = describe(icon);
+    PathReader lines, fill;
+    lines.read(glyph.lines, glyph.mirrored);
+    lines.read(glyph.fixed, false);
+    fill.read(glyph.fill, glyph.mirrored);
+    const auto together = [](std::vector<float> a, const std::vector<float>& b) { a.insert(a.end(), b.begin(), b.end()); return a; };
+    const float size = static_cast<float>(px);
+    const AxisSnap across(together(lines.upright, fill.upright), size, lineWidth(px)), down(together(lines.level, fill.level), size, lineWidth(px));
+    entry->second = {Outline(across, down, size / 24).build(lines.figures, false), Outline(across, down, size / 24).build(fill.figures, true)};
+    return entry->second;
 }
 
 ID2D1StrokeStyle* roundStroke() {
@@ -143,55 +327,17 @@ ID2D1StrokeStyle* roundStroke() {
 
 void releaseIcons() { g_cache = {}; }
 
-namespace {
-
-// Places icon lines and blocks on one axis. All lengths in pixels; the grid is `size` pixels long.
-struct AxisSnap {
-    float origin, size, unit;                     // unit: pixels per grid step
-    int firstLength = 0;
-
-    static float round(float v) { return std::floor(v + 0.5f); }
-    std::pair<float, float> block(float from, float length) const {
-        const float odd = static_cast<int>(size) % 2 ? 0.5f : 0.0f;
-        const auto edge = [&](float v) { return origin + size / 2 + std::copysign(round(std::abs(v - 8) * unit - odd) + odd, v - 8); };
-        return {edge(from), edge(from + length)};
-    }
-    std::pair<float, float> line(float from, float length) {
-        int px = std::max(1, static_cast<int>(round(length * unit)));
-        if (!firstLength) firstLength = px;
-        if ((px - firstLength) % 2) px += length * unit > px ? 1 : -1;        // same parity: shares the first line's centre
-        const float centre = from + length / 2 - 8;
-        const float start = std::floor(origin + size / 2 + std::copysign(round(std::abs(centre) * unit), centre) - px / 2.0f + 0.5f);
-        return {start, start + std::max(1, px)};
-    }
-};
-
-}  // namespace
-
 void drawIcon(ID2D1DeviceContext* context, ID2D1Brush* brush, Icon icon, Rect box, float scale) {
-    const Built& b = built(icon);
-    const float size = AxisSnap::round(std::min(box.w, box.h) * scale);       // whole pixels
-    const float left = AxisSnap::round((box.x + box.w / 2) * scale - size / 2), top = AxisSnap::round((box.y + box.h / 2) * scale - size / 2);
-    const float unit = size / 16 / scale, x = left / scale, y = top / scale;
-
-    AxisSnap across{left, size, size / 16}, down{top, size, size / 16};
-    for (const Rect& bar : b.glyph.bars) {
-        if (bar.w <= 0) break;
-        const auto [x0, x1] = b.glyph.blocks ? across.block(bar.x, bar.w) : across.line(bar.x, bar.w);
-        const auto [y0, y1] = b.glyph.blocks ? down.block(bar.y, bar.h) : down.line(bar.y, bar.h);
-        context->FillRectangle({x0 / scale, y0 / scale, x1 / scale, y1 / scale}, brush);
-    }
-    if (!b.fill && !b.stroke) return;
-
+    const auto round = [](float v) { return std::floor(v + 0.5f); };
+    const int px = static_cast<int>(round(std::min(box.w, box.h) * scale));
+    if (px <= 0) return;
+    const Built& b = built(icon, px);
+    const float left = round((box.x + box.w / 2) * scale - px / 2.0f), top = round((box.y + box.h / 2) * scale - px / 2.0f);
     D2D1_MATRIX_3X2_F before;
     context->GetTransform(&before);
-    const auto place = b.glyph.mirrored ? D2D1::Matrix3x2F(-unit, 0, 0, unit, x + 16 * unit, y) : D2D1::Matrix3x2F(unit, 0, 0, unit, x, y);
-    context->SetTransform(place * *D2D1::Matrix3x2F::ReinterpretBaseType(&before));
-    if (b.fill) {
-        context->FillGeometry(b.fill.Get(), brush);
-        if (b.glyph.soften > 0) context->DrawGeometry(b.fill.Get(), brush, b.glyph.soften, roundStroke());
-    }
-    if (b.stroke) context->DrawGeometry(b.stroke.Get(), brush, b.glyph.width, roundStroke());
+    context->SetTransform(D2D1::Matrix3x2F(1 / scale, 0, 0, 1 / scale, left / scale, top / scale) * *D2D1::Matrix3x2F::ReinterpretBaseType(&before));
+    if (b.fill) context->FillGeometry(b.fill.Get(), brush);
+    if (b.lines) context->DrawGeometry(b.lines.Get(), brush, lineWidth(px), roundStroke());
     context->SetTransform(before);
 }
 

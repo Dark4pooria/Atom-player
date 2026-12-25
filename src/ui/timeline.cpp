@@ -3,33 +3,46 @@
 namespace ui {
 namespace {
 
-constexpr float kTrough = 12, kKnob = 5.5f, kFlag = 10;
+constexpr float kSection = 10, kEdge = 2, kGrip = 10, kGripHeight = 14, kHeight = 22;
 enum Drag { kNone, kSeek, kMarkerA, kMarkerB };
 
-Rect troughOf(Rect bounds) { return bounds.centered(bounds.w, std::min(bounds.h, kTrough)); }
-float xOf(Rect trough, double fraction) { return static_cast<float>(trough.x + kKnob + fraction * std::max(0.0f, trough.w - 2 * kKnob)); }
-
-// The flag flies away from the repeated section: A to the left, B to the right, or inwards at the ends of the trough.
-Rect flagOf(Rect trough, double fraction, bool isA) {
-    const float x = xOf(trough, fraction);
-    const bool left = isA ? x - kFlag >= trough.x : x + kFlag > trough.right();
-    return {left ? x - kFlag : x, trough.y, kFlag, trough.h};
+float xOf(Rect bounds, double fraction) {
+    return static_cast<float>(bounds.x + kKnobRadius + fraction * std::max(0.0f, bounds.w - 2 * kKnobRadius));
 }
 
-void paintFlag(Painter& p, Rect trough, double fraction, bool isA) {
-    const Rect flag = flagOf(trough, fraction, isA);
-    p.fillRounded(flag.inset(-1, -1), 3, black(0.45f));
-    p.fillRounded(flag, 2, theme::marker);
-    p.text(isA ? L"A" : L"B", flag, TextStyle::Heading, rgb(0x1C1C1C), Align::Center);
+// The repeated section, or only its first edge: both ends of the full height, the middle see-through.
+void paintSection(Painter& p, Rect section, bool open) {
+    constexpr float radius = 3;
+    const auto part = [&](float from, float to, Color c) {
+        p.pushClip({from, section.y, to - from, section.h});
+        p.fillRounded(section, radius, c);
+        p.popClip();
+    };
+    const float left = std::min(section.x + kEdge, section.right()), right = std::max(section.right() - kEdge, left);
+    part(section.x, left, theme::loop);
+    if (open) return;
+    part(left, right, theme::loopFill);
+    part(right, section.right(), theme::loop);
 }
 
 }  // namespace
+
+Point Timeline::pointAt(double fraction) const { return {xOf(bounds_, fraction), bounds_.y + bounds_.h / 2}; }
+
+// The grip lies outside the section: A to the left, B to the right, or inwards at the ends of the track.
+Rect Timeline::gripBounds(bool isA) const {
+    const std::optional<double>& marker = isA ? a_ : b_;
+    if (!marker) return {};
+    const Point at = pointAt(*marker);
+    const bool left = isA ? at.x - kGrip >= bounds_.x : at.x + kGrip > bounds_.right();
+    return {left ? at.x - kGrip : at.x, at.y - kGripHeight / 2, kGrip, kGripHeight};
+}
 
 void Timeline::setValue(double fraction) {
     fraction = std::clamp(fraction, 0.0, 1.0);
     if (drag_ == kSeek || fraction == value_) return;
     const Window* w = window();
-    const double movedPx = std::abs(fraction - value_) * (bounds_.w - 2 * kKnob) * (w ? w->scale() : 1);
+    const double movedPx = std::abs(fraction - value_) * (bounds_.w - 2 * kKnobRadius) * (w ? w->scale() : 1);
     if (bounds_.w > 0 && movedPx < 0.5 && fraction != 0 && fraction != 1) return;
     value_ = fraction;
     invalidate();
@@ -53,32 +66,34 @@ void Timeline::setSeekable(bool seekable) {
 }
 
 double Timeline::fractionAt(Point p) const {
-    const Rect trough = troughOf(bounds_);
-    const float usable = trough.w - 2 * kKnob;
-    return usable <= 0 ? 0 : std::clamp<double>((p.x - trough.x - kKnob) / usable, 0.0, 1.0);
+    const float usable = bounds_.w - 2 * kKnobRadius;
+    return usable <= 0 ? 0 : std::clamp<double>((p.x - bounds_.x - kKnobRadius) / usable, 0.0, 1.0);
 }
 
 void Timeline::paint(Painter& p) {
-    const Rect trough = troughOf(bounds_);
-    const float h = hairline(p), radius = 3;
-    const Rect inner = trough.inset(h, h);
-    p.fillRounded(trough, radius, theme::troughEdge);
-    p.gradient(inner, radius - h, rgb(0x0F0F0F), rgb(0x191919));
+    constexpr float radius = kTrackHeight / 2;
+    const Rect track = bounds_.centered(bounds_.w, kTrackHeight), section = bounds_.centered(bounds_.w, kSection);
+    p.fillRounded(track, radius, onGlass ? theme::trackOnGlass : theme::track);
     if (!seekable_) return;
 
-    const float knob = xOf(trough, value_);
-    p.pushClip({inner.x, inner.y, knob - inner.x, inner.h});
-    p.gradient(inner, radius - h, rgb(0x646464), rgb(0x4C4C4C));
-    p.popClip();
-    if (a_ && b_ && *b_ > *a_) {
-        const float from = xOf(trough, *a_), to = xOf(trough, *b_);
-        p.fill({from, inner.y, to - from, inner.h}, {theme::loopFill.r, theme::loopFill.g, theme::loopFill.b, 0.55f});
-        if (knob > from) p.fill({from, inner.y, std::min(knob, to) - from, inner.h}, theme::loopFill);
+    const Point knob = pointAt(value_);
+    if (a_) {
+        const bool closed = b_ && *b_ > *a_;
+        const float from = pointAt(*a_).x, to = closed ? pointAt(*b_).x : from + 2 * kEdge;
+        paintSection(p, {from, section.y, to - from, section.h}, !closed);
     }
-    if (hoverX_ && drag_ == kNone) p.line({*hoverX_, inner.y}, {*hoverX_, inner.bottom()}, white(0.5f));
-    if (a_) paintFlag(p, trough, *a_, true);
-    if (b_) paintFlag(p, trough, *b_, false);
-    paintKnob(p, {knob, trough.y + trough.h / 2}, kKnob, enabled_);
+    const auto done = static_cast<float>(value_ * track.w);                                     // the knob covers the small difference
+    if (done > 0.5f) p.fillRounded({track.x, track.y, std::max(done, track.h), track.h}, radius, enabled_ ? theme::accentBar : theme::glyphDisabled);
+    if (hoverX_ && drag_ == kNone) p.line({*hoverX_, section.y}, {*hoverX_, section.bottom()}, theme::hoverMark);
+    paintKnob(p, knob, kKnobRadius, enabled_);
+    if (!hoverX_ && drag_ == kNone) return;
+    for (const bool isA : {true, false}) {
+        const Rect grip = gripBounds(isA);
+        if (grip.w <= 0) continue;
+        p.fillRounded(grip.inset(-1, -1), 4, theme::gripRim);
+        p.fillRounded(grip, 3, theme::loop);
+        p.text(isA ? L"A" : L"B", grip, TextStyle::Heading, theme::onLoop, Align::Center);
+    }
 }
 
 std::wstring Timeline::tooltipAt(Point p) const {
@@ -88,19 +103,19 @@ std::wstring Timeline::tooltipAt(Point p) const {
 }
 
 std::optional<Point> Timeline::bubbleAt(Point p) const {
-    const Rect trough = troughOf(bounds_);
     const double at = drag_ == kMarkerA && a_ ? *a_ : drag_ == kMarkerB && b_ ? *b_ : fractionAt(p);
-    return Point{xOf(trough, at), trough.y - 5};
+    const Point point = pointAt(at);
+    return Point{point.x, point.y - kKnobRadius - 5};
 }
 
 bool Timeline::onMouseDown(const MouseEvent& e) {
     if (!e.left) return false;
     if (!seekable_) return true;
-    const Rect trough = troughOf(bounds_);
-    const auto grabbed = [&](const std::optional<double>& marker, bool isA) {
-        return marker && flagOf(trough, *marker, isA).inset(-2, -4).contains(e.pos);
+    const auto grabbed = [&](bool isA) {
+        const Rect grip = gripBounds(isA);
+        return grip.w > 0 && grip.inset(-2, -(kHeight - kGripHeight) / 2).contains(e.pos);
     };
-    const bool onA = grabbed(a_, true), onB = grabbed(b_, false);
+    const bool onA = grabbed(true), onB = grabbed(false);
     if (onA || onB) {
         drag_ = onA ? kMarkerA : kMarkerB;
         if (onMarker) onMarker(onA, onA ? *a_ : *b_, Phase::Begin);
@@ -114,7 +129,7 @@ bool Timeline::onMouseDown(const MouseEvent& e) {
 }
 
 void Timeline::onMouseMove(const MouseEvent& e) {
-    if (seekable_) hoverX_ = xOf(troughOf(bounds_), fractionAt(e.pos));
+    if (seekable_) hoverX_ = xOf(bounds_, fractionAt(e.pos));
     invalidate();
     if (drag_ == kNone) return;
     const double at = fractionAt(e.pos);
