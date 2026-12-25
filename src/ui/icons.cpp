@@ -305,7 +305,9 @@ struct Built { ComPtr<ID2D1PathGeometry> lines, fill; };
 struct IconCache { std::map<std::pair<Icon, int>, Built> icons; ComPtr<ID2D1StrokeStyle> round; };   // for each size in pixels
 IconCache g_cache;
 
-float lineWidth(int px) { return std::max(1.0f, 1.5f * px / 24); }
+// As heavy as in the mockup.
+constexpr float kLine = 2.0f;
+float lineWidth(int px) { return std::max(1.0f, kLine * px / 24); }
 
 const Built& built(Icon icon, int px) {
     const auto [entry, isNew] = g_cache.icons.try_emplace({icon, px});

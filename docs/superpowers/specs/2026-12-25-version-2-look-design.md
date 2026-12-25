@@ -29,7 +29,7 @@ Not wanted: new functions, a light theme, animations for show, a web view or ano
 | Tracks | `#e4e7ee` at 15 to 18 %, 4 high, white round knob 12 |
 | Floating glass | what lies behind, blurred (about 18), under `#26272b` at 52 to 55 %, edge white 12 %, corners 12, large soft shadow |
 | Type | Inter 400, 500, 600 (SIL Open Font License, built into the program, never installed); Segoe UI for scripts Inter lacks |
-| Icons | own line icons, 1.5 px, round ends, on a 24 grid; the skip buttons carry a small "10" |
+| Icons | own line icons, 2 px as in the mockup, round ends, on a 24 grid; the skip buttons carry a small "10" |
 
 ## The playlist window
 

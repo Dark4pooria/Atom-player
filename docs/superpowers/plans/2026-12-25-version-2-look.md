@@ -122,8 +122,8 @@ On the blue only `onAccent`: pure white has 4.58:1 there, `f1f2f6` only 4.09. Ho
 **Text styles** (size/weight): Body 12/400, Medium 12/500 (new), BodyStrong 12/600, Small 11/400, SmallMedium 11/500 (new), Heading 11/600, Title 12/600, Name 13/600 (new), Page 15/600 (new), Time
 12/500 with `tnum`, TimeSmall 11/400 with `tnum` (new), Large 17/600, Display 22/600.
 
-**Icons:** all 35 drawn anew by hand as lines on a 24 grid, 1.5 wide, round ends and joins, and new: `Back10`, `Forward10` (arrow with a "10" that is part of the drawing and readable from
-16 up), `Menu`, `Subtitles`, `Maximize`, `Restore`, `Enlarge`. Play is an outline, as in the mockup. Do not take over the outlines of Tabler (the mockup's icons). Line width in px: `max(1, 1.5 × size/24 × scale)`.
+**Icons:** all 35 drawn anew by hand as lines on a 24 grid, 2 wide (as in the mockup), round ends and joins, and new: `Back10`, `Forward10` (arrow with a "10" that is part of the drawing and readable from
+16 up), `Menu`, `Subtitles`, `Maximize`, `Restore`, `Enlarge`. Play is an outline, as in the mockup. Do not take over the outlines of Tabler (the mockup's icons). Line width in px: `max(1, 2 × size/24 × scale)`.
 
 **Font, as built:** Inter costs 10 to 13 ms at the first line, so `initGraphics()` calls `prepareFonts()`, which reads it on a second thread while the devices are made. Nobody else has to. First paint of the gallery: 39 ms, 1.0.0 33 (medians of 9).
 
