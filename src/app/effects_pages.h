@@ -11,8 +11,9 @@
 
 namespace atom {
 
-// Every page covers the panel's whole content area; its places are relative to that area, below the tabs.
-inline constexpr ui::Size kEffectsPanel{404, 268};
+// Content areas of the two panels. A page covers all of it; its places are relative to that area.
+inline constexpr ui::Size kVideoEffects{404, 268}, kAudioEffects{404, 360};
+inline constexpr float kPageLeft = 14, kPageRight = 390, kControls = 98, kLine = 28;     // names, end, controls beside a name; a button is as high as its line
 
 class EffectsPage : public ui::Widget {
 public:
@@ -25,7 +26,7 @@ protected:
         return widget;
     }
     ui::Label* caption(std::wstring text, float y);        // name of a line, at the left edge
-    ui::PushButton* resetButton(std::function<void()>);
+    ui::PushButton* resetButton(float y, std::function<void()>);          // at the right edge
     static void enable(std::initializer_list<ui::Widget*>, bool);
 private:
     std::vector<std::pair<ui::Widget*, ui::Rect>> places_;
@@ -36,7 +37,7 @@ class ValueSlider : public ui::Widget {
 public:
     struct Range { double min, max, normal, step; };
     static constexpr float kHeight = 22;
-    static ui::Rect place(float y) { return {20, y, 364, kHeight}; }
+    static ui::Rect place(float y) { return {kPageLeft, y, kPageRight - kPageLeft, kHeight}; }
     ValueSlider(std::wstring name, Range, std::wstring (*text)(double));
     std::function<void(double)> onChange;
     void setValue(double);
@@ -47,22 +48,23 @@ private:
     std::wstring (*text_)(double);
 };
 
+// Several pages with a switch above them.
 class EffectsTabs : public ui::Widget {
 public:
+    static constexpr float kPageTop = 43, kResetTop = 226;     // where a page begins below the switch, and its last line
     EffectsTabs(std::vector<std::wstring> names, std::vector<std::unique_ptr<EffectsPage>> pages);
     void refresh(uint32_t changes);
     void layout() override;
 private:
     void show(int page);
-    ui::Tabs* tabs_ = nullptr;
+    ui::Segments* tabs_ = nullptr;
     std::vector<EffectsPage*> pages_;
 };
 
 std::unique_ptr<EffectsPage> makePicturePage(App&);
 std::unique_ptr<EffectsPage> makeGeometryPage(App&);
 std::unique_ptr<EffectsPage> makeSubtitlePage(App&, CommandHost&);
-std::unique_ptr<EffectsPage> makeBoostPage(App&);
-std::unique_ptr<EffectsPage> makeEqualizerPage(App&);
+std::unique_ptr<EffectsPage> makeAudioPage(App&);
 
 // "+12", "0", "−12"
 std::wstring signedText(long value);

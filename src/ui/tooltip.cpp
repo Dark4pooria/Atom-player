@@ -1,11 +1,12 @@
 #include <algorithm>
 #include <cmath>
+#include "ui/controls.h"
 #include "ui/internal.h"
 
 namespace ui {
 namespace {
 
-constexpr float kShadow = 8, kPadX = 7, kPadY = 3, kLine = 15, kMaxText = 420;
+constexpr float kShadow = 12, kPadX = 8, kPadY = 4, kLine = 15, kMaxText = 420;      // solid, not glass: it is gone in a second
 
 class Tooltip : public Window {
 public:
@@ -40,9 +41,9 @@ public:
 protected:
     void onPaint(Painter& p, Size size) override {
         const Rect box{kShadow, kShadow, size.w - 2 * kShadow, size.h - 2 * kShadow};
-        drawShadow(p, box, 4, kShadow * 0.8f, 0.4f);
-        p.fillRounded(box, 4, rgb(0x2A2A2A));
-        p.strokeRounded(box, 4, rgb(0x5E5E5E));
+        drawShadow(p, box, theme::controlRadius, kShadow * 0.8f, 0.45f);
+        p.fillRounded(box, theme::controlRadius, glass::solid);
+        p.strokeRounded(box, theme::controlRadius, glass::edge);
         p.text(text_, box.inset(kPadX - 1, 0), TextStyle::Small, theme::text, Align::Center);
     }
     std::optional<LRESULT> onMessage(UINT msg, WPARAM, LPARAM) override {

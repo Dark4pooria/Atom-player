@@ -1,4 +1,4 @@
-// Floating panels: "Video Effects" (Picture, Rotate and crop, Subtitles) and "Audio Effects" (boost and equalizer).
+// Floating panels: "Video Effects" (Picture, Rotate and crop, Subtitles) and "Audio Effects" (boost and equalizer on one page).
 #pragma once
 #include "app/app.h"
 #include "app/commands.h"

@@ -20,7 +20,7 @@ VideoEffectsPanel::VideoEffectsPanel(App& app, CommandHost& host) : p_(std::make
 VideoEffectsPanel::~VideoEffectsPanel() = default;
 
 bool VideoEffectsPanel::createFor(HWND owner) {
-    if (!createPanel(owner, L"Video Effects", kEffectsPanel)) return false;
+    if (!createPanel(owner, L"Video Effects", kVideoEffects)) return false;
     p_->tabs = root().emplace<EffectsTabs>(std::vector<std::wstring>{L"Picture", L"Rotate and crop", L"Subtitles"},
                                            pages(makePicturePage(p_->app), makeGeometryPage(p_->app), makeSubtitlePage(p_->app, p_->host)));
     p_->tabs->setBounds(content());
@@ -30,19 +30,21 @@ bool VideoEffectsPanel::createFor(HWND owner) {
 
 void VideoEffectsPanel::refresh(uint32_t changes) { if (p_->tabs) p_->tabs->refresh(changes); }
 
-struct AudioEffectsPanel::Impl { App& app; EffectsTabs* tabs = nullptr; };
+struct AudioEffectsPanel::Impl { App& app; EffectsPage* page = nullptr; };
 
 AudioEffectsPanel::AudioEffectsPanel(App& app, CommandHost&) : p_(std::make_unique<Impl>(app)) {}
 AudioEffectsPanel::~AudioEffectsPanel() = default;
 
 bool AudioEffectsPanel::createFor(HWND owner) {
-    if (!createPanel(owner, L"Audio Effects", kEffectsPanel)) return false;
-    p_->tabs = root().emplace<EffectsTabs>(std::vector<std::wstring>{L"Boost", L"Equalizer"}, pages(makeBoostPage(p_->app), makeEqualizerPage(p_->app)));
-    p_->tabs->setBounds(content());
+    if (!createPanel(owner, L"Audio Effects", kAudioEffects)) return false;
+    auto page = makeAudioPage(p_->app);
+    p_->page = page.get();
+    root().adopt(std::move(page));
+    p_->page->setBounds(content());
     refresh(kAll);
     return true;
 }
 
-void AudioEffectsPanel::refresh(uint32_t changes) { if (p_->tabs) p_->tabs->refresh(changes); }
+void AudioEffectsPanel::refresh(uint32_t changes) { if (p_->page) p_->page->refresh(changes); }
 
 }  // namespace atom

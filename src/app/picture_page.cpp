@@ -12,8 +12,8 @@ constexpr std::array<Adjustment, 5> kAdjustments{{{L"Brightness", &PictureSettin
 class PicturePage : public EffectsPage {
 public:
     explicit PicturePage(App& app) : app_(app) {
-        float y = 58;
-        for (size_t i = 0; i < kAdjustments.size(); ++i, y += 32) {
+        float y = EffectsTabs::kPageTop + 1;
+        for (size_t i = 0; i < kAdjustments.size(); ++i, y += 34) {
             sliders_[i] = put<ValueSlider>(ValueSlider::place(y), kAdjustments[i].name, ValueSlider::Range{-100, 100, 0, 1},
                                            [](double v) { return signedText(std::lround(v)); });
             sliders_[i]->onChange = [this, i](double v) {
@@ -22,7 +22,7 @@ public:
                 app_.setEffects(effects);
             };
         }
-        resetButton([this] { app_.resetPicture(); });
+        resetButton(EffectsTabs::kResetTop, [this] { app_.resetPicture(); });
     }
     void refresh(uint32_t changes) override {
         if (!(changes & kEffects)) return;

@@ -7,7 +7,8 @@
 namespace ui {
 namespace {
 
-constexpr float kShadow = 16, kPad = 5, kItem = 23, kSeparator = 9, kCheck = 24, kRight = 14, kGap = 30, kArrow = 12, kRadius = 7, kScrollStrip = 16;
+constexpr float kPad = 6, kItem = 28, kSeparator = 9, kCheck = 24, kRight = 12, kGap = 30, kArrow = 12, kScrollStrip = 16;
+constexpr float kApart = 4;                      // between a menu and what it belongs to
 constexpr int kSubmenuMs = 150, kScrollMs = 15;
 constexpr UINT_PTR kHoverTimer = 1, kScrollTimer = 2;
 
@@ -35,21 +36,23 @@ public:
         const RECT& work = monitor.rcWork;
         const float s = monitorScale({avoid.left, avoid.top});
         const auto px = [s](float v) { return static_cast<int>(std::lround(v * s)); };
+        for (float& top : tops_) top = std::round(top * s) / s;      // whole pixels: sharp edges below a separator too
         const int w = std::max(minWidthPx, px(width_)), full = px(tops_.back() + 2 * kPad);
         const int h = std::min<int>(full, work.bottom - work.top);
-        int x = avoid.left, y = avoid.bottom;
+        const int apart = submenu || avoid.bottom > avoid.top ? px(kApart) : 0;       // none at the pointer
+        int x = avoid.left, y = avoid.bottom + apart;
         if (submenu) {
-            x = avoid.right + w <= work.right ? avoid.right : avoid.left - w;
+            x = avoid.right + apart + w <= work.right ? avoid.right + apart : avoid.left - apart - w;
             y = avoid.top - px(kPad);
         } else {
             if (x + w > work.right) x = std::max<int>(avoid.right, avoid.left) - w;
-            if (y + h > work.bottom && avoid.top - h >= work.top) y = avoid.top - h;
+            if (y + h > work.bottom && avoid.top - apart - h >= work.top) y = avoid.top - apart - h;
         }
         x = std::clamp<int>(x, work.left, std::max<int>(work.left, work.right - w));
         y = std::clamp<int>(y, work.top, std::max<int>(work.top, work.bottom - h));
-        const int margin = px(kShadow);
+        const int margin = px(glass::menuShadow);
         const RECT bounds{x - margin, y - margin, x + w + margin, y + h + margin};
-        if (!create({.exStyle = WS_EX_TOOLWINDOW | WS_EX_TOPMOST, .owner = owner, .bounds = bounds, .transparent = true, .activates = false})) return false;
+        if (!create({.exStyle = WS_EX_TOOLWINDOW | WS_EX_TOPMOST, .owner = owner, .bounds = bounds, .glassMargin = glass::menuShadow, .activates = false})) return false;
         paintNow();
         SetWindowPos(hwnd(), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         return true;
@@ -106,9 +109,6 @@ public:
 protected:
     void onPaint(Painter& p, Size) override {
         const Rect b = box(), list = listArea();
-        drawShadow(p, b, kRadius, kShadow * 0.8f, 0.45f);
-        p.fillRounded(b, kRadius, theme::menu);
-        p.strokeRounded(b, kRadius, rgb(0x565656));
         p.pushClip(list);
         for (int i = 0; i < static_cast<int>(items_.size()); ++i) {
             const float y = list.y + tops_[i] - scroll_;
@@ -123,10 +123,10 @@ protected:
 private:
     Rect box() const {
         const Size s = size();
-        return {kShadow, kShadow, s.w - 2 * kShadow, s.h - 2 * kShadow};
+        return Rect{0, 0, s.w, s.h}.inset(glass::menuShadow, glass::menuShadow);
     }
     bool clipped() const { return box().h + 1 < tops_.back() + 2 * kPad; }
-    Rect listArea() const { return box().inset(0, clipped() ? kScrollStrip : kPad); }
+    Rect listArea() const { return box().inset(0, clipped() ? kScrollStrip : std::round(kPad * scale()) / scale()); }
     float maxScroll() const { return clipped() ? tops_.back() - listArea().h : 0; }
     Point toDips(POINT screen) const {
         ScreenToClient(hwnd(), &screen);
@@ -141,17 +141,17 @@ private:
     void paintItem(Painter& p, int i, Rect r) const {
         const MenuItem& item = items_[i];
         if (item.separator) {
-            p.line({r.x + 8, r.y + r.h / 2}, {r.right() - 8, r.y + r.h / 2}, theme::menuSeparator);
+            p.line({r.x + 8, r.y + r.h / 2}, {r.right() - 8, r.y + r.h / 2}, theme::hairlineStrong);
             return;
         }
         const bool lit = item.enabled && (i == hot_ || (hot_ < 0 && i == opened_));
-        if (lit) p.fillRounded(r, 4, theme::menuHover);
-        const Color ink = !item.enabled ? theme::textDisabled : lit ? theme::glyphOn : theme::text;
+        if (lit) p.fillRounded(r, theme::controlRadius, theme::accent);
+        const Color ink = !item.enabled ? theme::textDisabled : lit ? theme::onAccent : theme::text;
         const Rect text{r.x + kCheck, r.y, r.w - kCheck - kRight, r.h};
         if (item.checked) p.icon(Icon::Check, Rect{r.x + 6, r.y, 12, r.h}.centered(12, 12), ink);
         p.text(item.text, text, TextStyle::Body, ink);
         if (!item.children.empty()) p.icon(Icon::ChevronRight, Rect{r.right() - kArrow - 5, r.y, kArrow, r.h}.centered(10, 10), ink);
-        else if (!item.shortcut.empty()) p.text(item.shortcut, text, TextStyle::Body, !item.enabled ? theme::textDisabled : lit ? theme::text : theme::textSecondary, Align::Right);
+        else if (!item.shortcut.empty()) p.text(item.shortcut, text, TextStyle::Body, item.enabled && !lit ? theme::textQuiet : ink, Align::Right);
     }
 
     const std::vector<MenuItem>& items_;
