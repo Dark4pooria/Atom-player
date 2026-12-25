@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 file(STRINGS VERSION ATOM_VERSION LIMIT_COUNT 1)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS VERSION)   # a new number reaches build folders that are already there
 project(AtomPlayer VERSION ${ATOM_VERSION} LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
