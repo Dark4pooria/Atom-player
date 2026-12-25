@@ -179,17 +179,6 @@ public:
 private: bool on_, down_ = false;
 };
 
-// Outlined tabs. Segments replace them.
-class Tabs : public Widget {
-public:
-    std::function<void(int)> onSelect;
-    explicit Tabs(std::vector<std::wstring> names) : names_(std::move(names)) {}
-    int selected() const { return selected_; } void select(int);
-    float preferredWidth() const;
-    void paint(Painter&) override; bool onMouseDown(const MouseEvent&) override;
-private: std::vector<std::wstring> names_; int selected_ = 0;
-};
-
 class Dropdown : public Widget {
 public:
     std::function<void(int)> onSelect;

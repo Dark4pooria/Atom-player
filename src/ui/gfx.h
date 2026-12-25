@@ -51,6 +51,8 @@ public:
 };
 
 float measureText(std::wstring_view, TextStyle);                       // width in DIPs
+struct Wrapped { Size size; int lines = 0; };                          // as wide as its longest line
+Wrapped measureWrapped(std::wstring_view, TextStyle, float width);     // as textWrapped breaks it
 
 // Soft shadow under a floating box (HUD, panels, menus). Needs `blur` of free space around it and a quarter more below.
 void drawShadow(Painter&, Rect box, float radius, float blur = 16, float opacity = 0.5f);

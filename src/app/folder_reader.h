@@ -23,6 +23,9 @@ struct FolderListing {
     std::wstring problem;               // plain words when the folder cannot be read
 };
 
+// Whether Windows takes files with this extension for sound. Ask once for each: it is slow.
+bool isSound(const std::wstring& extension);
+
 class FolderReader {
 public:
     explicit FolderReader(std::function<void(FolderListing)> onRead);

@@ -234,7 +234,7 @@ TEST(an_update_that_waits_for_the_user_has_a_button) {
     CHECK(!button.visible());
     using Stage = UpdateStatus::Stage;
     for (const Stage stage : {Stage::Available, Stage::Downloading, Stage::Ready, Stage::Idle}) {
-        const_cast<UpdateStatus&>(f.app.updater().status()) = {.stage = stage, .newVersion = "1.1.0"};
+        const_cast<UpdateStatus&>(f.app.updater().status()) = {.stage = stage, .newVersion = "2.1.0"};
         for (const bool automatic : {true, false}) {
             f.app.setAutoUpdate(automatic);
             CHECK_EQ(button.visible(), stage == Stage::Available || stage == Stage::Ready);

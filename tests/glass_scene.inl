@@ -68,6 +68,19 @@ void pump(int ms) {
     }
 }
 
+// For a window that stands still. The screen is right, but PrintWindow now and then gives glass with the blur of a window that is gone. So: until
+// three in a row are the same. A new layer needs about 300 ms before.
+Shot settled(HWND hwnd) {
+    Shot last = capture(hwnd);
+    for (int same = 1, tries = 0; same < 3 && tries < 20; ++tries) {
+        pump(60);
+        Shot next = capture(hwnd);
+        same = next.pixels == last.pixels ? same + 1 : 1;
+        last = std::move(next);
+    }
+    return last;
+}
+
 constexpr int part(uint32_t color, int shift) { return static_cast<int>(color >> shift & 255); }
 
 int difference(uint32_t a, uint32_t b) {

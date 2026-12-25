@@ -259,7 +259,10 @@ void MainWindow::Impl::setActive(bool active) {
 }
 
 void MainWindow::onLayout(Size size) { p_->arrange(size); }
-void MainWindow::onPaint(Painter& p, Size size) { p.fill({0, 0, size.w, size.h}, rgb(0x000000)); }
+void MainWindow::onPaint(Painter& p, Size size) {
+    p.fill({0, 0, size.w, size.h}, rgb(0x000000));
+    if (p_->bar->visible()) p.fill(p_->bar->bounds(), theme::sheetBottom);
+}
 
 // ---- what commands ask for ---------------------------------------------------------------------------------------
 

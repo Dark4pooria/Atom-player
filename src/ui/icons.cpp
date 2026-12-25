@@ -1,4 +1,4 @@
-// Our own line icons on a 24 x 24 grid: 1.5 wide, round ends and joins. Upright and level lines snap to whole pixels, the same
+// Our own line icons on a 24 x 24 grid: 2 wide, round ends and joins. Upright and level lines snap to whole pixels, the same
 // way on both sides of the middle, so that every icon stays crisp and centred at every size and scale.
 #include <algorithm>
 #include <array>
@@ -25,12 +25,12 @@ struct Glyph {
     bool slanting = false;                        // no upright or level lines: slanting ones start whole pixels from the middle and run through pixel centres
 };
 
-constexpr char kNext[] = "P 1.5 5.25 5.25 16.25 12 5.25 18.75 M 18.75 5.25 V 18.75";
+constexpr char kNext[] = "P 1.5 5 4.5 16.75 12 5 19.5 M 19.25 4.5 V 19.5";
 constexpr char kSkip[] = "M 20.25 5.25 H 9.75 A 6 6 0 0 0 7.7 16.89 M 20.25 5.25 l -3 -3 M 20.25 5.25 l -3 3";
 constexpr char kTurn[] = "M 19.1 9 A 7.75 7.75 0 1 0 18.7 15.95 M 19.5 4.5 V 9 H 15";
-#define LOOP "R 3 3.75 11.25 3.75 6.75 20.25 6.75 M 20.25 6.75 l -3 -3 M 20.25 6.75 l -3 3 " \
-             "R 3 20.25 12.75 20.25 17.25 3.75 17.25 M 3.75 17.25 l 3 -3 M 3.75 17.25 l 3 3 "
-#define SPEAKER "P 0.6 3 9 6.75 9 11.75 4.2 11.75 19.8 6.75 15 3 15 "
+#define LOOP "R 3 3.75 11 3.75 6 20.25 6 M 20.25 6 l -3 -3 M 20.25 6 l -3 3 " \
+             "R 3 20.25 13 20.25 18 3.75 18 M 3.75 18 l 3 -3 M 3.75 18 l 3 3 "
+#define SPEAKER "P 0.6 2.75 8.75 6.5 8.75 11.75 3 11.75 21 6.5 15.25 2.75 15.25 "
 
 Glyph describe(Icon icon) {
     switch (icon) {
@@ -38,17 +38,17 @@ Glyph describe(Icon icon) {
     case Icon::Next: return {.lines = kNext};
     case Icon::Play: return {.lines = "P 1.25 6.75 3.4 20.8 12 6.75 20.6"};
     case Icon::Pause: return {.lines = "P 1 6.75 5.25 9.75 5.25 9.75 18.75 6.75 18.75 P 1 14.25 5.25 17.25 5.25 17.25 18.75 14.25 18.75"};
-    case Icon::Stop: return {.lines = "P 1.75 5.25 5.25 18.75 5.25 18.75 18.75 5.25 18.75"};
+    case Icon::Stop: return {.lines = "P 1.75 4.75 4.75 19.25 4.75 19.25 19.25 4.75 19.25"};
     case Icon::List: return {.lines = "M 8.25 6 H 20.25 M 8.25 12 H 20.25 M 8.25 18 H 20.25", .fill = "M 4.5 6 o 1.15 M 4.5 12 o 1.15 M 4.5 18 o 1.15"};
     case Icon::Repeat: return {.lines = LOOP};
     case Icon::RepeatOne: return {.lines = LOOP "M 12.75 14.6 V 9.4 l -1.7 1.2"};
     case Icon::VolumeMute: return {.lines = SPEAKER "M 15.9 9.5 l 5 5 M 15.9 14.5 l 5 -5"};
-    case Icon::VolumeLow: return {.lines = SPEAKER "M 14.9 8.4 A 4.6 4.6 0 0 1 14.9 15.6"};
-    case Icon::VolumeHigh: return {.lines = SPEAKER "M 14.9 8.4 A 4.6 4.6 0 0 1 14.9 15.6 M 17.4 5.6 A 8.2 8.2 0 0 1 17.4 18.4"};
-    case Icon::Sliders: return {.lines = "M 5.25 3.75 V 6.75 M 5.25 11.25 V 20.25 M 5.25 9 o 2.25 M 12 3.75 V 13.5 M 12 18 V 20.25 M 12 15.75 o 2.25 "
-                                         "M 18.75 3.75 V 6.75 M 18.75 11.25 V 20.25 M 18.75 9 o 2.25"};
-    case Icon::FullscreenEnter: return {.lines = "R 1.75 4.5 9 4.5 4.5 9 4.5 R 1.75 15 4.5 19.5 4.5 19.5 9 R 1.75 19.5 15 19.5 19.5 15 19.5 R 1.75 9 19.5 4.5 19.5 4.5 15"};
-    case Icon::FullscreenExit: return {.lines = "R 1.75 9 4.5 9 9 4.5 9 R 1.75 15 4.5 15 9 19.5 9 R 1.75 19.5 15 15 15 15 19.5 R 1.75 9 19.5 9 15 4.5 15"};
+    case Icon::VolumeLow: return {.lines = SPEAKER "M 15 8.3 A 4.7 4.7 0 0 1 15 15.7"};
+    case Icon::VolumeHigh: return {.lines = SPEAKER "M 15 8.3 A 4.7 4.7 0 0 1 15 15.7 M 17.7 5.2 A 8.6 8.6 0 0 1 17.7 18.8"};
+    case Icon::Sliders: return {.lines = "M 5.5 3.75 V 6.75 M 5.5 11.25 V 20.25 M 5.5 9 o 2.25 M 12 3.75 V 13.5 M 12 18 V 20.25 M 12 15.75 o 2.25 "
+                                         "M 18.5 3.75 V 6.75 M 18.5 11.25 V 20.25 M 18.5 9 o 2.25"};
+    case Icon::FullscreenEnter: return {.lines = "R 1.75 4 8.75 4 4 8.75 4 R 1.75 15.25 4 20 4 20 8.75 R 1.75 20 15.25 20 20 15.25 20 R 1.75 8.75 20 4 20 4 15.25"};
+    case Icon::FullscreenExit: return {.lines = "R 1.75 8.75 4 8.75 8.75 4 8.75 R 1.75 15.25 4 15.25 8.75 20 8.75 R 1.75 20 15.25 15.25 15.25 15.25 20 R 1.75 8.75 20 8.75 15.25 4 15.25"};
     case Icon::RotateRight: return {.lines = kTurn};
     case Icon::RotateLeft: return {.lines = kTurn, .mirrored = true};
     case Icon::MirrorHorizontal: return {.lines = "M 12 3.75 V 20.25 P 0.6 8.25 4.5 8.25 18 2.25 18 P 0.6 15.75 4.5 15.75 18 21.75 18"};
@@ -56,28 +56,28 @@ Glyph describe(Icon icon) {
     case Icon::Close: return {.lines = "M 6 6 L 18 18 M 18 6 L 6 18"};
     case Icon::Minus: return {.lines = "M 5.25 12 H 18.75"};
     case Icon::Plus: return {.lines = "M 5.25 12 H 18.75 M 12 5.25 V 18.75"};
-    case Icon::Search: return {.lines = "O 10.5 10.5 6 M 14.9 14.9 L 19.75 19.75"};
+    case Icon::Search: return {.lines = "O 10 10 7 M 15.1 15.1 L 20.9 20.9"};
     case Icon::ChevronRight: return {.lines = "M 15.75 12 l -6.75 -6.75 M 15.75 12 l -6.75 6.75", .slanting = true};
     case Icon::ChevronUpDown: return {.lines = "M 12 4.75 l -4.25 4.25 M 12 4.75 l 4.25 4.25 M 12 19.25 l -4.25 -4.25 M 12 19.25 l 4.25 -4.25", .slanting = true};
     case Icon::Check: return {.lines = "M 9.75 16.75 l -4.75 -4.75 M 9.75 16.75 l 9.25 -9.25", .slanting = true};
     case Icon::Bullet: return {.fill = "M 12 12 o 3.5", .slanting = true};
     case Icon::ArrowDown: return {.lines = "M 12 4.5 V 19.5 M 12 19.5 l -6 -6 M 12 19.5 l 6 -6"};
     case Icon::ArrowLeft: return {.lines = "M 4.5 12 H 19.5 M 4.5 12 l 6 -6 M 4.5 12 l 6 6"};
-    case Icon::PlaylistFile: return {.lines = "M 3.75 5.25 H 12.75 M 3.75 9.75 H 12.75 M 3.75 14.25 H 8.25 M 17.25 17.25 V 4.5 l 3.4 2.4 O 14.625 17.25 2.625"};
-    case Icon::Film: return {.lines = "P 2 3.75 4.5 20.25 4.5 20.25 19.5 3.75 19.5 M 8.25 4.5 V 19.5 M 15.75 4.5 V 19.5 "
-                                      "M 3.75 9.5 H 8.25 M 3.75 14.5 H 8.25 M 15.75 9.5 H 20.25 M 15.75 14.5 H 20.25"};
+    case Icon::PlaylistFile: return {.lines = "M 3 5.25 H 12.75 M 3 9.75 H 12.75 M 3 14.25 H 8.25 M 17.25 17.25 V 4.5 l 3.4 2.4 O 14.625 17.25 2.625"};
+    case Icon::Film: return {.lines = "P 2 3.75 3.75 20.25 3.75 20.25 20.25 3.75 20.25 M 8.25 3.75 V 20.25 M 15.75 3.75 V 20.25 "
+                                      "M 3.75 9.25 H 8.25 M 3.75 14.75 H 8.25 M 15.75 9.25 H 20.25 M 15.75 14.75 H 20.25"};
     case Icon::Music: return {.lines = "R 0.5 9 17.25 9 6.25 19.5 4 19.5 15.75 O 6.375 17.25 2.625 O 16.875 15.75 2.625"};
     case Icon::Download: return {.lines = "M 12 3.75 V 15 M 12 15 l -4.5 -4.5 M 12 15 l 4.5 -4.5 R 2 4.5 16.5 4.5 20.25 19.5 20.25 19.5 16.5"};
-    case Icon::Folder: return {.lines = "P 1.75 3.75 5.25 9 5.25 11.25 7.5 20.25 7.5 20.25 18.75 3.75 18.75"};
+    case Icon::Folder: return {.lines = "P 1.75 3 4.5 8.75 4.5 11 6.75 21 6.75 21 19.5 3 19.5"};
     case Icon::Trash: return {.lines = "M 4.5 6.75 H 19.5 R 1.25 9 6.75 9 3.75 15 3.75 15 6.75 R 2 6 6.75 6 20.25 18 20.25 18 6.75 M 10 10.5 V 16.5 M 14 10.5 V 16.5"};
     case Icon::Warning: return {.lines = "P 2 12 3.25 21.25 19.5 2.75 19.5 M 12 9 V 13", .fill = "M 12 16.25 o 1"};
     case Icon::Back10: return {.lines = kSkip, .fixed = "M 5.25 20.25 V 12.75 l -1.9 1.4 P 2.2 8.25 12.75 12.75 12.75 12.75 20.25 8.25 20.25", .mirrored = true};
     case Icon::Forward10: return {.lines = kSkip, .fixed = "M 12.75 20.25 V 12.75 l -1.9 1.4 P 2.2 15.75 12.75 20.25 12.75 20.25 20.25 15.75 20.25"};
     case Icon::Menu: return {.lines = "M 3.75 6 H 20.25 M 3.75 12 H 20.25 M 3.75 18 H 20.25"};
-    case Icon::Subtitles: return {.lines = "P 2.25 3 5.25 21 5.25 21 18.75 3 18.75 R 1.5 10.5 9.75 7.5 9.75 7.5 14.25 10.5 14.25 R 1.5 16.5 9.75 13.5 9.75 13.5 14.25 16.5 14.25"};
+    case Icon::Subtitles: return {.lines = "P 2.25 3 4.75 21 4.75 21 19.25 3 19.25 R 1.5 10.5 9.25 7.5 9.25 7.5 14.75 10.5 14.75 R 1.5 16.5 9.25 13.5 9.25 13.5 14.75 16.5 14.75"};
     case Icon::Maximize: return {.lines = "P 1.5 5.25 5.25 18.75 5.25 18.75 18.75 5.25 18.75"};
     case Icon::Restore: return {.lines = "P 1.5 4.5 8.25 15.75 8.25 15.75 19.5 4.5 19.5 R 1.5 8.25 8.25 8.25 4.5 19.5 4.5 19.5 15.75 15.75 15.75"};
-    case Icon::Enlarge: return {.lines = "M 14.25 4.5 H 19.5 V 9.75 M 19.5 4.5 L 13.5 10.5 M 9.75 19.5 H 4.5 V 14.25 M 4.5 19.5 L 10.5 13.5"};
+    case Icon::Enlarge: return {.lines = "M 14.5 4 H 20 V 9.5 M 20 4 L 13.75 10.25 M 9.5 20 H 4 V 14.5 M 4 20 L 10.25 13.75"};
     }
     return {};
 }

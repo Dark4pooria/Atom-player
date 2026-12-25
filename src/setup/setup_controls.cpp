@@ -2,7 +2,6 @@
 #include <algorithm>
 #include <cmath>
 #include "setup/resource.h"
-#include "ui/internal.h"                                   // textLayout: the public measureText knows no lines
 
 namespace atom::setup {
 
@@ -23,16 +22,14 @@ std::wstring shortPath(const std::wstring& path, float width) {
 Size wrappedSize(std::wstring_view text, float width) {
     constexpr float kStep = 8;
     // Measured as it is painted: Windows' own messages come in the user's language, and lines of other scripts are higher than those of Inter.
-    const auto layout = textLayout(text, TextStyle::Body, true, {width, 0}, Align::Center);
-    DWRITE_TEXT_METRICS best{};
-    if (text.empty() || !layout || FAILED(layout->GetMetrics(&best))) return {width, 0};
-    for (float narrower = width - kStep; best.lineCount > 1 && narrower > 0; narrower -= kStep) {
-        DWRITE_TEXT_METRICS m{};
-        if (FAILED(layout->SetMaxWidth(narrower)) || FAILED(layout->GetMetrics(&m)) || m.lineCount > best.lineCount || m.width > narrower) break;
-        best = m;
+    Wrapped best = measureWrapped(text, TextStyle::Body, width);
+    for (float narrower = width - kStep; best.lines > 1 && narrower > 0; narrower -= kStep) {
+        const Wrapped next = measureWrapped(text, TextStyle::Body, narrower);
+        if (next.lines > best.lines || next.size.w > narrower) break;
+        best = next;
         width = narrower;
     }
-    return {width, std::ceil(best.height)};
+    return {width, std::ceil(best.size.h)};
 }
 
 Words buttonWords(const PushButton& button) {

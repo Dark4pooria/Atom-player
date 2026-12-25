@@ -4,7 +4,7 @@
 //   app_preview --test [name]                                         behaviour checks on hidden windows
 //   --files <folder>                                                  where to put the sample files; their sizes are right on NTFS only
 // States: mockup, inactive, sound, update, maximized, names, empty, list, folder[-inside|-deep|-empty], search[-none], drop, drop-empty, drop-folder,
-// and those of the panels in panel_pictures.inl.
+// and those of the panels in panel_pictures.inl, among them pictures:<folder>, which saves all of them there.
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -12,6 +12,7 @@
 #include <map>
 #include "app/app.h"
 #include "app/commands.h"
+#include "app/control_bar.h"
 #include "app/effects_panels.h"
 #include "app/folder_reader.h"
 #include "app/library_layout.h"
@@ -104,6 +105,7 @@ class Preview : public ui::Window, public CommandHost {
 public:
     App app;
     LibraryView* library = nullptr;
+    ControlBar* bar = nullptr;                                                   // for pictures: showBar()
     VideoEffectsPanel video{app, *this};
     AudioEffectsPanel audio{app, *this};
     int frames = 0;
@@ -124,6 +126,7 @@ public:
         audio.createFor(hwnd());
         listener_ = app.subscribe([this](uint32_t changes) {
             library->refresh(changes);
+            if (bar) bar->refresh(changes, true, false);
             placeFilm();
             video.refresh(changes);
             audio.refresh(changes);
@@ -134,6 +137,11 @@ public:
         return true;
     }
 
+    void showBar() {
+        bar = root().emplace<ControlBar>(app, *this, false);
+        bar->setBounds(library->footerSlot());
+        bar->refresh(kAll, true, false);
+    }
     void showFilm() {                                                            // behind the hole in the sidebar
         film_.emplace(16 * 40, 9 * 40);
         film_->show([](int x, int y) { return moonrise((x + 0.5f) / (16 * 40), (y + 0.5f) / (9 * 40)); });
@@ -198,6 +206,7 @@ protected:
     void onLayout(ui::Size size) override {
         if (!library) return;
         library->setBounds({0, 0, size.w, size.h});
+        if (bar) bar->setBounds(library->footerSlot());
         placeFilm();
     }
     std::optional<LRESULT> onMessage(UINT msg, WPARAM w, LPARAM l) override {
@@ -341,6 +350,7 @@ int wmain(int argc, wchar_t** argv) {
         if (!preview.open(size, true)) return 1;
         const HWND picture = enter(preview, state);
         preview.showFilm();
+        preview.showBar();
         if (!shot.empty()) {
             test::pump(400);
             preview.hoverAgain();

@@ -205,4 +205,12 @@ float measureText(std::wstring_view text, TextStyle style) {
     return m.widthIncludingTrailingWhitespace;
 }
 
+Wrapped measureWrapped(std::wstring_view text, TextStyle style, float width) {
+    if (text.empty()) return {};
+    const auto layout = textLayout(text, style, true, {width, 0}, Align::Left);
+    DWRITE_TEXT_METRICS m{};
+    if (!layout || FAILED(layout->GetMetrics(&m))) return {};
+    return {{m.width, m.height}, static_cast<int>(m.lineCount)};
+}
+
 }  // namespace ui

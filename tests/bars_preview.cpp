@@ -159,7 +159,7 @@ struct Stage : Window, CommandHost {
         bar->setBounds({in, s.h - in - theme::glassBar, s.w - 2 * in, theme::glassBar});
         if (form == Form::Video) return sign->place({0, 0, s.w, s.h}, true, menus->shown()), menus->setBounds({in, 2 * in + theme::glassTitle, s.w - 2 * in, MenuBar::kHeight});
         sheet = Rect{0, 0, s.w, s.h}.inset(theme::margin, theme::margin);
-        footer->setBounds({sheet.x, sheet.bottom() - theme::footer, sheet.w, theme::footer});
+        footer->setBounds({sheet.x + 1, sheet.bottom() - theme::footer - 1, sheet.w - 2, theme::footer});       // as LibraryView::footerSlot()
         menus->setBounds({sheet.x, sheet.y + theme::toolbar - 8, sheet.w, MenuBar::kHeight});
         sign->place({sheet.x, sheet.y, sheet.w, sheet.h - theme::footer}, false);
     }
@@ -220,7 +220,13 @@ protected:
     void onPaint(Painter& p, Size s) override {
         if (form == Form::Video) return;
         p.fill({0, 0, s.w, s.h}, theme::window);
+        const Rect foot = footer->bounds();
+        constexpr float above = theme::sheetRadius + 3;      // below the clip: only the outer corners are round
         p.gradient(sheet, theme::sheetRadius, theme::sheetTop, theme::sheet);
+        p.pushClip(foot);
+        p.gradient({foot.x, foot.y - above, foot.w, foot.h + above}, theme::sheetRadius - 1, theme::sheet, theme::sheetBottom);
+        p.popClip();
+        p.line({foot.x, foot.y + 0.5f}, {foot.right(), foot.y + 0.5f}, theme::hairlineStrong);
         p.strokeRounded(sheet, theme::sheetRadius, theme::sheetEdge);
     }
     std::optional<LRESULT> onMessage(UINT msg, WPARAM w, LPARAM l) override {
@@ -298,18 +304,6 @@ void enter(Stage& s, const std::wstring& state) {
     if (skips) s.at(285), s.app.skip(10);
     if (state == L"back") s.at(325), s.app.skip(-10), s.app.skip(-10), s.app.skip(-10);
     movePointer(s, state);
-}
-
-// The screen is right, but PrintWindow now and then gives glass with the blur of a window that is gone. So: until three in a row are the same.
-Shot settled(HWND hwnd) {
-    Shot last = capture(hwnd);
-    for (int same = 1, tries = 0; same < 3 && tries < 20; ++tries) {
-        pump(60);
-        Shot next = capture(hwnd);
-        same = next.pixels == last.pixels ? same + 1 : 1;
-        last = std::move(next);
-    }
-    return last;
 }
 
 bool takePicture(const Scene& scene, const std::wstring& path) {

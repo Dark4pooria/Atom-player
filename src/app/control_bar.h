@@ -1,4 +1,5 @@
-// Transport controls: one line at the foot of the playlist view, or two lines that float on glass over the video.
+// Transport controls: one line at the foot of the playlist view (its ground belongs to LibraryView, its place is footerSlot()), or two lines that
+// float on glass over the video.
 #pragma once
 #include "app/app.h"
 #include "app/commands.h"
@@ -16,7 +17,6 @@ public:
     void places(const PlaceSink&) const;                // of the parts that have room, also while the glass below them is hidden
     std::wstring tooltipAt(ui::Point) const override;   // of the part at this point
     void layout() override;
-    void paint(ui::Painter&) override;
     bool onMouseDown(const ui::MouseEvent&) override;   // on the bare glass: not for the film below
     bool onWheel(const ui::MouseEvent&) override;       // volume, anywhere on the bar
 private:

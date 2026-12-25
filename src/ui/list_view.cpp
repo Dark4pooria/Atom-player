@@ -125,7 +125,7 @@ struct ListView::Impl {
         const bool hot = press == Press::Thumb || (pointer && overBar(*pointer));
         if (maxScroll() <= 0 || (!barVisible && !hot)) return;
         Rect t = thumb();
-        if (!hot) t = {t.x + 2, t.y, t.w - 2, t.h};
+        if (!hot) t = {t.x + 3, t.y, t.w - 3, t.h};               // beside the rows
         p.fillRounded(t, t.w / 2, press == Press::Thumb ? theme::scrollThumbDown : hot ? theme::scrollThumbHover : theme::scrollThumb);
     }
 };

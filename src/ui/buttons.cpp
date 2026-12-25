@@ -276,58 +276,6 @@ void Checkbox::onMouseUp(const MouseEvent& e) {
 
 void Checkbox::onCaptureLost() { down_ = false; invalidate(); }
 
-// ---- Tabs ------------------------------------------------------------------------------------------------------
-
-namespace {
-
-constexpr float kTabPadding = 14;
-
-// Right edges of the tabs; spare width is shared equally.
-std::vector<float> tabEdges(const std::vector<std::wstring>& names, Rect bounds) {
-    std::vector<float> edges;
-    float x = 0;
-    for (const auto& name : names) edges.push_back(x += std::ceil(measureText(name, TextStyle::Medium)) + 2 * kTabPadding);
-    const float spare = names.empty() ? 0 : (bounds.w - x) / names.size();
-    for (size_t i = 0; i < edges.size(); ++i) edges[i] = bounds.x + edges[i] + spare * (i + 1);
-    return edges;
-}
-
-}  // namespace
-
-void Tabs::select(int i) {
-    if (i == selected_ || i < 0 || i >= static_cast<int>(names_.size())) return;
-    selected_ = i;
-    invalidate();
-}
-
-float Tabs::preferredWidth() const {
-    float w = 0;
-    for (const auto& name : names_) w += std::ceil(measureText(name, TextStyle::Medium)) + 2 * kTabPadding;
-    return w;
-}
-
-void Tabs::paint(Painter& p) {
-    const std::vector<float> edges = tabEdges(names_, bounds_);
-    p.fillRounded(bounds_, theme::controlRadius, theme::segments);
-    float x = bounds_.x;
-    for (int i = 0; i < static_cast<int>(names_.size()); ++i) {
-        const Rect cell{x, bounds_.y, edges[i] - x, bounds_.h};
-        if (i == selected_) p.fillRounded(cell.inset(2, 2), theme::controlRadius - 2, theme::segmentOn);
-        p.text(names_[i], cell, TextStyle::Medium, enabled_ ? theme::text : theme::textDisabled, Align::Center);
-        x = edges[i];
-    }
-}
-
-bool Tabs::onMouseDown(const MouseEvent& e) {
-    if (!e.left) return false;
-    const std::vector<float> edges = tabEdges(names_, bounds_);
-    const int i = static_cast<int>(std::upper_bound(edges.begin(), edges.end(), e.pos.x) - edges.begin());
-    if (i == selected_ || i >= static_cast<int>(names_.size())) return true;
-    select(i);
-    if (onSelect) onSelect(i);
-    return true;
-}
-
 // ---- Dropdown --------------------------------------------------------------------------------------------------
 
 void Dropdown::setItems(std::vector<std::wstring> items, int selected) {

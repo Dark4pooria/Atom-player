@@ -143,33 +143,38 @@ MouseEvent at(Widget* w, float dx = 0.5f, float dy = 0.5f) {
     return e;
 }
 
+// As the panel of the program: boost above, equalizer below.
 class EqualizerPanel : public Panel {
 public:
     bool open(HWND owner) {
-        if (!createPanel(owner, L"Audio Effects", {404, 268})) return false;
+        if (!createPanel(owner, L"Audio Effects", {404, 286})) return false;
         const Rect c = content();
-        auto* tabs = root().emplace<Tabs>(std::vector<std::wstring>{L"Boost", L"Equalizer"});
-        tabs->setBounds({c.x + (c.w - tabs->preferredWidth()) / 2, c.y + 12, tabs->preferredWidth(), 22});
-        tabs->select(1);
-        root().emplace<Checkbox>(L"Enable", true)->setBounds({c.x + 20, c.y + 46, 90, 20});
-        auto* presets = root().emplace<Dropdown>();
+        const auto put = [&](auto* widget, Rect r) {
+            widget->setBounds({c.x + r.x, c.y + r.y, r.w, r.h});
+            return widget;
+        };
+        put(root().emplace<Label>(L"Boost"), {20, 0, 100, 20});
+        put(root().emplace<Label>(L"150 %", TextStyle::Heading, theme::accentText, Align::Right), {284, 0, 100, 20});
+        auto* boost = put(root().emplace<Slider>(0, 200, 100, 5), {20, 18, 364, 22});
+        boost->notch = 100;
+        boost->onGlass = true;
+        boost->setValue(150);
+        put(root().emplace<Label>(L"Equalizer"), {20, 60, 70, 28});
+        put(root().emplace<Checkbox>(L"Enable", true), {94, 60, 76, 28});
+        auto* presets = put(root().emplace<Dropdown>(), {176, 60, 128, 28});
         presets->setItems({L"Flat", L"Rock", L"Classical"}, 0);
-        presets->setBounds({c.x + 222, c.y + 46, 162, 21});
+        put(root().emplace<PushButton>(L"Reset"), {312, 60, 72, 28});
         const wchar_t* names[] = {L"Preamp", L"60", L"170", L"310", L"600", L"1K", L"3K", L"6K", L"12K", L"14K", L"16K"};
         const double gains[] = {4, 6, 4, 1, -2, -4, -2, 1, 4, 6, 7};
         for (int i = 0; i < 11; ++i) {
-            const float x = c.x + (i ? 88 + 29 * (i - 1) : 20);
-            auto* band = root().emplace<Slider>(-20, 20, 0, 1, true);
+            const float x = i ? 88.0f + 29 * (i - 1) : 50.0f;
+            auto* band = put(root().emplace<Slider>(-20, 20, 0, 1, true), {x, 104, 26, 140});
             band->notch = 0;
+            band->onGlass = true;
             band->setValue(gains[i]);
             band->valueText = [](double v) { return std::to_wstring(std::lround(v)) + L" dB"; };
-            band->setBounds({x, c.y + 84, 26, 120});
-            root().emplace<Label>(names[i], TextStyle::Small, theme::textSecondary, Align::Center)->setBounds({x - 12, c.y + 210, 50, 16});
+            put(root().emplace<Label>(names[i], TextStyle::Small, theme::textSecondary, Align::Center), {x - 12, 250, 50, 16});
         }
-        const std::pair<const wchar_t*, float> scaleMarks[] = {{L"+20", 84.0f}, {L"0 dB", 136.0f}, {L"\u221220", 188.0f}};
-        for (const auto& [text, y] : scaleMarks)
-            root().emplace<Label>(text, TextStyle::Small, theme::textDisabled)->setBounds({c.x + 50, c.y + y, 34, 16});
-        root().emplace<PushButton>(L"Reset")->setBounds({c.x + 310, c.y + 236, 74, 22});
         return true;
     }
 };
@@ -398,7 +403,9 @@ private:
         auto* pages = root().emplace<Segments>(std::vector<std::wstring>{L"Picture", L"Rotate and crop", L"Subtitles"});
         place(pages, {752, 226, 216, Segments::kHeight});
         pages->onMouseMove(at(pages, 0.5f));
-        place(root().emplace<Tabs>(std::vector<std::wstring>{L"Boost", L"Equalizer"}), {752, 260, 140, 24});
+        auto* unused = root().emplace<Segments>(std::vector<std::wstring>{L"Default", L"All"});
+        place(unused, {752, 259, unused->preferredWidth(), Segments::kHeight});
+        unused->setEnabled(false);
         auto* drop = place(root().emplace<Dropdown>(), {752, 292, 100, 24});
         drop->setItems({L"Default", L"16:9", L"4:3"}, 0);
         auto* empty = place(root().emplace<Dropdown>(), {858, 292, 110, 24});

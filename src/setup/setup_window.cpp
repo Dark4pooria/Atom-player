@@ -67,7 +67,7 @@ void SetupWindow::run() {
 void SetupWindow::dressFrame() {
     const BOOL dark = TRUE;
     const DWM_WINDOW_CORNER_PREFERENCE corners = DWMWCP_ROUND;      // Windows 10 knows neither this nor the colour and keeps square corners
-    const COLORREF edge = over(theme::window, theme::sidebarEdge);
+    const COLORREF edge = over(theme::window, theme::windowEdge);
     DwmSetWindowAttribute(hwnd(), DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof dark);
     DwmSetWindowAttribute(hwnd(), DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof corners);
     DwmSetWindowAttribute(hwnd(), DWMWA_BORDER_COLOR, &edge, sizeof edge);

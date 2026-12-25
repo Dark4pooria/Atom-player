@@ -21,7 +21,7 @@ constexpr std::string_view kNames[kParts] = {"previous", "back", "play", "forwar
 
 constexpr float kIcon = 16, kLargeIcon = 17, kReach = 6;                       // large: signs that do not fill their square, as big as in the mockup
 constexpr float kFooterSkip = 20, kGlassSkip = 21;                              // the 10 seconds are the largest signs of the bar
-constexpr float kFooterPadding = 13, kFooterGap = 11;                           // the edge of the sheet and 12
+constexpr float kFooterPadding = 12, kFooterGap = 11;
 constexpr float kGlassPadding = 15, kGlassGap = 13, kTimeGap = 10;              // the edge of the glass and 14
 constexpr float kFirstLine = 20, kSecondLine = 54;                              // middles of the two lines on glass
 constexpr float kControl = 28, kLine = 22, kPill = 19, kPillPadding = 8, kMenuGap = 6;
@@ -358,18 +358,6 @@ std::wstring ControlBar::tooltipAt(Point at) const {
 }
 
 void ControlBar::layout() { impl_->arrange(bounds_); }
-
-// The foot of the sheet: its lower corners are round and its edge goes on. The body begins higher, so that the upper corners are square.
-void ControlBar::paint(Painter& p) {
-    if (impl_->hud) return;
-    constexpr float above = theme::sheetRadius;
-    const Rect body{bounds_.x, bounds_.y - above, bounds_.w, bounds_.h + above};
-    p.pushClip(bounds_);
-    p.gradient(body, theme::sheetRadius, theme::sheet, theme::sheetBottom);
-    p.strokeRounded(body, theme::sheetRadius, theme::sheetEdge);
-    p.line({bounds_.x, bounds_.y + 0.5f}, {bounds_.right(), bounds_.y + 0.5f}, theme::hairlineStrong);
-    p.popClip();
-}
 
 bool ControlBar::onMouseDown(const MouseEvent& e) { return e.left && impl_->hud; }
 bool ControlBar::onWheel(const MouseEvent& e) { return impl_->volume->onWheel(e); }

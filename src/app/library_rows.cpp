@@ -40,14 +40,12 @@ void paintKind(Painter& p, Rect tile, bool sound) {
     else paintTile(p, tile, Icon::Film, theme::tileVideo, theme::accentText);
 }
 
-// Whether Windows takes files of this kind for sound. Asked once for each: rows are painted often.
-bool isSound(const std::wstring& path) {
+// Asked once for each extension: rows are painted often.
+bool isSoundFile(const std::wstring& path) {
     static std::map<std::wstring, bool> known;
     const std::wstring extension = PathFindExtensionW(path.c_str());
     const auto [kind, isNew] = known.try_emplace(extension);
-    PERCEIVED type = PERCEIVED_TYPE_UNKNOWN;
-    PERCEIVEDFLAG from = 0;
-    if (isNew) kind->second = SUCCEEDED(AssocGetPerceivedType(extension.c_str(), &type, &from, nullptr)) && type == PERCEIVED_TYPE_AUDIO;
+    if (isNew) kind->second = isSound(extension);
     return kind->second;
 }
 
@@ -149,7 +147,7 @@ void PlaylistRows::paintRow(Painter& p, size_t row, Rect r, bool selected, bool)
     const bool plays = current(row);
     if (plays) paintTile(p, tile, Icon::Play, theme::accent, theme::onAccent, kPlayIcon);
     else if (item.failed) paintTile(p, tile, Icon::Warning, theme::tileDanger, theme::danger);
-    else paintKind(p, tile, isSound(item.path));
+    else paintKind(p, tile, isSoundFile(item.path));
     p.text(item.title, nameBounds(row, r), plays ? TextStyle::BodyStrong : TextStyle::Medium, item.failed ? theme::textQuiet : theme::text);
 
     const Rect progress = plays ? progressBounds(r) : Rect{};

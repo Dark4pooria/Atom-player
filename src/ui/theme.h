@@ -16,6 +16,7 @@ constexpr Color black(float a) { return {0, 0, 0, a}; }
 
 // Ground of a window, with soft glows (drawGlows) that shine through the sidebar.
 inline constexpr Color window = rgb(0x19191B), glowRed = rgb(0x7A514B), glowBlue = rgb(0x43577C), glowBrown = rgb(0x40362F);
+inline constexpr Color windowEdge = white(0.16f);                         // Windows draws it, so it has to be mixed with the ground
 // The sheet with toolbar, list and footer.
 inline constexpr Color sheet = rgb(0x1E1F21), sheetTop = rgb(0x2A2B2C), sheetBottom = rgb(0x292A2B), sheetEdge = white(0.07f);
 inline constexpr Color hairline = rgb(0xE4E7EE, 0.08f), hairlineStrong = rgb(0xE4E7EE, 0.10f);
@@ -51,14 +52,7 @@ inline constexpr float row = 38, rowInset = 6, rowRadius = 9, footer = 52, glass
 
 // ---- names of 1.0.0 with the nearest new value, until the last view has moved on ----------------------------------
 inline constexpr Color titleHighlight = hairline, titleTop = sheetTop, titleBottom = sheet;
-inline constexpr Color barHighlight = hairlineStrong, barTop = sheet, barBottom = sheetBottom;
-inline constexpr Color glyphOn = onAccent, sidebar = window, divider = hairline, list = sheet;
-inline constexpr Color selection = rowOn, selectionInactive = rowOnInactive, pill = segmentOn, dropOutline = drop, dropActive = drop;
-inline constexpr Color panel = rgb(0x26272B), panelTitle = panel, panelEdge = buttonEdge;
-inline constexpr Color menu = panel, menuHover = accent, menuSeparator = hairlineStrong;
 inline constexpr Color close = closeHover, minimize = loop, zoom = accentBar, lightInactive = segmentOn;
-inline constexpr float titleBarHeight = 28, menuBarHeight = 24, headerHeight = 24, controlBarHeight = 36, sidebarWidth = 220;
-inline constexpr float rowHeight = 24, radius = 4, panelRadius = 8;
 // ---- end of the names of 1.0.0 --------------------------------------------------------------------------------------
 }  // namespace theme
 }  // namespace ui

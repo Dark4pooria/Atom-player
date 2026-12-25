@@ -10,21 +10,7 @@ using namespace ui;
 
 constexpr Size kContent{360, 132};
 constexpr float kSide = 24, kButtonWidth = 80, kButtonHeight = 28;
-constexpr float kTextTop = 4, kTextHeight = 68, kTextLine = 16.2f;
-
-int linesOf(const std::wstring& text, float width) {
-    int lines = 1;
-    size_t start = 0, end = 0;                    // of the line, up to the last place where it may break
-    for (size_t i = 1; i <= text.size(); ++i) {
-        if (i < text.size() && text[i] != L' ' && text[i - 1] != L'/') continue;
-        if (end > start && measureText(std::wstring_view(text).substr(start, i - start), TextStyle::Body) > width) {
-            ++lines;
-            start = end + (text[end] == L' ');
-        }
-        end = i;
-    }
-    return lines;
-}
+constexpr float kTextTop = 4, kTextHeight = 68;
 
 }  // namespace
 
@@ -41,9 +27,9 @@ bool NoticePanel::createFor(HWND owner) {
 
 void NoticePanel::say(const std::wstring& text) {
     const Rect c = content(), space{c.x + kSide, c.y + kTextTop, c.w - 2 * kSide, kTextHeight};
-    const int lines = linesOf(text, space.w);
-    const float down = lines > 1 ? std::max(0.0f, std::floor((space.h - static_cast<float>(lines) * kTextLine) / 2)) : 0;    // a single line finds the middle by itself
-    text_->wrap = lines > 1;
+    const Wrapped words = measureWrapped(text, text_->style, space.w);
+    text_->wrap = words.lines > 1;
+    const float down = text_->wrap ? std::max(0.0f, std::floor((space.h - words.size.h) / 2)) : 0;    // a single line finds the middle by itself
     text_->setBounds({space.x, space.y + down, space.w, space.h - down});
     text_->setText(text);
     show();

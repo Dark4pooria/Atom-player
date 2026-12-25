@@ -50,7 +50,7 @@ void Slider::paint(Painter& p) {
         p.fillRounded(whole, radius, track);
         p.fillRounded({whole.x, knob.y, whole.w, whole.bottom() - knob.y}, radius, fill);
         if (notch)
-            for (const float side : {-10.0f, 7.0f})
+            for (const float side : {-9.0f, 6.0f})              // the same gaps across a track and between two equalizer bands
                 p.line({knob.x + side, pointAt(*notch).y}, {knob.x + side + 3, pointAt(*notch).y}, theme::glyphDisabled);
         paintKnob(p, knob, kVerticalKnob + (active ? 0.5f : 0.0f), enabled_);
         return;
@@ -59,8 +59,11 @@ void Slider::paint(Painter& p) {
     p.fillRounded(whole, radius, track);
     const auto done = static_cast<float>((value_ - min_) / (max_ - min_) * whole.w);           // the knob covers the small difference
     if (done > 0.5f) p.fillRounded({whole.x, whole.y, std::max(done, whole.h), whole.h}, radius, fill);
-    if (notch) p.line({pointAt(*notch).x, whole.bottom() + 3}, {pointAt(*notch).x, whole.bottom() + 6}, theme::textQuiet);
-    if (!quiet || active) paintKnob(p, knob, kKnobRadius, enabled_);
+    const bool withKnob = !quiet || active;
+    const float mark = notch ? pointAt(*notch).x : 0;
+    if (notch && !(withKnob && std::abs(mark - knob.x) < kKnobRadius))                          // only its foot would look out below the knob
+        p.line({mark, whole.bottom() + 3}, {mark, whole.bottom() + 6}, theme::textQuiet);
+    if (withKnob) paintKnob(p, knob, kKnobRadius, enabled_);
 }
 
 std::wstring Slider::tooltipAt(Point) const { return dragging_ && valueText ? valueText(value_) : tooltip_; }

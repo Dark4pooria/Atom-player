@@ -129,7 +129,7 @@ struct Preview {
         if (state == L"update") {
             auto& status = const_cast<UpdateStatus&>(app.updater().status());
             status.stage = UpdateStatus::Stage::Ready;
-            status.newVersion = "1.1.0";
+            status.newVersion = "2.1.0";
         }
         app.openPaths(kFiles, App::Open::PlayNow);
         app.playIndex(state == L"sound" ? kSound : 2);

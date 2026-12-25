@@ -75,8 +75,8 @@ TEST(the_right_controls_leave_first) {
             stage->app.setVolume(volume);
             stage->length(seconds);
             stage->at(300);
-            for (float width = floating ? 1900.0f : 1738.0f; width >= (floating ? 460 : 418); width -= 20) {
-                const Rect bar = floating ? Rect{10, 300, width, theme::glassBar} : Rect{6, 300, width, theme::footer};
+            for (float width = floating ? 1900.0f : 1736.0f; width >= (floating ? 460 : 416); width -= 20) {
+                const Rect bar = floating ? Rect{10, 300, width, theme::glassBar} : Rect{7, 300, width, theme::footer};
                 floating ? stage->bar->setBounds(bar) : stage->footer->setBounds(bar);
                 const Places places = placesOf(stage->controls());
                 const std::string where = (floating ? "floating " : "footer ") + std::to_string(std::lround(width)) + ", volume " + std::to_string(volume);
@@ -99,10 +99,10 @@ TEST(the_right_controls_leave_first) {
     list.length(754);
     list.at(300);
     const auto row = [&](float width) {
-        list.footer->setBounds({6, 300, width, theme::footer});
+        list.footer->setBounds({7, 300, width, theme::footer});
         return placesOf(*list.footer);
     };
-    const Places wide = row(778), mockup = row(498), narrow = row(418);
+    const Places wide = row(776), mockup = row(496), narrow = row(416);
     CHECK_EQ(joined(namesOf(wide)), "ab back forward full left next play previous sliders speaker stop time track view volume");
     CHECK_EQ(joined(namesOf(mockup)), "back forward full left play sliders speaker stop time track volume");
     CHECK_EQ(joined(namesOf(narrow)), "back forward full play speaker stop time track volume");

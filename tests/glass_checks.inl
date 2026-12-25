@@ -65,7 +65,7 @@ TEST(glass_is_solid_when_windows_says_so) {
     popup.appear();
     const auto looks = [&](uint32_t expected, const char* why) {
         pump(60);
-        const uint32_t onLayer = capture(screen.hwnd()).at(320, 70), onPopup = capture(popup.hwnd()).at(90, 80);
+        const uint32_t onLayer = settled(screen.hwnd()).at(320, 70), onPopup = settled(popup.hwnd()).at(90, 80);
         if (difference(onLayer, expected) > 2 || difference(onPopup, expected) > 2)
             atom::test::fail(__FILE__, __LINE__, std::string(why) + ": layer " + hex(onLayer) + ", popup " + hex(onPopup) + ", expected " + hex(expected));
     };
@@ -216,8 +216,8 @@ TEST(words_on_glass_can_be_read) {
         for (const auto& [name, pixels] : films) {
             screen.film.show(pixels);
             pump(60);
-            checkWords(capture(screen.hwnd()), 40, 40, 240, (std::string(name) + ", layer").c_str());
-            checkWords(capture(popup.hwnd()), 24, 24, 240, (std::string(name) + ", popup").c_str());
+            checkWords(settled(screen.hwnd()), 40, 40, 240, (std::string(name) + ", layer").c_str());
+            checkWords(settled(popup.hwnd()), 24, 24, 240, (std::string(name) + ", popup").c_str());
         }
     }
 }
@@ -328,7 +328,7 @@ TEST(a_layer_comes_back_with_the_part_that_holds_it) {
     layer->show();
     screen.showBase(false);                       // nothing but layers has to be painted
     screen.appear();
-    CHECK_COLOR(capture(screen.hwnd()).at(200, 150), behindGlass(0x808080), 3);
+    CHECK_COLOR(settled(screen.hwnd()).at(200, 150), behindGlass(0x808080), 3);
     const size_t with = bufferBytes();            // to take a picture makes Windows ask for a paint: count first
     group->setVisible(false);
     pump(60);
@@ -337,7 +337,7 @@ TEST(a_layer_comes_back_with_the_part_that_holds_it) {
     group->setVisible(true);
     pump(60);
     CHECK_EQ(bufferBytes(), with);
-    CHECK_COLOR(capture(screen.hwnd()).at(200, 150), behindGlass(0x808080), 3);
+    CHECK_COLOR(settled(screen.hwnd()).at(200, 150), behindGlass(0x808080), 3);
 }
 
 TEST(a_layer_beside_the_window_is_gone) {
@@ -354,7 +354,7 @@ TEST(a_layer_beside_the_window_is_gone) {
         CHECK(bufferBytes() < with);
         layer->setBounds({100, 100, 200, 100});
         pump(60);
-        CHECK_COLOR(capture(screen.hwnd()).at(200, 150), behindGlass(0x808080), 3);
+        CHECK_COLOR(settled(screen.hwnd()).at(200, 150), behindGlass(0x808080), 3);
         CHECK_EQ(bufferBytes(), with);
     }
 }
@@ -460,14 +460,14 @@ TEST(a_layer_moves_with_its_glass) {
     layer->setBounds({400, 240, 200, 100});
     pump(60);
     CHECK_EQ(compositionCommits(), commits + 1);
-    Shot shot = capture(screen.hwnd());
+    Shot shot = settled(screen.hwnd());
     CHECK_COLOR(shot.at(500, 290), behindGlass(0x0000E0), 3);
     CHECK_COLOR(shot.at(140, 90), 0xE00000u, 1);
     // A smaller window: the bar at the right edge goes with it, and its shadow is cut.
     SetWindowPos(screen.hwnd(), nullptr, 0, 0, 300, 200, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     layer->setBounds({150, 90, 140, 100});
     pump(60);
-    shot = capture(screen.hwnd());
+    shot = settled(screen.hwnd());
     CHECK_COLOR(shot.at(220, 140), behindGlass(0xE00000), 3);
     CHECK_COLOR(shot.at(284, 184), behindGlass(0xE00000), 4);     // not darker near the edge of the window
 }
@@ -502,7 +502,7 @@ TEST(a_bar_stays_at_the_edge_while_the_window_is_resized) {
     SendMessageW(screen.hwnd(), WM_EXITSIZEMOVE, 0, 0);
     const SIZE client{640 - 330, 400 - 180};
     CHECK_EQ(bufferBytes(), static_cast<size_t>((client.cx * client.cy + client.cx * (60 + 32)) * 4 * 2));      // the shadow is cut at three edges
-    CHECK_COLOR(capture(screen.hwnd()).at(150, client.cy - 35), behindGlass(0xFFFFFF), 3);
+    CHECK_COLOR(settled(screen.hwnd()).at(150, client.cy - 35), behindGlass(0xFFFFFF), 3);
 }
 
 TEST(the_window_without_base_shows_the_picture) {
@@ -515,7 +515,7 @@ TEST(the_window_without_base_shows_the_picture) {
     layer->show();
     screen.appear();
     CHECK_COLOR(capture(screen.hwnd()).at(20, 20), 0xC0C0C0u, 40);
-    CHECK_COLOR(capture(screen.hwnd()).at(320, 200), behindGlass(0xC0C0C0), 3);
+    CHECK_COLOR(settled(screen.hwnd()).at(320, 200), behindGlass(0xC0C0C0), 3);
     const size_t with = bufferBytes();
     screen.showBase(false);
     CHECK_EQ(with - bufferBytes(), size_t{640 * 400 * 4 * 2});
@@ -524,7 +524,7 @@ TEST(the_window_without_base_shows_the_picture) {
     pump(60);
     CHECK_EQ(sheet->paints, paints);
     CHECK_COLOR(capture(screen.hwnd()).at(20, 20), 0x3060C0u, 1);
-    CHECK_COLOR(capture(screen.hwnd()).at(320, 200), behindGlass(0x3060C0), 3);
+    CHECK_COLOR(settled(screen.hwnd()).at(320, 200), behindGlass(0x3060C0), 3);
     screen.showBase(true);
     pump(60);
     CHECK_COLOR(capture(screen.hwnd()).at(20, 20), 0xC0C0C0u, 1);
@@ -539,7 +539,7 @@ TEST(the_window_without_base_shows_the_picture) {
     }
     CHECK_EQ(compositionCommits(), commits + 1);
     pump(60);
-    const Shot shot = capture(screen.hwnd());
+    const Shot shot = settled(screen.hwnd());
     CHECK_COLOR(shot.at(620, 20), 0x3060C0u, 1);
     CHECK_COLOR(shot.at(300, 20), 0u, 0);
     CHECK_COLOR(shot.at(620, 380), 0u, 0);
@@ -590,14 +590,14 @@ TEST(a_popup_blurs_the_main_window_at_the_right_place) {
         Layer* model = screen.layer(box, glass::menuShadow);
         model->show();
         screen.appear();
-        const Shot expected = capture(screen.hwnd());
+        const Shot expected = settled(screen.hwnd());
         model->hide(0);
         RECT main;
         GetWindowRect(screen.hwnd(), &main);
         const RECT place{main.left + px(box.x), main.top + px(box.y), main.left + px(box.right()), main.top + px(box.bottom())};
         const int around = px(glass::menuShadow);
         const auto compare = [&](const Popup& popup, const char* what) {
-            const Shot shot = capture(popup.hwnd());
+            const Shot shot = settled(popup.hwnd());
             int worst = 0;
             const int corner = px(6);             // what is nearer lies outside the round corner
             for (int y = corner; y < px(box.h) - corner; y += 3)
@@ -627,7 +627,7 @@ TEST(a_popup_blurs_the_main_window_at_the_right_place) {
         screen.film.show(0xFFFFFFu);
         SetWindowPos(popup.hwnd(), nullptr, main.left - around - px(120), place.top - around, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         pump(60);
-        const Shot half = capture(popup.hwnd());
+        const Shot half = settled(popup.hwnd());
         CHECK_COLOR(half.at(around + px(20), around + px(80)), kSolid, 1);
         CHECK_COLOR(half.at(around + px(220), around + px(80)), behindGlass(0xFFFFFF), 3);
         const int edge = part(half.at(around + px(120), around + px(80)), 8);
@@ -638,10 +638,10 @@ TEST(a_popup_blurs_the_main_window_at_the_right_place) {
         bar->show();
         SetWindowPos(popup.hwnd(), nullptr, place.left - around, place.top - around, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         pump(80);
-        CHECK_COLOR(capture(popup.hwnd()).at(around + px(120), around + px(80)), behindGlass(0xFF0000), 5);
+        CHECK_COLOR(settled(popup.hwnd()).at(around + px(120), around + px(80)), behindGlass(0xFF0000), 5);
         bar->hide(200);
         pump(400);
-        CHECK_COLOR(capture(popup.hwnd()).at(around + px(120), around + px(80)), behindGlass(0xFFFFFF), 3);
+        CHECK_COLOR(settled(popup.hwnd()).at(around + px(120), around + px(80)), behindGlass(0xFFFFFF), 3);
     }
 }
 
@@ -660,7 +660,7 @@ TEST(a_popup_sees_layers_in_their_order) {
     lower->show();
     pump(60);
     CHECK_COLOR(capture(screen.hwnd()).at(350, 200), 0x00FF00u, 0);
-    CHECK_COLOR(capture(popup.hwnd()).at(24 + 50, 24 + 50), behindGlass(0x00FF00), 3);
+    CHECK_COLOR(settled(popup.hwnd()).at(24 + 50, 24 + 50), behindGlass(0x00FF00), 3);
 }
 
 TEST(a_popup_fades_with_its_glass) {
@@ -677,7 +677,7 @@ TEST(a_popup_fades_with_its_glass) {
     const int half = part(capture(popup.hwnd()).at(94, 84), 8), full = part(behindGlass(0xFFFFFF), 8);
     CHECK(half > 8 && half < full - 6);
     pump(1400);
-    CHECK_COLOR(capture(popup.hwnd()).at(94, 84), behindGlass(0xFFFFFF), 3);
+    CHECK_COLOR(settled(popup.hwnd()).at(94, 84), behindGlass(0xFFFFFF), 3);
 }
 
 TEST(a_new_picture_chain_reaches_every_glass) {
@@ -691,13 +691,13 @@ TEST(a_new_picture_chain_reaches_every_glass) {
     screen.appear();
     Popup popup(screen, {400, 200, 540, 320});
     popup.appear();
-    CHECK_COLOR(capture(popup.hwnd()).at(90, 80), behindGlass(0xFF0000), 3);
+    CHECK_COLOR(settled(popup.hwnd()).at(90, 80), behindGlass(0xFF0000), 3);
     const auto everywhere = [&](uint32_t color) {
         pump(60);
-        const Shot shot = capture(screen.hwnd());
+        const Shot shot = settled(screen.hwnd());
         CHECK_COLOR(shot.at(300, 300), color, 1);
         CHECK_COLOR(shot.at(140, 90), behindGlass(color), 3);
-        CHECK_COLOR(capture(popup.hwnd()).at(90, 80), behindGlass(color), 3);
+        CHECK_COLOR(settled(popup.hwnd()).at(90, 80), behindGlass(color), 3);
     };
     unsigned commits = compositionCommits();
     screen.setPicture(second.chain(), second.all());
@@ -721,16 +721,16 @@ TEST(a_change_of_the_base_reaches_a_popup) {
     screen.appear();
     Popup popup(screen, {400, 200, 540, 320});
     popup.appear();
-    CHECK_COLOR(capture(popup.hwnd()).at(90, 80), behindGlass(0xFF0000), 3);
+    CHECK_COLOR(settled(popup.hwnd()).at(90, 80), behindGlass(0xFF0000), 3);
     sheet->color = rgb(0x0000FF);
     sheet->invalidate();
     pump(60);
-    CHECK_COLOR(capture(popup.hwnd()).at(90, 80), behindGlass(0x0000FF), 3);
+    CHECK_COLOR(settled(popup.hwnd()).at(90, 80), behindGlass(0x0000FF), 3);
     SetWindowPos(screen.hwnd(), nullptr, 0, 0, 800, 600, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);      // new buffers
     sheet->color = rgb(0x00FF00);
     sheet->invalidate();
     pump(60);
-    CHECK_COLOR(capture(popup.hwnd()).at(90, 80), behindGlass(0x00FF00), 3);
+    CHECK_COLOR(settled(popup.hwnd()).at(90, 80), behindGlass(0x00FF00), 3);
     ShowWindow(screen.hwnd(), SW_HIDE);           // nothing behind it any more
     pump(60);
     CHECK_COLOR(capture(popup.hwnd()).at(90, 80), kSolid, 1);
@@ -832,7 +832,7 @@ TEST(controls_lie_above_a_child_window) {
     screen.setPicture(screen.film.chain(), screen.film.all());
     screen.setGround(true);
     pump(80);
-    const Shot covered = capture(screen.hwnd());
+    const Shot covered = settled(screen.hwnd());
     CHECK_COLOR(covered.at(600, 40), 0x00FF00u, 1);
     CHECK_COLOR(covered.at(400, 200), behindGlass(0x00FF00), 3);
 }
@@ -852,7 +852,7 @@ TEST(layers_survive_device_loss) {
     screen.appear();
     Popup popup(screen, {500, 330, 640, 450});
     popup.appear();
-    const Shot before = capture(screen.hwnd()), popupBefore = capture(popup.hwnd());
+    const Shot before = settled(screen.hwnd()), popupBefore = settled(popup.hwnd());
     const auto same = [](const Shot& a, const Shot& b) {
         int worst = 0;
         for (size_t i = 0; i < a.pixels.size(); ++i) worst = std::max(worst, difference(a.pixels[i], b.pixels[i]));
@@ -864,13 +864,13 @@ TEST(layers_survive_device_loss) {
         rebuildDevices();
         pump(100);
         CHECK(devices()->generation != generation);
-        CHECK(same(before, capture(screen.hwnd())));
-        CHECK(same(popupBefore, capture(popup.hwnd())));
+        CHECK(same(before, settled(screen.hwnd())));
+        CHECK(same(popupBefore, settled(popup.hwnd())));
         CHECK_EQ(bufferBytes(), bytes);
     }
     hidden->show();
     pump(60);
-    CHECK_COLOR(capture(screen.hwnd()).at(140, 50), behindGlass(0xE00000), 4);
+    CHECK_COLOR(settled(screen.hwnd()).at(140, 50), behindGlass(0xE00000), 4);
 }
 
 // Nothing of ours has to be painted there, but the black below the picture was made by the old device.

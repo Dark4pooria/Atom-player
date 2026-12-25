@@ -486,17 +486,18 @@ TEST(search_field_has_a_limit) {
     CHECK(field->text().size() > 100);
 }
 
-TEST(tabs_select) {
+TEST(segments_share_spare_width) {
     Pad pad;
-    auto* tabs = pad.root().emplace<Tabs>(std::vector<std::wstring>{L"One", L"Two", L"Three"});
-    tabs->setBounds({0, 0, 300, 22});
+    auto* choice = pad.root().emplace<Segments>(std::vector<std::wstring>{L"One", L"Two", L"Three"});
+    choice->setBounds({0, 0, 300, Segments::kHeight});
+    CHECK_NEAR(choice->segmentBounds(0).x, 3, 0.01);
+    CHECK_NEAR(choice->segmentBounds(2).right(), 297, 0.01);
     int seen = -1;
-    tabs->onSelect = [&](int i) { seen = i; };
+    choice->onSelect = [&](int i) { seen = i; };
     pad.click({290, 10});
     CHECK_EQ(seen, 2);
-    tabs->select(0);
-    CHECK_EQ(seen, 2);
-    CHECK_EQ(tabs->selected(), 0);
+    pad.click({10, 10});
+    CHECK_EQ(seen, 0);
 }
 
 TEST(only_the_changed_part_repaints) {

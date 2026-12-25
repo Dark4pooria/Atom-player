@@ -44,13 +44,13 @@ std::wstring describe(DWORD error) {
     }
 }
 
-bool isSound(const wchar_t* extension) {
+}  // namespace
+
+bool isSound(const std::wstring& extension) {
     PERCEIVED type = PERCEIVED_TYPE_UNKNOWN;
     PERCEIVEDFLAG source = 0;
-    return SUCCEEDED(AssocGetPerceivedType(extension, &type, &source, nullptr)) && type == PERCEIVED_TYPE_AUDIO;
+    return SUCCEEDED(AssocGetPerceivedType(extension.c_str(), &type, &source, nullptr)) && type == PERCEIVED_TYPE_AUDIO;
 }
-
-}  // namespace
 
 struct FolderReader::Job {
     std::vector<std::wstring> trail;
