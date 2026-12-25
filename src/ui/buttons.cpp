@@ -131,6 +131,12 @@ void ButtonGroup::onMouseUp(const MouseEvent& e) {
 void ButtonGroup::onMouseLeave() { hot_ = -1; invalidate(); }
 void ButtonGroup::onCaptureLost() { down_ = -1; invalidate(); }
 
+void ButtonGroup::setEnabled(bool enabled) {
+    if (enabled == enabled_) return;
+    onCaptureLost();                              // while disabled the release never arrives
+    Widget::setEnabled(enabled);
+}
+
 // ---- Button ----------------------------------------------------------------------------------------------------
 
 struct Button::Body : Widget {
@@ -151,6 +157,7 @@ void Button::repaint() { body_->invalidate(); }
 void Button::layout() { body_->setBounds(bounds_.inset(-reach_, -reach_)); }
 
 void Button::setVisible(bool visible) {
+    if (visible == visible_) return;
     repaint();                                    // one of the two calls sees the button visible
     Widget::setVisible(visible);
     repaint();
@@ -158,6 +165,7 @@ void Button::setVisible(bool visible) {
 
 void Button::setEnabled(bool enabled) {
     if (enabled == enabled_) return;
+    down_ = false;                                // while disabled the release never arrives
     Widget::setEnabled(enabled);
     repaint();
 }
@@ -386,7 +394,8 @@ void ProgressBar::setValue(double fraction) {
 }
 
 void ProgressBar::paint(Painter& p) {
-    const Rect bar = bounds_.centered(bounds_.w, std::min(bounds_.h, kTrackHeight));
+    constexpr float kHeight = 6;
+    const Rect bar = bounds_.centered(bounds_.w, std::min(bounds_.h, kHeight));
     p.fillRounded(bar, bar.h / 2, theme::track);
     const float w = static_cast<float>(bar.w * value_);
     if (w > 0.5f) p.fillRounded({bar.x, bar.y, std::max(w, bar.h), bar.h}, bar.h / 2, theme::accentBar);

@@ -74,4 +74,10 @@ void Segments::onMouseUp(const MouseEvent& e) {
 void Segments::onMouseLeave() { hot_ = -1; invalidate(); }
 void Segments::onCaptureLost() { down_ = -1; invalidate(); }
 
+void Segments::setEnabled(bool enabled) {
+    if (enabled == enabled_) return;
+    onCaptureLost();                              // while disabled the release never arrives
+    Widget::setEnabled(enabled);
+}
+
 }  // namespace ui

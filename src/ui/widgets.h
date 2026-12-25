@@ -24,6 +24,7 @@ public:
     void update(int id, std::function<void(Item&)>);   // repaints only on change
     float preferredWidth() const;
     bool flat = false;                                 // HUD look: no body until hovered
+    void setEnabled(bool) override;
     void paint(Painter&) override;
     std::wstring tooltipAt(Point) const override;
     bool onMouseDown(const MouseEvent&) override; void onMouseMove(const MouseEvent&) override;
@@ -102,6 +103,7 @@ public:
     float preferredWidth() const;
     static constexpr float kHeight = 27;
     Rect segmentBounds(int) const;
+    void setEnabled(bool) override;
     void paint(Painter&) override;
     bool onMouseDown(const MouseEvent&) override; void onMouseMove(const MouseEvent&) override; void onMouseUp(const MouseEvent&) override;
     void onMouseLeave() override; void onCaptureLost() override;
@@ -165,6 +167,7 @@ public:
     bool quiet = false;                           // grey instead of blue, the knob only while hovered: volume
     bool onGlass = false;                         // a little lighter
     Point pointAt(double value) const;            // where the knob is at this value
+    void setEnabled(bool) override;
     void paint(Painter&) override; std::wstring tooltipAt(Point) const override; std::optional<Point> bubbleAt(Point) const override;
     bool onMouseDown(const MouseEvent&) override;   // double click = default
     void onMouseMove(const MouseEvent&) override; void onMouseUp(const MouseEvent&) override; bool onWheel(const MouseEvent&) override;

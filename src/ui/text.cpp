@@ -145,10 +145,10 @@ DWRITE_TEXT_ALIGNMENT alignment(Align a) {
 }  // namespace
 
 void prepareFonts() {
-    IDWriteFactory* factory = directWrite();
+    ComPtr<IDWriteFactory> factory = directWrite();
     if (!factory || g_reader.joinable() || g_fonts.ready) return;
-    g_reader = std::jthread([factory] {
-        loadFonts(factory);
+    g_reader = std::jthread([factory] {           // holds the factory: a program that ends at once gives up its own first
+        loadFonts(factory.Get());
         for (const TextStyle style : {TextStyle::Body, TextStyle::Medium, TextStyle::BodyStrong}) {       // the first line of each weight takes longest
             ComPtr<IDWriteTextLayout> line;
             DWRITE_TEXT_METRICS m;

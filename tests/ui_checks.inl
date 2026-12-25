@@ -82,6 +82,62 @@ TEST(push_button_and_checkbox) {
     CHECK_EQ(changes.size(), size_t{2});          // only the user's clicks report
 }
 
+TEST(a_button_forgets_a_press_while_disabled) {
+    Pad pad;
+    auto* button = pad.root().emplace<PushButton>(L"Stop");
+    button->setBounds({10, 10, 80, 28});
+    int clicks = 0;
+    button->onClick = [&] { ++clicks; };
+    const Point on = middle(button->bounds());
+    pad.move(on);
+    pad.down(on);
+    button->setEnabled(false);                    // the file ends in this moment
+    pad.up(on);
+    button->setEnabled(true);
+    pad.up(on);                                   // of a press that began elsewhere
+    CHECK_EQ(clicks, 0);
+    pad.click(on);
+    CHECK_EQ(clicks, 1);
+}
+
+TEST(a_group_forgets_a_press_while_disabled) {
+    Pad pad;
+    auto* group = pad.root().emplace<ButtonGroup>();
+    group->setItems({{.id = 7, .icon = Icon::Play}, {.id = 8, .icon = Icon::Stop}});
+    group->setBounds({10, 10, 60, 22});
+    auto* choice = pad.root().emplace<Segments>(std::vector<std::wstring>{L"Off", L"One", L"All"});
+    choice->setBounds({10, 50, choice->preferredWidth(), Segments::kHeight});
+    int clicks = 0;
+    group->onClick = [&](int) { ++clicks; };
+    choice->onSelect = [&](int) { ++clicks; };
+    for (const auto& [widget, on] : {std::pair<Widget*, Point>{group, {20, 20}}, {choice, middle(choice->segmentBounds(1))}}) {
+        pad.move(on);
+        pad.down(on);
+        widget->setEnabled(false);
+        pad.up(on);
+        widget->setEnabled(true);
+        pad.up(on);
+    }
+    CHECK_EQ(clicks, 0);
+    CHECK_EQ(choice->selected(), 0);
+}
+
+TEST(a_slider_forgets_a_drag_while_disabled) {
+    Pad pad;
+    auto* slider = pad.root().emplace<Slider>(0, 100, 50, 5);
+    slider->setBounds({10, 10, 200, 22});
+    pad.move(slider->pointAt(50));
+    pad.down(slider->pointAt(50));
+    pad.move(slider->pointAt(60));
+    slider->setEnabled(false);                    // the next file has no picture to crop
+    pad.up(slider->pointAt(60));
+    slider->setEnabled(true);
+    pad.move(slider->pointAt(90));                // no button is held
+    CHECK_NEAR(slider->value(), 60, 1);
+    slider->setValue(20);                         // and the owner has the say again
+    CHECK_NEAR(slider->value(), 20, 0.01);
+}
+
 TEST(a_widget_may_remove_itself) {
     Pad pad;
     Widget& root = pad.root();
@@ -430,6 +486,25 @@ TEST(only_the_changed_part_repaints) {
     CHECK_EQ(b->paints, before);
 }
 
+TEST(a_button_repaints_only_when_it_changes) {
+    struct Counter : Widget { int paints = 0; void paint(Painter&) override { ++paints; } };
+    Pad pad;
+    auto* button = pad.root().emplace<PushButton>(L"Open");
+    button->setBounds({100, 200, 80, 28});
+    auto* beside = pad.root().emplace<Counter>();
+    beside->setBounds({184, 200, 20, 28});        // where the shadow of the button would be
+    pad.paintNow();
+    button->setText(L"Close");
+    pad.paintNow();                               // two buffers: the second still needs everything
+    const int once = beside->paints;
+    button->setVisible(true);                     // it is all of this already
+    button->setEnabled(true);
+    button->setText(L"Close");
+    button->setBounds(button->bounds());
+    pad.paintNow();
+    CHECK_EQ(beside->paints, once);
+}
+
 TEST(hover_follows_the_pointer) {
     struct Probe : Widget { std::string log; void onMouseEnter() override { log += 'e'; } void onMouseLeave() override { log += 'l'; } };
     Pad pad;
@@ -680,6 +755,7 @@ struct Run { std::wstring family; int weight = 0; UINT32 missing = 0; bool fromF
 // Writes down with which fonts a text would be drawn.
 struct RunReader : Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IDWriteTextRenderer> {
     std::vector<Run> runs;
+    int signs = 0;                                // how often "..." stands for the rest
     STDMETHOD(IsPixelSnappingDisabled)(void*, BOOL* off) override { *off = FALSE; return S_OK; }
     STDMETHOD(GetCurrentTransform)(void*, DWRITE_MATRIX* m) override { *m = {1, 0, 0, 1, 0, 0}; return S_OK; }
     STDMETHOD(GetPixelsPerDip)(void*, FLOAT* v) override { *v = 1; return S_OK; }
@@ -704,7 +780,7 @@ struct RunReader : Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlag
     }
     STDMETHOD(DrawUnderline)(void*, FLOAT, FLOAT, const DWRITE_UNDERLINE*, IUnknown*) override { return S_OK; }
     STDMETHOD(DrawStrikethrough)(void*, FLOAT, FLOAT, const DWRITE_STRIKETHROUGH*, IUnknown*) override { return S_OK; }
-    STDMETHOD(DrawInlineObject)(void*, FLOAT, FLOAT, IDWriteInlineObject*, BOOL, BOOL, IUnknown*) override { return S_OK; }
+    STDMETHOD(DrawInlineObject)(void*, FLOAT, FLOAT, IDWriteInlineObject*, BOOL, BOOL, IUnknown*) override { ++signs; return S_OK; }
 };
 
 std::vector<Run> runsOf(std::wstring_view text, TextStyle style) {
@@ -738,6 +814,34 @@ TEST(text_falls_back_without_inter) {
     CHECK(width > 60 && width < 200);
     REQUIRE(!runsOf(L"Evening", TextStyle::Body).empty());
     CHECK(runsOf(L"Evening", TextStyle::Body)[0].family == L"Inter");             // and back
+}
+
+TEST(a_long_line_ends_in_dots) {
+    initGraphics();
+    constexpr wchar_t name[] = L"Evening at the lake, second part.mkv";
+    for (const TextStyle style : {TextStyle::Medium, TextStyle::TimeSmall}) {
+        const float whole = std::ceil(measureText(name, style));
+        for (const float width : {whole, whole - 2, 60.0f, 300.0f}) {
+            const auto reader = Microsoft::WRL::Make<RunReader>();
+            const auto layout = textLayout(name, style, false, {width, 20}, Align::Left);
+            REQUIRE(layout != nullptr);
+            layout->Draw(nullptr, reader.Get(), 0, 0);
+            DWRITE_TEXT_METRICS m{};
+            layout->GetMetrics(&m);
+            CHECK_EQ(reader->signs, width < whole ? 1 : 0);
+            CHECK(m.width <= width);
+        }
+    }
+}
+
+TEST(wrapped_lines_keep_their_distance) {
+    initGraphics();
+    const auto layout = textLayout(L"One\nTwo\nThree", TextStyle::Body, true, {200, 200}, Align::Left);
+    REQUIRE(layout != nullptr);
+    DWRITE_TEXT_METRICS m{};
+    layout->GetMetrics(&m);
+    CHECK_EQ(m.lineCount, 3u);
+    CHECK_NEAR(m.height, 3 * 12 * 1.35, 0.3);     // as in the design
 }
 
 TEST(digits_have_one_width) {
@@ -922,6 +1026,23 @@ TEST(a_hole_is_transparent) {
         bool smooth = false;
         for (float x = 10; x < 18; x += 1 / scale) smooth |= alpha(x, 10.2f) > 0 && alpha(x, 10.2f) < 255;
         CHECK(smooth);
+    }
+}
+
+TEST(a_progress_bar_is_six_high) {
+    initGraphics();
+    for (const float scale : {1.0f, 1.5f, 2.0f}) {
+        ProgressBar bar;
+        bar.setBounds({0, 0, 60, 8});             // the installer leaves it a little more room
+        bar.setValue(0.5);
+        const Picture p = drawn({60, 8}, scale, [&](Painter& painter) { bar.paint(painter); });
+        REQUIRE(!p.pixels.empty());
+        for (const float at : {15.0f, 45.0f}) {   // blue, then empty
+            double high = 0;
+            const int x = static_cast<int>(at * scale);
+            for (int y = 0; y < p.h; ++y) high += static_cast<double>(alphaAt(p, x, y)) / alphaAt(p, x, p.h / 2);
+            CHECK_NEAR(high, 6 * scale, 0.1);
+        }
     }
 }
 
