@@ -12,6 +12,7 @@
 #include "app/main_window.h"
 #include "app/menu_bar.h"
 #include "app/notice_panel.h"
+#include "app/picture_watch.h"
 #include "app/sign.h"
 #include "app/video_host.h"
 #include "app/video_view.h"
@@ -19,7 +20,7 @@
 
 namespace atom {
 
-enum MainMessage : UINT { kPlayerNews = WM_APP + 1, kUpdaterNews, kIncomingFiles, kCoverMonitor, kSizePicture };
+enum MainMessage : UINT { kPlayerNews = WM_APP + 1, kUpdaterNews, kIncomingFiles, kCoverMonitor, kSizePicture, kFrameShown };
 
 struct MainWindow::Impl {
     Impl(MainWindow&, App&, Ways);
@@ -45,6 +46,7 @@ struct MainWindow::Impl {
     void placeSign();
     void showPicture();                                     // where it belongs now, in the way it is drawn
     void sizePicture();                                     // tells the engine
+    void frameShown(bool inNewSize);                        // what `watch` has waited for, or it has given up
     void refreshControls(uint32_t changes);                 // of the bar on show
     void showBars(bool come, int ms);
     BarsLife::Stay whatKeepsBars();
@@ -116,8 +118,10 @@ struct MainWindow::Impl {
     std::vector<std::wstring> atStart, incoming;
     double lastBatch = -1e9;
     std::optional<double> timerAt;
-    SIZE wantedPicture{};
-    bool pictureLags = false;                               // the engine still draws for the other view, or for the window before full screen
+    // The size that the engine shall have, that it has last reported, and of the frame that is on the screen meanwhile.
+    SIZE wantedPicture{}, reportedPicture{}, shownPicture{};
+    bool pictureLags = false;                               // that frame is still for the other view, or for the window before full screen
+    PictureWatch watch;
     bool sizeWaits = false;                                 // kSizePicture is on its way
     bool baseShown = true, engineDraws = false;             // the window's own pixels; the engine in its own window
     HMONITOR monitor = nullptr;

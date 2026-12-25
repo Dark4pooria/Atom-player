@@ -114,6 +114,9 @@ struct Preview {
     Picture picture;
     std::optional<scene::Film> film;
     std::optional<uint32_t> plain;                          // the film in one colour instead of the lake
+    std::optional<uint32_t> right;                          // and its right half in another
+    int frameMs = 0;                                        // how long after its new size the engine shows the first frame in it
+    double frameAt = 0;
 
     explicit Preview(Ways ways = {}) : window(app, ways) {
         fakeEngine = {};
@@ -125,9 +128,17 @@ struct Preview {
         if (size.cx <= 0 || size.cy <= 0) return nullptr;
         if (!film) film.emplace(size.cx, size.cy);
         film->resize(size.cx, size.cy);
-        plain ? film->show(*plain) : film->show(scene::lakeOf(size.cx, size.cy));
+        frameAt = log::nowMs() + frameMs;
+        if (!frameMs) showFrame();
         return film->chain();
     }
+    void showFrame() {
+        const RECT all = film->all();
+        frameAt = 0;
+        if (!plain) return film->show(scene::lakeOf(all.right, all.bottom));
+        film->show([&](int x, int) { return right && x >= all.right / 2 ? *right : *plain; });
+    }
+    void lateFrame() { if (frameAt && log::nowMs() >= frameAt) showFrame(); }
     bool open(float scale, SIZE dips) {
         Settings& s = app.settings();                       // the places around the client area are the resize borders
         const int grip = GetSystemMetrics(SM_CXSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);

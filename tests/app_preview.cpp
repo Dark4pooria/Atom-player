@@ -229,7 +229,7 @@ private:
         if (!film_) return;
         const ui::Rect slot = library->previewSlot();
         const auto at = [this](float v) { return static_cast<LONG>(std::lround(v * scale())); };
-        setPicture(slot.w > 0 ? film_->chain() : nullptr, {at(slot.x), at(slot.y), at(slot.right()), at(slot.bottom())}, true);
+        setPicture(slot.w > 0 ? film_->chain() : nullptr, {at(slot.x), at(slot.y), at(slot.right()), at(slot.bottom())}, film_->size());
     }
     int listener_ = 0;
     std::optional<ui::Point> pointer_;

@@ -241,22 +241,41 @@ TEST(a_double_click_on_the_small_picture_stays_in_the_window) {
     CHECK(f.window.size().w < 1000);
 }
 
+// The engine reports its new size at once and shows a frame in it a little later. Until then the old one fills the place.
 TEST(the_view_changes_without_a_black_frame) {
     if (ways.engineWindow) return;                          // a window of the engine cannot do that
-    Film f;
-    pump(300);
-    int black = 0;
-    for (int i = 0; i < 6; ++i) {
-        f.key('L');
-        const std::optional<ui::Rect> shown = f.find("picture");
-        REQUIRE(shown);
-        for (int frame = 0; frame < 4; ++frame) {
-            black += difference(f.colorAt({shown->x + shown->w / 2, shown->y + shown->h / 2}), kFilm) > 3;
-            pump(5);
+    constexpr uint32_t kRight = 0xB07030;
+    for (const int late : {0, 40}) {
+        Film f;
+        f.right = kRight;
+        f.showFrame();
+        f.frameMs = late;
+        pump(300);
+        std::string wrong;
+        for (const char change : {'L', 'L', 'F', 'F', 'L', 'L'}) {
+            f.key(change);
+            const std::optional<ui::Rect> shown = f.find("picture");
+            REQUIRE(shown);
+            const double begin = log::nowMs();
+            double there = begin;                           // since when the new frame is on the screen
+            while (log::nowMs() - begin < late + 150) {
+                f.lateFrame();
+                const bool waits = f.frameAt != 0;
+                if (waits) there = log::nowMs();
+                pump(1);
+                const float y = shown->y + shown->h / 2;
+                const double at = log::nowMs();
+                const uint32_t left = f.colorAt({shown->x + shown->w * 0.4f, y}), right = f.colorAt({shown->x + shown->w * 0.6f, y});
+                if (difference(left, kFilm) <= 3 && difference(right, kRight) <= 3) continue;
+                // The frame and its new place come from two programs and may miss each other by one picture of the screen.
+                if (late && !waits && at - there < 40) continue;
+                wrong += std::format(" {}+{:.0f}ms:{:06x},{:06x}", change, at - begin, left, right);
+            }
         }
+        std::printf("     frame after %d ms:%s\n", late, wrong.empty() ? " always right" : wrong.c_str());
+        CHECK(wrong.empty());
+        CHECK(fakeEngine.size.cx == fakeEngine.asked.cx && fakeEngine.size.cy == fakeEngine.asked.cy);
     }
-    CHECK_EQ(black, 0);
-    CHECK(fakeEngine.size.cx == fakeEngine.asked.cx && fakeEngine.size.cy == fakeEngine.asked.cy);
 }
 
 // While the engine has not drawn the new size yet, its old picture fills the new place.

@@ -142,6 +142,7 @@ public:
     void show(uint32_t color) { show([color](int, int) { return color; }); }
     IDXGISwapChain1* chain() const { return chain_.Get(); }
     RECT all() const { return {0, 0, w_, h_}; }
+    SIZE size() const { return {w_, h_}; }
     ULONG references() const { chain_->AddRef(); return chain_->Release(); }
 private:
     int w_, h_;

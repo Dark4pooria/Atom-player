@@ -65,7 +65,7 @@ public:
     void attach(HWND hwnd, bool overChildren) { hwnd_ = hwnd; overChildren_ = overChildren; }
     // All of these: true when something changed, and then somebody has to commit it.
     bool show(const Scene&);
-    bool setPicture(IDXGISwapChain*, RECT px, bool scaled);
+    bool setPicture(IDXGISwapChain*, RECT px, SIZE frame);
     bool hasPicture() const { return picture_ != nullptr; }
     bool fade(float opacity, int ms);
     bool fadeLayer(const void* layer, float opacity, int ms);    // of a layer that is in the scene

@@ -255,13 +255,12 @@ bool Stage::show(const Scene& scene) {
     return changed;
 }
 
-bool Stage::setPicture(IDXGISwapChain* chain, RECT px, bool scaled) {
+bool Stage::setPicture(IDXGISwapChain* chain, RECT px, SIZE frame) {
     if (IsRectEmpty(&px)) chain = nullptr;
     Sheet::Place at{static_cast<float>(px.left), static_cast<float>(px.top), 1, 1, static_cast<float>(px.right - px.left), static_cast<float>(px.bottom - px.top)};
-    DXGI_SWAP_CHAIN_DESC desc{};
-    if (chain && scaled && SUCCEEDED(chain->GetDesc(&desc)) && desc.BufferDesc.Width && desc.BufferDesc.Height) {
-        at.sx = at.w / desc.BufferDesc.Width;
-        at.sy = at.h / desc.BufferDesc.Height;
+    if (chain && frame.cx > 0 && frame.cy > 0) {
+        at.sx = at.w / frame.cx;
+        at.sy = at.h / frame.cy;
     }
     if (chain == picture_.Get() && (!chain || at == picturePlace_)) return false;
     picture_ = chain;

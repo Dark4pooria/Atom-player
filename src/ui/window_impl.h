@@ -80,6 +80,7 @@ struct Window::Impl {
     bool overChildren = false, baseOn = true, blurred = false, layersStale = false;
     std::optional<bool> ground;                   // nothing: where something could shine through
     Region dirty;
+    int batches = 0;                             // open ones
     std::vector<Layer*> layers;
     Widget *hot = nullptr, *captured = nullptr;
     std::wstring tip; bool bubble = false;

@@ -127,11 +127,24 @@ void MainWindow::Impl::showPicture() {
     if (std::exchange(engineDraws, byEngine) != byEngine) window.setGround(!byEngine);
     window.showBase(baseShown = base);
     host.place(any && byEngine ? std::optional(px) : std::nullopt);
-    if (same(app.pictureSize(), wantedPicture)) pictureLags = false;
-    window.setPicture(any && !byEngine ? app.pictureChain() : nullptr, px, libraryShown || pictureLags);
+    if (app.pictureChain() != watch.chain()) watch.end();
+    if (!same(std::exchange(reportedPicture, app.pictureSize()), app.pictureSize()) && !watch.running()) shownPicture = reportedPicture;
+    if (same(shownPicture, wantedPicture)) pictureLags = false;
+    window.setPicture(any && !byEngine ? app.pictureChain() : nullptr, px, libraryShown || pictureLags ? shownPicture : SIZE{});
 }
 
-void MainWindow::Impl::sizePicture() { app.setPictureSize(wantedPicture); }
+void MainWindow::Impl::sizePicture() {
+    app.setPictureSize(wantedPicture);
+    const bool scaled = libraryShown || pictureLags;        // never while the user drags the edge of the window
+    if (scaled && app.pictureChain() && !same(shownPicture, wantedPicture)) watch.begin(app.pictureChain(), wantedPicture, window.hwnd(), kFrameShown);
+    else watch.end();
+}
+
+void MainWindow::Impl::frameShown(bool inNewSize) {
+    shownPicture = inNewSize ? watch.size() : app.pictureSize();
+    watch.end();
+    showPicture();
+}
 
 // ---- bars and sign over the video --------------------------------------------------------------------------------
 

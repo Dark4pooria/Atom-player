@@ -493,7 +493,7 @@ TEST(a_bar_stays_at_the_edge_while_the_window_is_resized) {
         Layer* bar = nullptr;
         void onLayout(Size s) override {
             if (!bar) return;
-            setPicture(film.chain(), {0, 0, std::lround(s.w), std::lround(s.h)}, true);
+            setPicture(film.chain(), {0, 0, std::lround(s.w), std::lround(s.h)}, film.size());
             bar->setBounds({10, s.h - 60, s.w - 20, 50});
         }
     } screen;
@@ -548,7 +548,7 @@ TEST(the_window_without_base_shows_the_picture) {
     {
         const Window::Batch together(screen);
         screen.showBase(false);
-        screen.setPicture(screen.film.chain(), {320, 0, 640, 200}, true);
+        screen.setPicture(screen.film.chain(), {320, 0, 640, 200}, screen.film.size());
         layer->setBounds({20, 220, 280, 100});
     }
     CHECK_EQ(compositionCommits(), commits + 1);
@@ -558,6 +558,31 @@ TEST(the_window_without_base_shows_the_picture) {
     CHECK_COLOR(shot.at(300, 20), 0u, 0);
     CHECK_COLOR(shot.at(620, 380), 0u, 0);
     CHECK_COLOR(shot.at(160, 270), behindGlass(0), 2);
+}
+
+// Otherwise something half told would be painted for a moment.
+TEST(a_batch_in_a_batch_leaves_the_painting_to_the_outer_one) {
+    struct Counter : Widget {
+        int paints = 0;
+        void paint(Painter&) override { ++paints; }
+    };
+    Screen screen;
+    auto* counter = screen.root().emplace<Counter>();
+    counter->setBounds({0, 0, 100, 100});
+    screen.showBase(true);
+    screen.appear();
+    screen.paintNow();
+    counter->paints = 0;
+    {
+        const Window::Batch outer(screen);
+        {
+            const Window::Batch inner(screen);
+            counter->invalidate();
+        }
+        CHECK_EQ(counter->paints, 0);
+        counter->invalidate();
+    }
+    CHECK_EQ(counter->paints, 1);
 }
 
 TEST(a_picture_without_room_is_not_shown) {
@@ -579,7 +604,7 @@ TEST(a_small_picture_is_enlarged_softly) {
     Screen screen;
     Film tiny(32, 20);
     tiny.show(halves(0xFF0000, 0x0000FF, 16));
-    screen.setPicture(tiny.chain(), {0, 0, 640, 400}, true);
+    screen.setPicture(tiny.chain(), {0, 0, 640, 400}, tiny.size());
     screen.appear();
     const Shot shot = capture(screen.hwnd());
     CHECK_COLOR(shot.at(100, 200), 0xFF0000u, 1);
@@ -723,7 +748,7 @@ TEST(a_new_picture_chain_reaches_every_glass) {
     CHECK_EQ(compositionCommits(), commits + 1);
     CHECK_EQ(second.references(), 1ul);
     everywhere(0u);
-    screen.setPicture(second.chain(), {0, 0, 640, 400}, true);
+    screen.setPicture(second.chain(), {0, 0, 640, 400}, second.size());
     everywhere(0x00FF00);
 }
 

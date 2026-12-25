@@ -293,6 +293,9 @@ std::optional<LRESULT> MainWindow::onMessage(UINT msg, WPARAM w, LPARAM l) {
         d.sizeWaits = false;
         d.sizePicture();
         return 0;
+    case kFrameShown:
+        if (w == d.watch.number()) d.frameShown(l != 0);
+        return 0;
     case WM_CHAR:
         d.library->onChar(static_cast<wchar_t>(w));          // only the search field takes letters
         return 0;
@@ -354,6 +357,7 @@ LRESULT MainWindow::Impl::close() {
     for (Panel* panel : panels()) panel->destroy();
     ShowWindow(hwnd, SW_HIDE);
     life.end();
+    watch.end();
     window.setPicture(nullptr, {});                         // the engine takes its swap chain with it
     drop.detach();
     loopEnded = endForSure();

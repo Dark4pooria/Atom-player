@@ -565,8 +565,8 @@ void Window::showBase(bool on) {
     else if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);    // it comes when it is painted
 }
 
-void Window::setPicture(IDXGISwapChain* chain, RECT px, bool scaled) {
-    if (impl_->stage.setPicture(chain, px, scaled)) impl_->sync(true);
+void Window::setPicture(IDXGISwapChain* chain, RECT px, SIZE frame) {
+    if (impl_->stage.setPicture(chain, px, frame)) impl_->sync(true);
 }
 
 void Window::setGround(bool on) {
@@ -575,10 +575,13 @@ void Window::setGround(bool on) {
     impl_->sync(true);
 }
 
-Window::Batch::Batch(Window& window) : window_(window) { holdCommits(); }
+Window::Batch::Batch(Window& window) : window_(window) {
+    holdCommits();
+    ++window.impl_->batches;
+}
 
 Window::Batch::~Batch() {
-    window_.paintNow();
+    if (--window_.impl_->batches == 0) window_.paintNow();
     releaseCommits();
 }
 
