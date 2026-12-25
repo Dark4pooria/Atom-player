@@ -44,6 +44,7 @@ struct Window::Impl {
     void sync(bool changed = false);              // the tree gets what there is now; commits if something is different
     void tellPopups();
     Window* mainWindow() const;                   // whose pixels a popup's glass shows
+    bool hasGlass() { return glassMargin > 0 || !layersNow().empty(); }          // a window without never asks for the conditions
     bool canBlur() const;
     void markGlass();
     void followGlass();                           // turns it solid or back

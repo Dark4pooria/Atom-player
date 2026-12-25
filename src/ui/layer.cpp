@@ -222,8 +222,7 @@ void Window::Impl::markGlass() {
 
 // What is drawn hides the moment in between: the blur comes first and goes last, below solid pixels.
 void Window::Impl::followGlass() {
-    if (canBlur() == blurred || (glassMargin <= 0 && layersNow().empty())) return;
-    if (!shown) return;                           // the next paint notices
+    if (!shown || !hasGlass() || canBlur() == blurred) return;         // hidden: the next paint notices
     blurred = !blurred;
     if (blurred) sync();
     markGlass();

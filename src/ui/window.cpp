@@ -132,7 +132,7 @@ void Window::Impl::render(UINT vsyncs) {
     const SIZE client = clientPx();
     if (rendering || client.cx <= 0 || client.cy <= 0) return;
     if (layoutPending) layout();
-    if (canBlur() != blurred) {
+    if (hasGlass() && canBlur() != blurred) {
         blurred = !blurred;
         markGlass();
     }
