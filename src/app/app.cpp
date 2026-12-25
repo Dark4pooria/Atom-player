@@ -34,10 +34,12 @@ App::Impl::Impl() : settings(loadSettings(settingsFile())), opener([this](PathOp
 App::App() : impl_(std::make_unique<Impl>()) {}
 App::~App() = default;
 
-void App::start(HWND videoHost, HWND notifyWnd, UINT playerMsg, UINT updaterMsg, const std::wstring& testFeed, std::span<const PublicKey> testKeys) {
+void App::start(HWND videoHost, HWND notifyWnd, UINT playerMsg, UINT updaterMsg, const std::wstring& testFeed, std::span<const PublicKey> testKeys,
+                Drawing drawing, SIZE picture) {
     Impl& d = *impl_;
     d.opener.notify(notifyWnd, playerMsg);
-    d.player->start(videoHost, notifyWnd, playerMsg, [&d](PlayerEvent event, const std::wstring& text) { d.handle(event, text); });
+    d.player->setPictureSize(picture);
+    d.player->start(videoHost, notifyWnd, playerMsg, [&d](PlayerEvent event, const std::wstring& text) { d.handle(event, text); }, L"", drawing);
     d.player->setAudio(d.settings.audio);
     d.startUpdater(notifyWnd, updaterMsg, testFeed, testKeys);
 }
@@ -86,6 +88,16 @@ void App::Impl::notify(uint32_t changes) {
     for (const auto& [id, call] : all) call(changes);
 }
 
+bool App::Impl::setMessage(Message::Kind kind, std::wstring text, std::wstring detail, int ms) {
+    if (file == File::None) return false;
+    message = {kind, std::move(text), std::move(detail), ms, message.serial + 1};
+    return true;
+}
+
+void App::Impl::say(Message::Kind kind, std::wstring text, int ms) {
+    if (setMessage(kind, std::move(text), {}, ms)) notify(kMessage);
+}
+
 void App::Impl::announce(const std::wstring& text) {
     notice = text;
     notify(kNotice);
@@ -107,6 +119,7 @@ void App::Impl::handle(PlayerEvent event, const std::wstring& text) {
     if (event == PlayerEvent::Ready) return log::write("engine-ready");
     if (event == PlayerEvent::StartFailed) return engineFailed(text);
     if (event == PlayerEvent::StateChanged) return stateChanged();
+    if (event == PlayerEvent::PictureChanged) return notify(kPictureChain);
     if (file == File::None) return;
     switch (event) {
     case PlayerEvent::FileLoaded: fileLoaded(); break;
@@ -118,6 +131,7 @@ void App::Impl::handle(PlayerEvent event, const std::wstring& text) {
         else send(seeker.onPlaybackRestart(log::nowMs()));
         break;
     case PlayerEvent::PositionChanged: moved(); break;
+    case PlayerEvent::Message: say(Message::Kind::Warning, text, kWarnMs); break;
     default: break;
     }
 }
@@ -156,7 +170,7 @@ void App::Impl::started() {
     seeker.setPosition(state().position);
     if (state().videoWidth * state().videoHeight > kLargePicture) seeker.previewAlways();
     if (const int count = std::exchange(skippedCount, 0))
-        say(count == 1 ? L"Skipped " + skipped + L": it cannot be played" : L"Skipped " + std::to_wstring(count) + L" files that cannot be played", 3000);
+        say(Message::Kind::Warning, count == 1 ? L"Skipped " + skipped + L": it cannot be played" : L"Skipped " + std::to_wstring(count) + L" files that cannot be played", 3000);
     if (const double early = std::exchange(earlySkip, 0); early > 0) skip(early);
     notify(kPosition | kPlayback);
 }
@@ -204,7 +218,7 @@ void App::Impl::addSubtitles(const std::vector<std::wstring>& paths) {
     for (const std::wstring& path : paths) {
         log::write("subtitle", "file=" + toUtf8(fileTitle(path)));
         player->addSubtitle(path);
-        say(L"Subtitles: " + displayName(fileTitle(path)));
+        say(Message::Kind::Track, L"Subtitles: " + displayName(fileTitle(path)));
     }
 }
 
@@ -342,7 +356,7 @@ void App::setRepeat(RepeatMode mode) {
     d.playlist.setRepeat(mode);
     d.player->setLoopFile(mode == RepeatMode::One);         // without a gap; an A-B section comes first
     log::write("repeat", std::string("mode=") + name.log);
-    d.say(std::wstring(L"Repeat: ") + name.text);
+    d.say(Message::Kind::Repeat, std::wstring(L"Repeat: ") + name.text);
     d.notify(kRepeat);
 }
 
@@ -355,6 +369,12 @@ const AudioSettings& App::audio() const { return impl_->settings.audio; }
 bool App::muted() const { return impl_->muted; }
 const VideoEffects& App::effects() const { return impl_->effects; }
 const std::wstring& App::notice() const { return impl_->notice; }
+const Message& App::message() const { return impl_->message; }
+Drawing App::drawing() const { return impl_->player->drawing(); }
+IDXGISwapChain* App::pictureChain() const { return impl_->player->picture(); }
+SIZE App::pictureSize() const { return impl_->player->pictureSize(); }
+void App::setPictureSize(SIZE px) { impl_->player->setPictureSize(px); }
+void App::screenChanged() { impl_->player->screenChanged(); }
 Settings& App::settings() { return impl_->settings; }
 Updater& App::updater() { return impl_->updater; }
 const Settings& App::settings() const { return impl_->settings; }

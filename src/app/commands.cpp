@@ -27,7 +27,7 @@ MenuItem submenu(const wchar_t* text, std::vector<MenuItem> children, bool enabl
     return {.text = text, .enabled = enabled, .children = std::move(children)};
 }
 
-MenuItem trackMenu(const App& app, TrackType type, const wchar_t* text) {
+std::vector<MenuItem> trackItems(const App& app, TrackType type) {         // "Off" first, nothing without tracks
     const int first = type == TrackType::Audio ? kAudioTracks : kSubtitleTracks;
     std::vector<MenuItem> tracks;
     bool any = false;
@@ -36,10 +36,19 @@ MenuItem trackMenu(const App& app, TrackType type, const wchar_t* text) {
         any |= t.selected;
         tracks.push_back({.id = first + t.id, .text = t.label, .checked = t.selected});
     }
+    if (!tracks.empty()) tracks.insert(tracks.begin(), {.id = first, .text = L"Off", .checked = !any});
+    return tracks;
+}
+
+MenuItem trackMenu(const App& app, TrackType type, const wchar_t* text) {
+    std::vector<MenuItem> tracks = trackItems(app, type);
     const bool enabled = !tracks.empty();
-    if (enabled) tracks.insert(tracks.begin(), {.id = first, .text = L"Off", .checked = !any});
     return submenu(text, std::move(tracks), enabled);
 }
+
+MenuItem addSubtitleItem(bool video) { return item(Cmd::AddSubtitle, L"Add subtitle file\u2026", L"Ctrl+U", video); }
+MenuItem videoEffectsItem() { return item(Cmd::VideoEffects, L"Video effects\u2026", L"Ctrl+E"); }
+MenuItem audioEffectsItem() { return item(Cmd::AudioEffects, L"Audio effects\u2026", L"Ctrl+Shift+E"); }
 
 MenuItem repeatMenu(RepeatMode mode) {
     return submenu(L"Repeat", {item(Cmd::RepeatOff, L"Off", L"", true, mode == RepeatMode::Off), item(Cmd::RepeatOne, L"This file", L"", true, mode == RepeatMode::One),
@@ -122,12 +131,12 @@ std::vector<MenuGroup> buildMenus(const App& app, bool fullscreen, bool libraryS
                        item(Cmd::AbClear, L"Clear A-B repeat", L"", stage != AbLoop::Stage::Off), line,
                        item(Cmd::SpeedUp, L"Faster", L"]", open), item(Cmd::SpeedDown, L"Slower", L"[", open), item(Cmd::SpeedNormal, L"Normal speed", L"", open)}},
         {L"Audio", {item(Cmd::VolumeUp, L"Volume up", L"Up"), item(Cmd::VolumeDown, L"Volume down", L"Down"), item(Cmd::Mute, L"Mute", L"M", true, app.muted()), line,
-                    trackMenu(app, TrackType::Audio, L"Audio track"), line, item(Cmd::AudioEffects, L"Audio effects\u2026", L"Ctrl+Shift+E")}},
+                    trackMenu(app, TrackType::Audio, L"Audio track"), line, audioEffectsItem()}},
         {L"Video", {item(Cmd::FullscreenToggle, L"Full screen", L"F", open, fullscreen), line,
                     item(Cmd::RotateRight, L"Rotate right", L"Ctrl+R", video), item(Cmd::RotateLeft, L"Rotate left", L"", video), item(Cmd::Rotate180, L"Turn upside down", L"", video),
                     item(Cmd::MirrorH, L"Mirror horizontally", L"", video, fx.mirrorH), item(Cmd::MirrorV, L"Mirror vertically", L"", video, fx.mirrorV),
-                    aspectMenu(fx.aspect, video), item(Cmd::GeometryReset, L"Reset rotation and crop", L"", video), line, item(Cmd::VideoEffects, L"Video effects\u2026", L"Ctrl+E")}},
-        {L"Subtitles", {item(Cmd::AddSubtitle, L"Add subtitle file\u2026", L"Ctrl+U", video), trackMenu(app, TrackType::Subtitle, L"Subtitle track"),
+                    aspectMenu(fx.aspect, video), item(Cmd::GeometryReset, L"Reset rotation and crop", L"", video), line, videoEffectsItem()}},
+        {L"Subtitles", {addSubtitleItem(video), trackMenu(app, TrackType::Subtitle, L"Subtitle track"),
                         item(Cmd::SubtitleNext, L"Next track", L"V", video), line,
                         item(Cmd::SubtitleEarlier, L"Earlier", L"G", video), item(Cmd::SubtitleLater, L"Later", L"H", video), line,
                         item(Cmd::SubtitleLarger, L"Larger", L"", video), item(Cmd::SubtitleSmaller, L"Smaller", L"", video)}},
@@ -136,6 +145,22 @@ std::vector<MenuGroup> buildMenus(const App& app, bool fullscreen, bool libraryS
                    item(Cmd::ChooseDefaultApps, L"Choose default apps\u2026"), item(Cmd::OpenWebsite, L"Project page"), line, item(Cmd::About, L"About Atom Player")}},
     };
 }
+
+std::vector<MenuItem> wholeMenu(const App& app, bool fullscreen, bool libraryShown) {
+    std::vector<MenuItem> all;
+    for (MenuGroup& group : buildMenus(app, fullscreen, libraryShown)) all.push_back({.text = std::move(group.title), .children = std::move(group.items)});
+    return all;
+}
+
+std::vector<MenuItem> subtitleMenu(const App& app) {
+    std::vector<MenuItem> menu = trackItems(app, TrackType::Subtitle);
+    if (menu.empty()) menu.push_back(item(Cmd::SubtitleTrackFirst, L"Off", L"", false, true));
+    menu.push_back(MenuItem::line());
+    menu.push_back(addSubtitleItem(!app.stopped() && app.player().hasVideo));
+    return menu;
+}
+
+std::vector<MenuItem> effectsMenu() { return {videoEffectsItem(), audioEffectsItem()}; }
 
 std::optional<Cmd> commandForKey(WPARAM vk, bool ctrl, bool shift, bool alt) {
     struct Key { WPARAM vk; Cmd cmd; bool ctrl = false, shift = false, alt = false; };

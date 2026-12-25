@@ -1,4 +1,4 @@
-// One list of commands for the menu bar, the context menu and the keyboard.
+// One list of commands for the menu bar, the menus of the buttons, the context menu and the keyboard.
 #pragma once
 #include <optional>
 #include <vector>
@@ -22,6 +22,9 @@ enum class Cmd : int {
 
 struct MenuGroup { std::wstring title; std::vector<ui::MenuItem> items; };
 std::vector<MenuGroup> buildMenus(const App&, bool fullscreen, bool libraryShown);   // File, Playback, Audio, Video, Subtitles, View, Help
+std::vector<ui::MenuItem> wholeMenu(const App&, bool fullscreen, bool libraryShown);  // the same seven as submenus: menu button and right click
+std::vector<ui::MenuItem> subtitleMenu(const App&);                                  // of the subtitles button
+std::vector<ui::MenuItem> effectsMenu();                                             // of the sliders button
 std::optional<Cmd> commandForKey(WPARAM vk, bool ctrl, bool shift, bool alt);        // see "Keyboard" in the design
 
 // What commands need from the window.
@@ -30,6 +33,8 @@ struct CommandHost {
     virtual HWND dialogOwner() = 0;
     virtual void toggleFullscreen() = 0;  virtual void toggleLibrary() = 0;  virtual void focusSearch() = 0;  virtual void escape() = 0;
     virtual void toggleVideoEffects() = 0;  virtual void toggleAudioEffects() = 0;  virtual void showAbout() = 0;  virtual void quit() = 0;
+    virtual bool effectsOpen() const { return false; }                                      // one of the two panels: the sliders button is lit
+    virtual int popUp(RECT /*avoid*/, const std::vector<ui::MenuItem>&) { return 0; }       // beside this part of the screen; the chosen id or 0
 };
 void runCommand(Cmd, App&, CommandHost&);
 

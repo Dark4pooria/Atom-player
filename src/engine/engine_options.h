@@ -1,10 +1,11 @@
 // How the engine is set up: protection first, then playback, look and cost. tests/player_tests.cpp checks every entry.
 #pragma once
+#include <windows.h>
 #include <span>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
+#include "engine/drawing.h"
 
 namespace atom {
 
@@ -14,10 +15,10 @@ struct EngineOption { const char* name; const char* value; };
 std::span<const EngineOption> requiredOptions();
 std::span<const EngineOption> engineOptions();
 
-// How large messages on the picture are, in its pixels: they grow with a large picture and stay readable on a small one.
-// monitorScale: 1.5 at 150 %.
-double messageSize(int pictureHeight, double monitorScale);
-std::vector<std::pair<const char*, std::string>> messageStyle(double size);     // the engine's options for that
+// What the two ways of drawing need besides, to be set after the others. Size: what the engine draws in Composition.
+struct EngineChoice { const char* name; std::string value; };
+std::vector<EngineChoice> drawingOptions(Drawing, HWND host, SIZE size);
+std::string pictureSizeOption(SIZE);        // "1920x1080", for "d3d11-composition-size"
 
 // Final "demuxer-lavf-o": local files only, and only formats that keep to their own file. formats = the engine's
 // "demuxer-lavf-list".

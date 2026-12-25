@@ -8,6 +8,9 @@
 #include <string>
 #include <vector>
 #include "core/audio_chain.h"
+#include "engine/drawing.h"
+
+struct IDXGISwapChain;
 
 namespace atom {
 
@@ -46,6 +49,8 @@ enum class PlayerEvent {
     PlaybackRestart,    // first frame after load or seek is on screen. A seek that a newer one has overtaken reports nothing.
     PositionChanged,
     StateChanged,       // anything else in PlayerState
+    PictureChanged,     // see picture(): another swap chain or none, another size of it, or another way of drawing
+    Message,            // text = a sentence for the user, such as why a subtitle file was refused
 };
 
 struct PictureSettings { int brightness = 0, contrast = 0, saturation = 0, gamma = 0, hue = 0;   // -100..100
@@ -60,10 +65,18 @@ public:
     Player();
     ~Player();                              // shuts the engine down; must not hang the UI for more than 2 s
 
-    // notifyWnd receives notifyMsg (posted) whenever pump() has work.
-    void start(HWND videoHost, HWND notifyWnd, UINT notifyMsg, Handler handler, const std::wstring& logFile = L"");
+    // notifyWnd receives notifyMsg (posted) whenever pump() has work. videoHost: in Window the engine's window goes in there.
+    void start(HWND videoHost, HWND notifyWnd, UINT notifyMsg, Handler handler, const std::wstring& logFile = L"", Drawing = Drawing::Window);
     void pump();                            // drains engine events, updates state(), calls the handler
     const PlayerState& state() const;
+
+    // Composition needs Direct3D 11 and an SDR monitor. Where it cannot be had, or its output is lost later, the player goes on with
+    // Window by itself, and stays with it. PictureChanged tells.
+    Drawing drawing() const;
+    IDXGISwapChain* picture() const;        // Composition: what the engine draws into, valid until PictureChanged. Null: there is none
+    SIZE pictureSize() const;               // that it has now. To be asked here, for the engine may be changing it on its own thread
+    void setPictureSize(SIZE px);           // Composition: the one it shall have, also before start(). The newest wins; an empty one is ignored
+    void screenChanged();                   // the window is on another monitor, or that one has changed: it may run in HDR now
 
     // Local or network-share files only; anything with "://" and device paths end in FileFailed.
     void load(const std::wstring& path);    // replaces the current file, keeps the last frame until the new one shows, unpauses
@@ -79,7 +92,7 @@ public:
     void setMuted(bool);
 
     void selectTrack(TrackType, int id);    // id 0 = off. For this file; only subtitles stay off for the next ones too.
-    void addSubtitle(const std::wstring& path);   // checks it, then selects it or says on the picture why not
+    void addSubtitle(const std::wstring& path);   // checks it, then selects it or sends a Message why not
     void setSubtitleDelay(double seconds);
     void setSubtitleScale(double);          // 0.5..2.5
 
@@ -89,9 +102,6 @@ public:
     void setCrop(const CropSettings&);
     void setAspect(const std::string&);     // "" = original, "16:9", "4:3", "2.35:1", "1:1"
     void resetPerFileSettings();            // rotation, mirror, crop, aspect, A-B, subtitle delay, speed
-
-    void showMessage(const std::wstring& text, int ms = 900);   // on-video text, top left; no-op without video
-    void forceMonitorScale(double);         // tests only: overrides that of the monitor for messages; 0 = off
 
 private:
     struct Impl;

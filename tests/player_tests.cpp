@@ -1,5 +1,6 @@
 // The player with the real engine, in a small window that never takes the focus and without sound.
-// player_tests [part of a test name]. Clips are made once by FFmpeg in <folder of this program>\player_test.
+// player_tests [--drawing window|composition] [part of a test name]: once for each way of drawing, or only for that one.
+// Clips are made once by FFmpeg in <folder of this program>\player_test.
 #include "player_stage.h"
 
 #include <psapi.h>
@@ -680,89 +681,21 @@ TEST(picture_moves_from_the_start) {
     }
 }
 
-TEST(messages) {
-    const std::wstring path = corners();
-    Stage s;
-    REQUIRE(s.open(path));
-    s.player().setPaused(true);
-    REQUIRE(s.wait([&] { return s.state().paused; }));
-    s.run(200);
-    const Picture plain = s.capture();
-    const auto changed = [&] {                      // the area that differs from the plain picture
-        const Picture now = s.capture();
-        RECT r{now.width, now.height, 0, 0};
-        for (int y = 0; y < now.height; ++y)
-            for (int x = 0; x < now.width; ++x)
-                if (now.pixels[y * now.width + x] != plain.pixels[y * now.width + x])
-                    r = {std::min<LONG>(r.left, x), std::min<LONG>(r.top, y), std::max<LONG>(r.right, x), std::max<LONG>(r.bottom, y)};
-        return r;
-    };
-    s.player().showMessage(L"Volume 150 %", 1500);
-    RECT box{};
-    CHECK(s.wait([&] { box = changed(); return box.right > 0; }, 1000));
-    s.run(100);
-    box = changed();
-    std::printf("  message from %ld,%ld to %ld,%ld in %d x %d\n", box.left, box.top, box.right, box.bottom, plain.width, plain.height);
-    CHECK(box.left < 20 && box.top < 20 && box.right < 160 && box.bottom < 55);
-    CHECK(s.wait([&] { return changed().right == 0; }, 3000));
-
-    const auto width = [&](const wchar_t* text) { s.player().showMessage(text, 60'000); s.run(250); return changed().right; };
-    const LONG literal = width(L"${=pause}");       // would be "no" if the engine filled it in
-    CHECK(literal > width(L"no") + 15);
-}
-
-// The box around a message at 100 and 150 %, from the smallest window to a large one. In the pictures the letters have a good
-// two thirds of the size, so 24 is a little larger than the text in the menus.
-TEST(messages_are_readable_in_every_window) {
-    CHECK_NEAR(messageSize(1080, 1), 45, 0.01);                 // a large picture gets large letters, whatever the monitor
-    CHECK_NEAR(messageSize(2160, 1.5), 90, 0.01);
-    CHECK_NEAR(messageSize(108, 1), 18, 0.01);                  // the preview beside the list
-    CHECK_NEAR(messageSize(0, 1), 12, 0.01);
-    for (const double scale : {1.0, 1.5}) {
-        double before = 0;
-        for (const auto& [width, height] : {std::pair(480, 256), {560, 296}, {960, 556}, {1200, 700}}) {
-            const int w = static_cast<int>(width * scale), h = static_cast<int>(height * scale);
-            Stage s(w, h);
-            s.player().forceMonitorScale(scale);
-            REQUIRE(s.open(corners()));
-            s.player().setPaused(true);
-            s.run(300);
-            const Picture plain = s.capture();
-            s.player().showMessage(L"Volume 200 %", 60'000);
-            s.run(400);
-            const Picture shown = s.capture();
-            int top = h, bottom = 0, bright = 0;
-            for (int y = 0; y < h; ++y)
-                for (int x = 0; x < w; ++x) {
-                    const uint32_t now = shown.pixels[y * w + x];
-                    if (now == plain.pixels[y * w + x]) continue;
-                    top = std::min(top, y), bottom = std::max(bottom, y);
-                    bright += (now & 0xFF) > 200 && (now >> 8 & 0xFF) > 200 && (now >> 16 & 0xFF) > 200;
-                }
-            const double size = (bottom - top) / 1.6;           // with 0.3 of it above and below
-            std::printf("  %4d x %3d at %.0f %%: box %d high, size %.1f, %d bright pixels\n", w, h, scale * 100, bottom - top, size, bright);
-            CHECK_NEAR(size, std::max(24 * scale, h / 24.0), 2 * scale);
-            CHECK(size >= before - 1);
-            CHECK(bright > 200 * scale * scale);
-            before = size;
-        }
-    }
-}
-
 TEST(mouse_and_keyboard_stay_with_the_host) {
     const std::wstring path = film();
     Stage s;
     REQUIRE(s.open(path));
     s.run(100);
     const HWND engine = GetWindow(s.host, GW_CHILD);
-    REQUIRE(engine != nullptr);
-    CHECK(!IsWindowEnabled(engine));
     SetWindowPos(s.window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     RECT r;
     GetWindowRect(s.host, &r);
     const POINT middle{(r.left + r.right) / 2, (r.top + r.bottom) / 2};
     CHECK(WindowFromPoint(middle) == s.host);
-    CHECK(GetForegroundWindow() != s.window && GetForegroundWindow() != engine);
+    CHECK(GetForegroundWindow() != s.window && (!engine || GetForegroundWindow() != engine));
+    CHECK((engine != nullptr) == (way == Drawing::Window));         // in Composition it has none at all
+    if (!engine) return;
+    CHECK(!IsWindowEnabled(engine));
 
     REQUIRE(s.open(corners()));                     // another size: the engine sets up its window again
     SetWindowPos(s.window, nullptr, 0, 0, 400, 300, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -919,7 +852,8 @@ TEST(no_call_blocks_the_window) {
         timed("setSpeed", [&] { p.setSpeed(1.5); });
         timed("frameStep", [&] { p.frameStep(round & 1); });
         timed("selectTrack", [&] { p.selectTrack(TrackType::Audio, 1); });
-        timed("showMessage", [&] { p.showMessage(L"Text"); });
+        timed("setPictureSize", [&] { p.setPictureSize({400 + round * 8, 300}); });
+        timed("screenChanged", [&] { p.screenChanged(); });
         timed("addSubtitle", [&] { p.addSubtitle(folder() / "extra.srt"); });
         timed("setMuted", [&] { p.setMuted(round & 1); });
         s.run(60);
@@ -948,15 +882,31 @@ TEST(shuts_down_fast) {
 }
 
 #include "player_subtitles.inl"
+#include "player_drawing.inl"
 #include "player_security.inl"
 
 int main(int argc, char** argv) {
-    const std::string_view mode = argc > 1 ? argv[1] : "";
+    std::string_view mode = argc > 1 ? argv[1] : "", drawing;
     if (mode == "--load-engine") return loadEngineAlone();
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);     // as hardenProcess() does
     SetEnvironmentVariableA("ATOM_AO", "null");
+    SetEnvironmentVariableA("ATOM_TEST", nullptr);
     SetCurrentDirectoryW(folder().c_str());
     setDataRoot(folder() / "data");
     fs::create_directories(folder() / "data");
-    return mode == "--close-hanging" ? closeWhileHanging() : atom::test::run(argc, argv);
+    if (mode == "--drawing") {
+        drawing = argc > 2 ? argv[2] : "";
+        if (drawing != "window" && drawing != "composition") return std::printf("--drawing window or --drawing composition\n"), 2;
+        argc -= 2, argv += 2;
+        mode = argc > 1 ? argv[1] : "";
+    }
+    int code = 0;
+    for (const auto& [name, each] : {std::pair("window", Drawing::Window), {"composition", Drawing::Composition}}) {
+        if (!drawing.empty() && drawing != name) continue;
+        way = each;
+        if (mode == "--close-hanging") return closeWhileHanging();
+        std::printf("---- the engine draws in a %s\n", name);
+        code |= atom::test::run(argc, argv);
+    }
+    return code;
 }

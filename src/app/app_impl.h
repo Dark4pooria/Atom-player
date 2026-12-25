@@ -50,13 +50,14 @@ struct App::Impl {
     void logVolume() const;
 
     void notify(uint32_t changes);
-    void say(const std::wstring& text, int ms = kSayMs) { player->showMessage(text, ms); }      // on the picture
+    bool setMessage(Message::Kind, std::wstring text, std::wstring detail = {}, int ms = kSayMs);   // false: nothing is open, so nobody is told
+    void say(Message::Kind, std::wstring text, int ms = kSayMs);                                // over the picture
     void announce(const std::wstring& text);                                                    // in a window
     void keepSettings();                        // saves them a little later
     void saveSettings();
     const PlayerState& state() const { return player->state(); }
 
-    static constexpr int kSayMs = 1200;
+    static constexpr int kSayMs = 1200, kWarnMs = 2500;
 
     std::unique_ptr<Player> player = std::make_unique<Player>();        // a new idle one after shutdown()
     Updater updater;
@@ -77,7 +78,7 @@ struct App::Impl {
     std::optional<double> lastJump;             // where the last skip or click in this file went
     bool saidUnskippable = false;               // that this file cannot be skipped in
 
-    struct { double sum = 0, atMs = -1e9; } burst;                      // the skips that the message on the picture adds up
+    struct { double sum = 0, atMs = -1e9; } burst;                      // the skips that the message adds up
     std::wstring skipped;                       // name of the last file that failed since the user chose
     int skippedCount = 0;
     double openedAtMs = 0;
@@ -90,6 +91,7 @@ struct App::Impl {
     bool pumping = false;                       // the engine's news are being handled
     PlayerState seen;                           // when the listeners were last told
     std::wstring engineProblem, notice, updateMessage;
+    Message message;
     std::string savedSettings;
     std::optional<double> saveAtMs;
     double positionLoggedMs = -1e9;

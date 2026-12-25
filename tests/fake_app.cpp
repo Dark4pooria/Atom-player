@@ -2,9 +2,11 @@
 // no sound. For working on the windows without the engine. Files with "broken" in their name fail to open.
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include "app/app.h"
 #include "app/commands.h"
 #include "app/incoming_files.h"
+#include "core/format.h"
 #include "core/media_types.h"
 
 namespace atom {
@@ -42,6 +44,8 @@ struct App::Impl {
     Settings settings;
     Updater updater;
     std::wstring notice;
+    Message message;
+    double skipped = 0, skippedAt = 0;          // the sum of quick taps
     bool muted = false;
     std::vector<std::pair<int, std::function<void(uint32_t)>>> listeners;
     int lastListener = 0;
@@ -101,6 +105,12 @@ struct App::Impl {
         notify(kAll);
     }
 
+    void say(Message::Kind kind, std::wstring text, std::wstring detail = {}) {
+        if (!state.loaded) return;
+        message = {.kind = kind, .text = std::move(text), .detail = std::move(detail), .serial = message.serial + 1};
+        notify(kMessage);
+    }
+
     void moveTo(double seconds) {
         const bool section = loop.active();
         state.position = std::clamp(seconds, section ? *loop.a() : 0.0, section ? *loop.b() : state.duration);
@@ -111,7 +121,7 @@ struct App::Impl {
 
 App::App() : impl_(std::make_unique<Impl>()) {}
 App::~App() = default;
-void App::start(HWND, HWND, UINT, UINT, const std::wstring&, std::span<const PublicKey>) { impl_->state.ready = true; impl_->notify(kAll); }
+void App::start(HWND, HWND, UINT, UINT, const std::wstring&, std::span<const PublicKey>, Drawing, SIZE) { impl_->state.ready = true; impl_->notify(kAll); }
 void App::onPlayerMessage() {}
 void App::onUpdaterMessage() {}
 void App::onTimer() {}
@@ -164,7 +174,18 @@ void App::previous() {
     if (impl_->state.loaded && (impl_->state.position > 3 || !i)) return impl_->moveTo(0);
     if (i) impl_->play(i);
 }
-void App::skip(double seconds) { if (impl_->state.loaded) impl_->moveTo(impl_->state.position + seconds); }
+void App::skip(double seconds) {
+    if (!impl_->state.loaded) return;
+    const double now = static_cast<double>(GetTickCount64());
+    if (now - impl_->skippedAt > impl_->message.ms || impl_->skipped * seconds < 0) impl_->skipped = 0;
+    impl_->skipped += seconds;
+    impl_->skippedAt = now;
+    impl_->moveTo(impl_->state.position + seconds);
+    using Kind = Message::Kind;
+    const Kind kind = impl_->state.position <= 0 ? Kind::Start : impl_->state.atEnd ? Kind::End : impl_->skipped < 0 ? Kind::Back : Kind::Forward;
+    impl_->say(kind, kind == Kind::Start ? L"Start" : kind == Kind::End ? L"End" : std::format(L"{}{:g} s", impl_->skipped < 0 ? L'\u2212' : L'+', std::abs(impl_->skipped)),
+               formatTime(impl_->state.position) + L" / " + formatTime(impl_->state.duration));
+}
 void App::seekFraction(double fraction, bool) { if (impl_->state.loaded) impl_->moveTo(fraction * impl_->state.duration); }
 void App::frameStep(bool forward) {
     if (!impl_->state.loaded) return;
@@ -172,11 +193,28 @@ void App::frameStep(bool forward) {
     impl_->moveTo(impl_->state.position + (forward ? 0.04 : -0.04));
 }
 void App::changeSpeed(int direction) { setSpeed(std::round((impl_->state.speed + direction * 0.1) * 10) / 10); }
-void App::setSpeed(double speed) { impl_->state.speed = std::clamp(speed, 0.25, 4.0); impl_->notify(kPlayback); }
+void App::setSpeed(double speed) {
+    impl_->state.speed = std::clamp(speed, 0.25, 4.0);
+    impl_->notify(kPlayback);
+    impl_->say(Message::Kind::Speed, std::format(L"Speed {:g}\u00D7", impl_->state.speed));
+}
 void App::cycleRepeat() { setRepeat(Playlist::nextMode(impl_->playlist.repeat())); }
-void App::setRepeat(RepeatMode mode) { impl_->playlist.setRepeat(mode); impl_->notify(kRepeat); }
-void App::pressAb() { if (impl_->state.loaded && impl_->loop.press(impl_->state.position)) impl_->notify(kLoop); }
-void App::clearAb() { impl_->loop.clear(); impl_->notify(kLoop); }
+void App::setRepeat(RepeatMode mode) {
+    impl_->playlist.setRepeat(mode);
+    impl_->notify(kRepeat);
+    impl_->say(Message::Kind::Repeat, mode == RepeatMode::Off ? L"Repeat: off" : mode == RepeatMode::One ? L"Repeat: this file" : L"Repeat: whole playlist");
+}
+void App::pressAb() {
+    if (!impl_->state.loaded || !impl_->loop.press(impl_->state.position)) return;
+    impl_->notify(kLoop);
+    const std::wstring a = impl_->loop.a() ? formatTime(*impl_->loop.a()) : L"";
+    impl_->say(Message::Kind::Loop, impl_->loop.active() ? L"A-B repeat: " + a + L" \u2013 " + formatTime(*impl_->loop.b()) : impl_->loop.a() ? L"A-B repeat from " + a : L"A-B repeat: off");
+}
+void App::clearAb() {
+    impl_->loop.clear();
+    impl_->notify(kLoop);
+    impl_->say(Message::Kind::Loop, L"A-B repeat: off");
+}
 void App::dragMarker(bool isA, double fraction) {
     const double at = fraction * impl_->state.duration;
     isA ? impl_->loop.dragA(at, impl_->state.duration) : impl_->loop.dragB(at, impl_->state.duration);
@@ -190,8 +228,16 @@ void App::setVolume(int percent) {
     impl_->muted = false;
     impl_->notify(kVolume);
 }
-void App::changeVolume(int delta) { setVolume(impl_->settings.audio.volume + delta); }
-void App::toggleMute() { impl_->muted = !impl_->muted; impl_->notify(kVolume); }
+void App::changeVolume(int delta) {
+    setVolume(impl_->settings.audio.volume + delta);
+    impl_->say(Message::Kind::Volume, std::format(L"Volume {} %", impl_->settings.audio.volume));
+}
+void App::toggleMute() {
+    impl_->muted = !impl_->muted;
+    impl_->notify(kVolume);
+    if (impl_->muted) impl_->say(Message::Kind::Muted, L"Sound off");
+    else impl_->say(Message::Kind::Volume, std::format(L"Volume {} %", impl_->settings.audio.volume));
+}
 void App::setAudio(const AudioSettings& audio) { impl_->settings.audio = audio; impl_->notify(kVolume | kEffects); }
 
 void App::setEffects(const VideoEffects& effects) { impl_->effects = effects; impl_->notify(kEffects); }
@@ -209,8 +255,10 @@ void App::addSubtitle(const std::wstring& path) {
     selectTrack(TrackType::Subtitle, id);
 }
 void App::selectTrack(TrackType type, int id) {
-    for (Track& t : impl_->state.tracks) if (t.type == type) t.selected = t.id == id;
+    std::wstring name = L"off";
+    for (Track& t : impl_->state.tracks) if (t.type == type && (t.selected = t.id == id)) name = t.label;
     impl_->notify(kTracks);
+    impl_->say(Message::Kind::Track, (type == TrackType::Subtitle ? L"Subtitles: " : L"Audio: ") + name);
 }
 void App::cycleSubtitle() {
     int count = 0, selected = 0;
@@ -234,6 +282,12 @@ std::wstring App::title() const {
     return i == Playlist::npos ? L"Atom Player" : impl_->playlist.at(i).title;
 }
 const std::wstring& App::notice() const { return impl_->notice; }
+const Message& App::message() const { return impl_->message; }
+Drawing App::drawing() const { return Drawing::Window; }        // there is no picture
+IDXGISwapChain* App::pictureChain() const { return nullptr; }
+SIZE App::pictureSize() const { return {}; }
+void App::setPictureSize(SIZE) {}
+void App::screenChanged() {}
 Settings& App::settings() { return impl_->settings; }
 Updater& App::updater() { return impl_->updater; }
 const Settings& App::settings() const { return impl_->settings; }
@@ -293,6 +347,24 @@ std::vector<MenuGroup> buildMenus(const App& app, bool fullscreen, bool libraryS
         {L"View", {item(Cmd::LibraryToggle, L"Playlist", L"L", loaded, libraryShown), item(Cmd::Search, L"Search", L"Ctrl+F")}},
         {L"Help", {item(Cmd::CheckForUpdates, L"Check for updates\u2026"), item(Cmd::ChooseDefaultApps, L"Choose default apps\u2026"), line(), item(Cmd::About, L"About Atom Player")}},
     };
+}
+
+std::vector<ui::MenuItem> wholeMenu(const App& app, bool fullscreen, bool libraryShown) {
+    std::vector<ui::MenuItem> all;
+    for (MenuGroup& group : buildMenus(app, fullscreen, libraryShown)) all.push_back({.text = std::move(group.title), .children = std::move(group.items)});
+    return all;
+}
+
+std::vector<ui::MenuItem> subtitleMenu(const App& app) {
+    std::vector<ui::MenuItem> menu = trackMenu(app, TrackType::Subtitle, L"").children;
+    if (menu.empty()) menu.push_back(item(Cmd::SubtitleTrackFirst, L"Off", L"", false, true));
+    menu.push_back(ui::MenuItem::line());
+    menu.push_back(item(Cmd::AddSubtitle, L"Add subtitle file\u2026", L"Ctrl+U", !app.stopped() && app.player().hasVideo));
+    return menu;
+}
+
+std::vector<ui::MenuItem> effectsMenu() {
+    return {item(Cmd::VideoEffects, L"Video effects\u2026", L"Ctrl+E"), item(Cmd::AudioEffects, L"Audio effects\u2026", L"Ctrl+Shift+E")};
 }
 
 std::optional<Cmd> commandForKey(WPARAM vk, bool ctrl, bool shift, bool alt) {
