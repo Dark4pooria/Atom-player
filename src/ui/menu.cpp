@@ -9,6 +9,7 @@ namespace {
 
 constexpr float kPad = 6, kItem = 28, kSeparator = 9, kCheck = 24, kRight = 12, kGap = 30, kArrow = 12, kScrollStrip = 16;
 constexpr float kApart = 4;                      // between a menu and what it belongs to
+constexpr float kReadable = 400;                 // a submenu gives up width for its place beside the parent, but no more than down to this
 constexpr int kSubmenuMs = 150, kScrollMs = 15;
 constexpr UINT_PTR kHoverTimer = 1, kScrollTimer = 2;
 
@@ -26,7 +27,8 @@ public:
             if (!item.children.empty()) shortcut = std::max(shortcut, kArrow - 4);
         }
         tops_.push_back(y);
-        width_ = kCheck + text + (shortcut > 0 ? kGap + shortcut : 0) + kRight + 2 * kPad;
+        tail_ = shortcut > 0 ? kGap + shortcut : 0;
+        width_ = kCheck + text + tail_ + kRight + 2 * kPad;
     }
 
     // Opens beside `avoid`: below or above it (a menu), or right or left of it (a submenu).
@@ -37,9 +39,11 @@ public:
         const float s = monitorScale({avoid.left, avoid.top});
         const auto px = [s](float v) { return static_cast<int>(std::lround(v * s)); };
         for (float& top : tops_) top = std::round(top * s) / s;      // whole pixels: sharp edges below a separator too
-        const int w = std::max(minWidthPx, px(width_)), full = px(tops_.back() + 2 * kPad);
-        const int h = std::min<int>(full, work.bottom - work.top);
         const int apart = submenu || avoid.bottom > avoid.top ? px(kApart) : 0;       // none at the pointer
+        int most = work.right - work.left;                                            // names of tracks may be longer
+        if (submenu) most = std::min(most, std::max<int>(px(kReadable), std::max(work.right - avoid.right, avoid.left - work.left) - apart));
+        const int w = std::min(most, std::max(minWidthPx, static_cast<int>(std::ceil(width_ * s))));    // rounded down it would cut the longest line
+        const int h = std::min<int>(px(tops_.back() + 2 * kPad), work.bottom - work.top);
         int x = avoid.left, y = avoid.bottom + apart;
         if (submenu) {
             x = avoid.right + apart + w <= work.right ? avoid.right + apart : avoid.left - apart - w;
@@ -147,16 +151,17 @@ private:
         const bool lit = item.enabled && (i == hot_ || (hot_ < 0 && i == opened_));
         if (lit) p.fillRounded(r, theme::controlRadius, theme::accent);
         const Color ink = !item.enabled ? theme::textDisabled : lit ? theme::onAccent : theme::text;
-        const Rect text{r.x + kCheck, r.y, r.w - kCheck - kRight, r.h};
+        const Rect line{r.x + kCheck, r.y, r.w - kCheck - kRight, r.h};
+        const bool parent = !item.children.empty();
         if (item.checked) p.icon(Icon::Check, Rect{r.x + 6, r.y, 12, r.h}.centered(12, 12), ink);
-        p.text(item.text, text, TextStyle::Body, ink);
-        if (!item.children.empty()) p.icon(Icon::ChevronRight, Rect{r.right() - kArrow - 8, r.y, kArrow, r.h}.centered(10, 10), ink);
-        else if (!item.shortcut.empty()) p.text(item.shortcut, text, TextStyle::Body, item.enabled && !lit ? theme::textQuiet : ink, Align::Right);
+        p.text(item.text, {line.x, line.y, line.w - (parent || !item.shortcut.empty() ? tail_ : 0), line.h}, TextStyle::Body, ink);
+        if (parent) p.icon(Icon::ChevronRight, Rect{r.right() - kArrow - 8, r.y, kArrow, r.h}.centered(10, 10), ink);
+        else if (!item.shortcut.empty()) p.text(item.shortcut, line, TextStyle::Body, item.enabled && !lit ? theme::textQuiet : ink, Align::Right);
     }
 
     const std::vector<MenuItem>& items_;
     std::vector<float> tops_;                     // item positions, then the total height
-    float width_ = 0, scroll_ = 0;
+    float width_ = 0, tail_ = 0, scroll_ = 0;     // tail: the gap and the column of shortcuts and arrows
     int hot_ = -1, opened_ = -1;                  // under the pointer or keyboard; whose submenu is open
 };
 

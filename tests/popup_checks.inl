@@ -89,6 +89,98 @@ TEST(menus_stay_on_the_monitor) {
     CHECK_EQ(menuWithKeys(pad.hwnd(), corner, tall, {VK_END, VK_RETURN}).id, 120);
 }
 
+// The light pixels of a picture on solid ground: words, ticks and arrows.
+struct Ink {
+    explicit Ink(const Picture& p) : picture(p) {}
+    const Picture& picture;
+    bool at(int x, int y) const { return (picture.at(x, y) & 255) > 0x70; }
+    bool column(int x) const {
+        for (int y = 0; y < picture.h; ++y) if (at(x, y)) return true;
+        return false;
+    }
+    int last() const {
+        int x = picture.w - 1;
+        while (x > 0 && !column(x)) --x;
+        return x;
+    }
+    int count() const {
+        int n = 0;
+        for (int y = 0; y < picture.h; ++y) for (int x = 0; x < picture.w; ++x) n += at(x, y);
+        return n;
+    }
+};
+
+struct SolidAtScale {                             // as on a monitor with this scale, without glass
+    explicit SolidAtScale(float scale) { forceScale(scale); forceGlass(false); }
+    ~SolidAtScale() { forceGlass(std::nullopt); forceScale(0); }
+};
+
+TEST(menu_lines_are_shown_in_full) {
+    std::array<std::wstring, 4> texts;            // that need all of their last DIP; four widths in a row, one of them ends in the middle of a pixel
+    for (int i = 0; i < 1000; ++i) {
+        const std::wstring text = std::wstring(i % 10 + 1, L'i') + std::wstring(i / 10 % 10, L'n') + std::wstring(i / 100, L'a');
+        const float w = measureText(text, TextStyle::Body), whole = std::ceil(w);
+        if (whole - w < 0.08f) texts[static_cast<size_t>(whole) % 4] = text;
+    }
+    for (const float scale : {1.0f, 1.25f, 1.5f, 1.75f}) {
+        const SolidAtScale as(scale);
+        Pad pad;
+        for (const std::wstring& text : texts) {
+            const auto inkOf = [&](std::vector<MenuItem> items) {
+                int ink = 0;
+                menuWithKeys(pad.hwnd(), {200, 200}, items, {}, [&] {
+                    for (const HWND h : popups()) ink = Ink(capture(h)).count();
+                });
+                return ink;
+            };
+            const int alone = inkOf({{.id = 1, .text = text}});
+            const int beside = inkOf({{.id = 1, .text = text}, {.id = 2, .text = std::wstring(80, L'\u00A0')}});    // the same with room to spare
+            CHECK(alone > 0);
+            CHECK_EQ(alone, beside);
+        }
+    }
+}
+
+TEST(a_very_long_name_stays_in_its_menu) {
+    Pad pad;
+    MONITORINFO monitor{sizeof monitor};
+    GetMonitorInfoW(MonitorFromWindow(pad.hwnd(), MONITOR_DEFAULTTOPRIMARY), &monitor);
+    const RECT& w = monitor.rcWork;
+    const SolidAtScale as(1.5f);
+    const std::wstring name(600, L'W'), keys = L"Ctrl+O";
+    const int shadow = std::lround(glass::menuShadow * 1.5f), beside = std::lround(measureText(keys, TextStyle::Body) * 1.5f);
+    const std::vector<MenuItem> items{{.id = 1, .text = L"Tracks", .children = {{.id = 11, .text = name, .shortcut = keys}, {.id = 12, .text = L"Off"}}}};
+    const auto frame = [&](HWND h) {
+        RECT r;
+        GetWindowRect(h, &r);
+        InflateRect(&r, -shadow, -shadow);
+        CHECK(r.left >= w.left && r.top >= w.top && r.right <= w.right && r.bottom <= w.bottom);
+        return r;
+    };
+    menuWithKeys(pad.hwnd(), {w.left + 300, w.top + 100}, items[0].children, {}, [&] {
+        for (const HWND h : popups()) {
+            frame(h);
+            const Picture picture = capture(h);
+            const Ink ink(picture);
+            const int start = ink.last() - beside;                                                     // of the shortcut
+            for (int x = start - 12; x < start - 3; ++x) CHECK_EQ(ink.column(x), false);               // the name ends before it
+            CHECK(ink.column(start - 60));
+        }
+    });
+    for (const POINT where : {POINT{w.left + 100, w.top + 100}, POINT{w.right - 300, w.top + 100}}) {
+        bool both = false;
+        menuWithKeys(pad.hwnd(), where, items, {VK_DOWN, VK_RIGHT}, [&] {
+            const std::vector<HWND> open = popups();
+            if (open.size() != 2) return;
+            both = true;
+            RECT shared;
+            const RECT a = frame(open[0]), b = frame(open[1]);
+            CHECK_EQ(IntersectRect(&shared, &a, &b), FALSE);                                           // beside its parent, not on it
+        });
+        CHECK(both);
+    }
+}
+
 TEST(menus_are_solid_without_glass) {
     struct White : Window {
         void onPaint(Painter& p, Size s) override { p.fill({0, 0, s.w, s.h}, rgb(0xFFFFFF)); }
