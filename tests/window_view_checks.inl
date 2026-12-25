@@ -244,6 +244,34 @@ TEST(a_double_click_on_the_small_picture_stays_in_the_window) {
 }
 
 // The engine reports its new size at once and shows a frame in it a little later. Until then the old one fills the place.
+// The engine's order: while the film plays one more old frame, the new size, and a frame in it when the film's next one is due. Paused:
+// the new size and at once the frame.
+TEST(the_watch_knows_the_first_frame_in_the_new_size) {
+    constexpr UINT kThere = WM_APP + 1;
+    const HWND ear = CreateWindowExW(0, L"STATIC", nullptr, 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    REQUIRE(ear);
+    const auto hears = [ear](double ms) {
+        MSG m;
+        for (const double begin = log::nowMs(); log::nowMs() - begin < ms; Sleep(1))
+            if (PeekMessageW(&m, ear, kThere, kThere, PM_REMOVE)) return true;
+        return false;
+    };
+    for (int round = 0; round < 10; ++round) {
+        for (const bool playing : {false, true}) {
+            scene::Film film(200, 100);
+            film.show(kFilm);
+            PictureWatch watch;
+            watch.begin(film.chain(), {64, 36}, playing, ear, kThere);
+            if (playing) film.show(kFilm);
+            film.resize(64, 36);
+            if (playing) CHECK(!hears(50));
+            film.chain()->Present(0, 0);                    // nothing is drawn: both fall between two looks of the watch
+            CHECK(hears(40));
+        }
+    }
+    DestroyWindow(ear);
+}
+
 TEST(the_view_changes_without_a_black_frame) {
     if (ways.engineWindow) return;                          // a window of the engine cannot do that
     constexpr uint32_t kRight = 0xB07030;
@@ -252,6 +280,8 @@ TEST(the_view_changes_without_a_black_frame) {
         f.right = kRight;
         f.showFrame();
         f.frameMs = late;
+        if (!late) f.app.togglePlay();                      // only then the engine shows the frame at once
+        CHECK_EQ(f.app.player().paused, !late);
         pump(300);
         std::string wrong;
         for (const char change : {'L', 'L', 'F', 'F', 'L', 'L'}) {

@@ -13,7 +13,8 @@ class PictureWatch {
 public:
     ~PictureWatch() { end(); }
     // The message comes once, with number() as its WPARAM. LPARAM is 0 if the engine did not get there. Goes on if it is this size already.
-    void begin(IDXGISwapChain*, SIZE, HWND tell, UINT message);
+    // To be called before the engine is asked for the size.
+    void begin(IDXGISwapChain*, SIZE, bool playing, HWND tell, UINT message);
     void end();                                             // lets go of the chain; no message counts any more
     bool running() const { return chain_ != nullptr; }      // until end()
     IDXGISwapChain* chain() const { return chain_; }

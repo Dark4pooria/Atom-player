@@ -38,29 +38,29 @@ bool has(const Chain& chain, SIZE size) {
     return SUCCEEDED(chain->GetDesc(&desc)) && desc.BufferDesc.Width == static_cast<UINT>(size.cx) && desc.BufferDesc.Height == static_cast<UINT>(size.cy);
 }
 
-// First the buffers get the size, then a frame comes. The engine likes to show one more old frame right before the first, so only what
-// comes after that counts.
-bool frameComes(const Chain& chain, SIZE size, const std::stop_token& stop) {
+// First the buffers get the size, then a frame comes. While the film plays, the engine shows one more old frame right before the first, so
+// only what comes after that counts. Paused there is just the new one, and it may be there before we look: `before` is from before the asking.
+bool frameComes(const Chain& chain, SIZE size, UINT before, bool playing, const std::stop_token& stop) {
     const Step step;
     const ULONGLONG begin = GetTickCount64();
     while (!has(chain, size)) {
         if (stop.stop_requested() || GetTickCount64() - begin > kLongestMs) return false;
         step.wait();
     }
-    const UINT before = frames(chain);
+    if (playing) before = frames(chain);
     for (const ULONGLONG resized = GetTickCount64(); frames(chain) == before && GetTickCount64() - resized < kNextFrameMs && !stop.stop_requested();) step.wait();
     return true;
 }
 
 }  // namespace
 
-void PictureWatch::begin(IDXGISwapChain* chain, SIZE size, HWND tell, UINT message) {
+void PictureWatch::begin(IDXGISwapChain* chain, SIZE size, bool playing, HWND tell, UINT message) {
     if (chain == chain_ && size.cx == size_.cx && size.cy == size_.cy) return;
     end();
     chain_ = chain;
     size_ = size;
-    thread_ = std::jthread([chain = Chain(chain), size, tell, message, number = number_](std::stop_token stop) {
-        const bool there = frameComes(chain, size, stop);
+    thread_ = std::jthread([chain = Chain(chain), size, before = frames(Chain(chain)), playing, tell, message, number = number_](std::stop_token stop) {
+        const bool there = frameComes(chain, size, before, playing, stop);
         if (!stop.stop_requested()) PostMessageW(tell, message, number, there);
     });
 }

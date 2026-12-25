@@ -134,10 +134,12 @@ void MainWindow::Impl::showPicture() {
 }
 
 void MainWindow::Impl::sizePicture() {
-    app.setPictureSize(wantedPicture);
+    const PlayerState& player = app.player();
     const bool scaled = libraryShown || pictureLags;        // never while the user drags the edge of the window
-    if (scaled && app.pictureChain() && !same(shownPicture, wantedPicture)) watch.begin(app.pictureChain(), wantedPicture, window.hwnd(), kFrameShown);
+    if (scaled && app.pictureChain() && !same(shownPicture, wantedPicture))
+        watch.begin(app.pictureChain(), wantedPicture, player.loaded && !player.paused && !player.atEnd, window.hwnd(), kFrameShown);
     else watch.end();
+    app.setPictureSize(wantedPicture);
 }
 
 void MainWindow::Impl::frameShown(bool inNewSize) {

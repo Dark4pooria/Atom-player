@@ -24,6 +24,7 @@
 #include "app/command_line.h"
 #include "app/incoming_files.h"
 #include "app/main_window.h"
+#include "app/picture_watch.h"
 #include "app/window_frame.h"
 #include "check.h"
 #include "core/format.h"
@@ -127,6 +128,7 @@ struct Preview {
     IDXGISwapChain* drawFilm(SIZE size) {
         if (size.cx <= 0 || size.cy <= 0) return nullptr;
         if (!film) film.emplace(size.cx, size.cy);
+        if (frameMs) showFrame();                           // the last one in the old size
         film->resize(size.cx, size.cy);
         frameAt = log::nowMs() + frameMs;
         if (!frameMs) showFrame();
