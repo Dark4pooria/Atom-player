@@ -17,7 +17,7 @@ using namespace ui;
 
 enum Part { Previous, Back, Play, Forward, Next, Stop, Repeat, Ab, Subtitles, Time, Seek, Left, Speaker, Volume, Percent, Effects, View, Full, kParts };
 constexpr std::string_view kNames[kParts] = {"previous", "back", "play", "forward", "next", "stop", "repeat", "ab", "subtitles", "time", "track", "left",
-                                             "speaker", "volume", "percent", "sliders", "view", "full"};
+                                             "speaker", "volume", "percent", "sliders", "switch", "full"};
 
 constexpr float kIcon = 16, kReach = 6;
 constexpr float kFooterSkip = 20, kGlassSkip = 21;                              // the 10 seconds are the largest signs of the bar

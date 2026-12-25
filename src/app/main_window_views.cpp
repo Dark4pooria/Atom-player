@@ -14,7 +14,7 @@ namespace {
 
 using namespace ui;
 
-constexpr float kMenuRowLeft = 11, kMenuRowTop = 6;             // in the playlist view, from the toolbar's lower left corner
+constexpr float kMenuRowLeft = 11, kMenuRowTop = 10;            // in the playlist view, from the toolbar's lower left corner
 
 bool same(SIZE a, SIZE b) { return a.cx == b.cx && a.cy == b.cy; }
 
@@ -205,7 +205,7 @@ void MainWindow::places(const PlaceSink& sink) const {
 
 void MainWindow::Impl::logPlaces() {
     if (!log::enabled() || closing || !window.hwnd()) return;
-    std::string line = std::format("mode={} scale={:.2f}", libraryShown ? "list" : "video", window.scale());
+    std::string line = std::format("view={} scale={:.2f}", libraryShown ? "list" : "video", window.scale());
     window.places([&](std::string_view name, Rect r) {
         const RECT px = toPx(r, window.scale());
         line += std::format(" {}={},{},{},{}", name, px.left, px.top, px.right - px.left, px.bottom - px.top);

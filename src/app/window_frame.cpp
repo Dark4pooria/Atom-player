@@ -78,13 +78,18 @@ RECT WindowFrame::startBounds(const Settings& s) {
 void WindowFrame::attach(HWND hwnd) {
     hwnd_ = hwnd;
     const BOOL dark = TRUE;
-    const DWM_WINDOW_CORNER_PREFERENCE corners = DWMWCP_ROUND;
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof dark);
-    DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof corners);
-    const COLORREF edge = over(ui::theme::window, ui::theme::windowEdge);
-    DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &edge, sizeof edge);
+    showEdge(true);
     SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     moved();
+}
+
+// The rounded corners and the line around the window.
+void WindowFrame::showEdge(bool on) const {
+    const DWM_WINDOW_CORNER_PREFERENCE corners = on ? DWMWCP_ROUND : DWMWCP_DONOTROUND;
+    const COLORREF line = on ? over(ui::theme::window, ui::theme::windowEdge) : DWMWA_COLOR_NONE;
+    DwmSetWindowAttribute(hwnd_, DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof corners);
+    DwmSetWindowAttribute(hwnd_, DWMWA_BORDER_COLOR, &line, sizeof line);
 }
 
 std::optional<LRESULT> WindowFrame::handle(UINT msg, WPARAM w, LPARAM l) {
@@ -145,7 +150,8 @@ void WindowFrame::setFullscreen(bool on) {
     if (on == fullscreen_) return;
     const LONG_PTR style = GetWindowLongPtrW(hwnd_, GWL_STYLE);
     fullscreen_ = on;
-    // Without these styles there is no border, shadow or rounding, and Windows takes the window for what it is: full screen.
+    // Without these styles there is no shadow, and Windows takes the window for what it is: full screen.
+    showEdge(!on);
     SetWindowLongPtrW(hwnd_, GWL_STYLE, on ? style & ~kFrameStyles : style | kFrameStyles);
     if (on) {
         GetWindowRect(hwnd_, &before_);

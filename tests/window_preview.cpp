@@ -204,8 +204,8 @@ void enter(Preview& p, const std::wstring& full) {
         status.newVersion = "2.1.0";
     }
     const bool video = has(L"video") || state == L"full" || state == L"sound" || state == L"panel";
-    p.app.openPaths(kFiles, App::Open::PlayNow);
     p.app.setRepeat(RepeatMode::All);
+    p.app.openPaths(kFiles, App::Open::PlayNow);
     p.app.setVolume(video ? 75 : 60);
     if (has(L"sound")) p.playAt(kSound, 83);
     else if (!video) p.playAt(1, 602);
@@ -226,8 +226,8 @@ void enter(Preview& p, const std::wstring& full) {
         PostMessageW(hwnd, WM_SYSKEYUP, VK_MENU, 0xC0000001);
     } else if (has(L"menu")) {
         const LPARAM at = p.px(video ? ui::Point{260, 160} : p.middle("menu"));
-        PostMessageW(hwnd, video ? WM_RBUTTONUP : WM_LBUTTONDOWN, video ? 0 : MK_LBUTTON, at);
-        if (!video) PostMessageW(hwnd, WM_LBUTTONUP, 0, at);
+        PostMessageW(hwnd, video ? WM_RBUTTONDOWN : WM_LBUTTONDOWN, video ? MK_RBUTTON : MK_LBUTTON, at);
+        PostMessageW(hwnd, video ? WM_RBUTTONUP : WM_LBUTTONUP, 0, at);
     }
 }
 

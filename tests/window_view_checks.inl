@@ -114,7 +114,7 @@ TEST(a_sound_file_keeps_its_bars_in_the_video_view) {
 
 TEST(a_hidden_bar_takes_no_click) {
     Film f;
-    const ui::Point play = f.middle("play"), close = f.middle("close"), list = f.middle("view");
+    const ui::Point play = f.middle("play"), close = f.middle("close"), list = f.middle("switch");
     f.secondsWithBars(4);
     REQUIRE(!f.bars());
     for (const ui::Point p : {play, close, list}) {

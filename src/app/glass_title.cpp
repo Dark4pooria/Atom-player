@@ -131,7 +131,7 @@ void GlassTitle::places(const PlaceSink& say) const {
     say("title", name_);
     if (update_->visible()) say("update", update_->bounds());
     say("menu", menu_->bounds());
-    say("view", playlist_->bounds());
+    say("switch", playlist_->bounds());
     say("minimize", captions_->buttonBounds(CaptionButtons::Button::Minimize));
     say("maximize", captions_->buttonBounds(CaptionButtons::Button::Maximize));
     say("close", captions_->buttonBounds(CaptionButtons::Button::Close));

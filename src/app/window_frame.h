@@ -27,6 +27,7 @@ public:
 
     void systemMenu(POINT screen) const;                                   // Restore, Move, Size, ... in our own look
 private:
+    void showEdge(bool) const;
     void shrinkToClient(RECT& window) const;
     RECT placeAfterFullscreen() const;
     std::optional<LRESULT> hitTest(WPARAM, LPARAM) const;

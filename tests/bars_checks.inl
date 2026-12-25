@@ -90,7 +90,7 @@ TEST(the_right_controls_leave_first) {
                     CHECK(places.contains("time") && places.contains("left") && places.contains("repeat") && places.contains("ab") && places.contains("stop"));
                     CHECK_NEAR(middle(places.at("play")).x, middle(bar).x, 0.5);
                 } else {
-                    checkOrder(places, {"previous", "view", "ab", "sliders", "left", "stop", "time"}, where);
+                    checkOrder(places, {"previous", "switch", "ab", "sliders", "left", "stop", "time"}, where);
                 }
             }
         }
@@ -465,14 +465,14 @@ TEST(bars_say_their_places) {
     checkNothingOverlaps(controls, stage.bar->bounds(), "floating bar");
     checkNothingOverlaps(title, stage.title->bounds(), "glass title");
     const auto across = [&](const char* name) { return middle(title.at(name)).x; };
-    CHECK(across("minimize") - across("view") > across("maximize") - across("minimize"));     // two groups
+    CHECK(across("minimize") - across("switch") > across("maximize") - across("minimize"));     // two groups
     const Shot shot = capture(stage.hwnd());
     const auto is = [&](Rect r, Color color) { return nearest(shot, r, color, 1) < 12; };
     CHECK(is(controls.at("play"), theme::accent));
     CHECK(is(controls.at("track"), theme::accentBar));
     CHECK(is(controls.at("volume"), theme::volumeFillOnGlass));
     for (const char* name : {"back", "forward", "previous", "next", "stop", "subtitles", "speaker", "full", "time"}) CHECK(is(controls.at(name), theme::text));
-    for (const char* name : {"menu", "view", "minimize", "maximize", "close", "title"}) CHECK(is(title.at(name), theme::text));
+    for (const char* name : {"menu", "switch", "minimize", "maximize", "close", "title"}) CHECK(is(title.at(name), theme::text));
 
     CHECK(placesOf(*stage.sign).contains("sign"));                      // of the section
     stage.title->hide(0);
@@ -487,10 +487,10 @@ TEST(the_title_moves_the_window_where_it_is_empty) {
     const Places places = placesOf(*stage.title);
     CHECK(stage.title->isDragArea(middle(places.at("title"))));
     CHECK(stage.title->isDragArea({glass.x + 2, glass.y + 2}));
-    for (const char* name : {"menu", "view", "minimize", "maximize", "close"}) CHECK(!stage.title->isDragArea(middle(places.at(name))));
+    for (const char* name : {"menu", "switch", "minimize", "maximize", "close"}) CHECK(!stage.title->isDragArea(middle(places.at(name))));
     stage.click(middle(places.at("menu")));
     CHECK_EQ(stage.popped.size(), 7u);
-    stage.click(middle(places.at("view")));
+    stage.click(middle(places.at("switch")));
     CHECK_EQ(stage.lists, 1);
 
     const Point corner{stage.size().w - 1, 0};                          // of the screen, when the window fills it
@@ -557,7 +557,7 @@ TEST(every_icon_says_its_key) {
 
     const auto ofTitle = [](const Stage& stage, const char* name) { return stage.title->tooltipAt(middle(placesOf(*stage.title).at(name))); };
     CHECK_EQ(ofTitle(film, "menu"), std::wstring(L"Menu (Alt)"));
-    CHECK_EQ(ofTitle(film, "view"), std::wstring(L"Playlist (L)"));
+    CHECK_EQ(ofTitle(film, "switch"), std::wstring(L"Playlist (L)"));
     Stage narrow({480, 320});                                           // the blue point says what it stands for
     narrow.title->setUpdate(L"Update ready", L"Restart into Atom Player 2.0.1");
     CHECK_EQ(ofTitle(narrow, "menu"), std::wstring(L"Menu (Alt). Update ready: see Help"));
