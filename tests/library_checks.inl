@@ -363,7 +363,7 @@ TEST(the_parts_of_the_view_never_touch) {
             if (!update || w == 480) CHECK(!lib.find("update"));                 // a point on the menu button instead
             else if (w >= 760) CHECK(lib.find("update"));
             const ui::Rect footer = lib.library->footerSlot(), list = lib.place("list");
-            CHECK(footer.x >= list.x && footer.y == list.bottom() && footer.h == ui::theme::footer && footer.right() < w && footer.bottom() < h - 6);
+            CHECK(footer.x >= list.x && footer.y == list.bottom() + 2 && footer.h == ui::theme::footer && footer.right() < w && footer.bottom() < h - 6);
         }
 }
 

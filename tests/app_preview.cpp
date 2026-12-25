@@ -158,6 +158,8 @@ public:
 
     LPARAM px(ui::Point p) const { return MAKELPARAM(std::lround(p.x * scale()), std::lround(p.y * scale())); }
     void mouse(UINT msg, ui::Point p, WPARAM keys = 0) { SendMessageW(hwnd(), msg, keys, px(p)); }
+    void hover(ui::Point p) { mouse(WM_MOUSEMOVE, p), pointer_ = p; }
+    void hoverAgain() { if (pointer_) mouse(WM_MOUSEMOVE, *pointer_), paintNow(); }   // for a picture: Windows takes a pointer back that is not there
     void click(ui::Point p) {
         mouse(WM_MOUSEMOVE, p);
         mouse(WM_LBUTTONDOWN, p, MK_LBUTTON);
@@ -217,6 +219,7 @@ private:
         setPicture(slot.w > 0 ? film_->chain() : nullptr, {at(slot.x), at(slot.y), at(slot.right()), at(slot.bottom())}, true);
     }
     int listener_ = 0;
+    std::optional<ui::Point> pointer_;
     std::optional<scene::Film> film_;
 };
 
@@ -256,9 +259,11 @@ HWND enter(Preview& p, const std::wstring& state) {
     p.app.playIndex(1);
     if (const HWND panel = enterPanel(p, state)) return panel;
     if (is(L"list")) {
+        p.library->onKey(VK_HOME, false, false);
+        test::pump(400);
         p.click(p.row(3));
         p.library->onKey(VK_DOWN, false, true);
-        p.mouse(WM_MOUSEMOVE, p.row(7));
+        p.hover(p.row(7));
     } else if (is(L"folder") || state == L"drop-folder") {
         const auto enterRow = [&](int row) { p.doubleClick(p.row(row)), test::pump(100); };
         p.click(p.middle("nav1"));                                               // Videos
@@ -266,7 +271,7 @@ HWND enter(Preview& p, const std::wstring& state) {
         if (state == L"folder-inside" || state == L"folder-deep") enterRow(0);
         if (state == L"folder-deep") enterRow(0);
         if (state == L"folder-empty") enterRow(1);
-        if (p.find("row0")) p.mouse(WM_MOUSEMOVE, p.row(state == L"folder" ? 3 : 1));
+        if (p.find("row0")) p.hover(state == L"folder" ? p.row(3) : p.middle("pathback"));
         if (state == L"drop-folder") p.library->dragOver(ui::Point{500, 300});
     } else if (is(L"search")) {
         p.library->focusSearch();
@@ -314,6 +319,7 @@ int wmain(int argc, wchar_t** argv) {
         preview.showFilm();
         if (!shot.empty()) {
             test::pump(400);
+            preview.hoverAgain();
             result = !test::savePicture(picture, shot);
         } else {
             MSG msg;

@@ -109,7 +109,7 @@ void LibrarySidebar::paintEntry(Painter& p, int i) const {
     float right = r.right() - kPadding;
     if (i == static_cast<int>(Section::Playlist)) {
         const std::wstring count = std::to_wstring(count_);
-        const float w = std::ceil(measureText(count, TextStyle::Heading)) + 2 * kPillPadding;
+        const float w = measureText(count, TextStyle::Heading) + 2 * kPillPadding;
         const Rect pill{right - w, r.y + (r.h - kPillHeight) / 2, w, kPillHeight};
         p.fillRounded(pill, pill.h / 2, blue ? theme::countPill : theme::countPillQuiet);
         p.text(count, pill, TextStyle::Heading, blue ? theme::countPillText : theme::sidebarText, Align::Center);

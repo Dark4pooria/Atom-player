@@ -15,12 +15,14 @@ namespace {
 
 using namespace ui;
 
-constexpr float kPadding = 13, kGap = 10, kTile = 26, kTileRadius = 8, kIcon = 16, kPlayIcon = 14, kTime = 44, kSize = 60, kChevron = 12;
+constexpr float kPadding = 13, kGap = 10, kTile = 26, kTileRadius = 8, kIcon = 16, kPlayIcon = 14, kTime = 44, kLongTime = 52, kSize = 60, kChevron = 12, kChevronAir = 3;
 // The running file: position, length and a bar, on sheets from 420 on.
 constexpr float kProgress = 120, kProgressFrom = 420 - 2 - 2 * theme::rowInset, kWordsTop = 7, kWords = 15, kBarTop = 25, kBar = 4;
 
 Rect tileOf(Rect body) { return {body.x + kPadding, body.y + (body.h - kTile) / 2, kTile, kTile}; }
 Rect rightOf(Rect body, float width) { return {body.right() - kPadding - width, body.y, width, body.h}; }
+Rect timeOf(Rect body, double length) { return rightOf(body, length < 36'000 ? kTime : kLongTime); }           // ten hours need a figure more
+Rect chevronOf(Rect body) { return rightOf({body.x, body.y, body.w + kChevronAir, body.h}, kChevron); }       // its tip below the figures
 Rect between(Rect tile, Rect detail) { return {tile.right() + kGap, detail.y, std::max(0.0f, detail.x - kGap - tile.right() - kGap), detail.h}; }
 
 void paintTile(Painter& p, Rect tile, Icon icon, Color ground, Color ink, float size = kIcon) {
@@ -132,7 +134,7 @@ Rect PlaylistRows::progressBounds(Rect body) {
 
 Rect PlaylistRows::nameBounds(size_t row, Rect body) const {
     const Rect progress = current(row) ? progressBounds(body) : Rect{};
-    return between(tileOf(body), progress.w > 0 ? Rect{progress.x, body.y, progress.w, body.h} : rightOf(body, kTime));
+    return between(tileOf(body), progress.w > 0 ? Rect{progress.x, body.y, progress.w, body.h} : timeOf(body, playlist_.at(source(row)).duration));
 }
 
 void PlaylistRows::paintRow(Painter& p, size_t row, Rect r, bool selected, bool) {
@@ -146,7 +148,7 @@ void PlaylistRows::paintRow(Painter& p, size_t row, Rect r, bool selected, bool)
 
     const Rect progress = plays ? progressBounds(r) : Rect{};
     if (progress.w <= 0) {
-        if (item.duration >= 0) p.text(formatTime(item.duration), rightOf(r, kTime), TextStyle::TimeSmall, selected || plays ? theme::textSecondary : theme::textQuiet, Align::Right);
+        if (item.duration >= 0) p.text(formatTime(item.duration), timeOf(r, item.duration), TextStyle::TimeSmall, selected || plays ? theme::textSecondary : theme::textQuiet, Align::Right);
         return;
     }
     const Rect words{progress.x, progress.y, progress.w, kWords}, bar{progress.x, r.y + kBarTop, progress.w, kBar};
@@ -169,7 +171,7 @@ std::wstring FolderRows::summary() const {
 
 Rect FolderRows::nameBounds(size_t row, Rect body) const {
     const bool folder = listing.entries[source(row)].kind == FolderEntry::Kind::Folder;
-    return between(tileOf(body), rightOf(body, folder ? kChevron : kSize));
+    return between(tileOf(body), folder ? chevronOf(body) : rightOf(body, kSize));
 }
 
 void FolderRows::paintRow(Painter& p, size_t row, Rect r, bool selected, bool) {
@@ -180,7 +182,7 @@ void FolderRows::paintRow(Painter& p, size_t row, Rect r, bool selected, bool) {
     if (folder) paintTile(p, tile, Icon::Folder, theme::tileFolder, theme::textSecondary);
     else paintKind(p, tile, entry.kind == FolderEntry::Kind::Sound);
     p.text(displayName(entry.name), nameBounds(row, r), TextStyle::Medium, theme::text);
-    if (folder) p.icon(Icon::ChevronRight, rightOf(r, kChevron).centered(kChevron, kChevron), quiet);
+    if (folder) p.icon(Icon::ChevronRight, chevronOf(r).centered(kChevron, kChevron), quiet);
     else p.text(sizeText(entry.size), rightOf(r, kSize), TextStyle::TimeSmall, quiet, Align::Right);
 }
 

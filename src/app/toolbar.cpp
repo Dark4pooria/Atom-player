@@ -79,7 +79,7 @@ void Toolbar::layout() {
 void Toolbar::paintOver(Painter& p) {
     if (!updateOnMenu_) return;
     const Rect menu = menu_->bounds();
-    const Point at{menu.right() - 6, menu.y + 6};
+    const Point at{menu.right() - 7, menu.y + 8};
     p.circle(at, 5.5f, theme::sheetTop);
     p.circle(at, 4, theme::accentBar);
 }

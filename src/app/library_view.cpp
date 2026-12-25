@@ -17,7 +17,7 @@ namespace {
 
 using namespace ui;
 
-constexpr float kEdge = 1, kScrollEdge = 26, kRepeatTop = 15, kRepeatRight = 15, kRepeatWord = 52, kRepeatGap = 8;
+constexpr float kEdge = 1, kListBelow = 3, kScrollEdge = 26, kRepeatTop = 15, kRepeatRight = 15, kRepeatWord = 52, kRepeatGap = 8;
 constexpr int kSlowReadMs = 300;
 
 std::wstring join(const std::wstring& folder, const std::wstring& name) { return folder.ends_with(L'\\') ? folder + name : folder + L'\\' + name; }
@@ -449,7 +449,7 @@ void LibraryView::layout() {
     d.repeatWord->setBounds({left - kRepeatGap - kRepeatWord, title.y + kRepeatTop, kRepeatWord, Segments::kHeight});
     d.path->setBounds({title.x + kEdge, title.y + kEdge, d.repeatWord->bounds().x - title.x - kEdge, title.h - kEdge});
 
-    const Rect list = d.placed(l.list), within{list.x + kEdge, list.y, list.w - 2 * kEdge, std::max(0.0f, list.h - kEdge)};
+    const Rect list = d.placed(l.list), within{list.x + kEdge, list.y, list.w - 2 * kEdge, std::max(0.0f, list.h - kListBelow)};     // a lit row stays off the line
     for (Widget* w : std::initializer_list<Widget*>{d.dropArea, d.notice, d.list}) w->setBounds(within);
 }
 
@@ -475,7 +475,9 @@ void LibraryView::paint(Painter& p) {
 
 void LibraryView::paintOver(Painter& p) {
     const Impl& d = *impl_;
-    if (d.framed) p.strokeRounded(d.list->bounds().inset(3, 3), theme::rowRadius, theme::drop, 2);
+    if (!d.framed) return;
+    const Rect list = d.list->bounds();                                   // 2 away from the rows, on all sides
+    p.strokeRounded({list.x + 2, list.y - 4, list.w - 4, list.h + 4}, theme::rowRadius + 4, theme::drop, 2);
 }
 
 void LibraryView::onTimer() {
