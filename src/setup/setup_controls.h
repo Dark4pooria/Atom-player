@@ -6,27 +6,18 @@
 
 namespace atom::setup {
 
-// Leaves out the middle of a path that is too long: C:\...\Programs\Atom Player.
+// Leaves out the middle of a path that is too long: C:\...\Programs\Atom Player. If that is not enough, also the end of a long last name.
 std::wstring shortPath(const std::wstring& path, float width);
 
-// Close and minimise at the left of the title bar. The third button is grey: this window has one size.
-class TitleButtons : public ui::Widget {
-public:
-    static constexpr float kWidth = 66;
-    std::function<void()> onClose, onMinimize;
-    void setActive(bool);                                  // grey while another window is in front
-    void paint(ui::Painter&) override;
-    bool onMouseDown(const ui::MouseEvent&) override;
-    void onMouseMove(const ui::MouseEvent&) override;
-    void onMouseUp(const ui::MouseEvent&) override;
-    void onMouseEnter() override { invalidate(); }
-    void onMouseLeave() override;
-    void onCaptureLost() override;
-private:
-    int buttonAt(ui::Point) const;                         // -1 = none
-    bool active_ = true;
-    int hot_ = -1, down_ = -1;
-};
+// So high does a text get that is wrapped at this width. Rather a line too many than one too few.
+float wrappedHeight(std::wstring_view text, float width);
+
+// A text on show and the room it has. What is painted comes from here, so a test can measure whether it fits.
+struct Words { std::wstring text; ui::TextStyle style; ui::Rect box; bool wrap = false; };
+
+// The box, 22 beside it, and the text.
+float checkboxWidth(const ui::Checkbox&);
+Words checkboxWords(const ui::Checkbox&);
 
 // The program icon with a soft shadow, sharp at every scale.
 class AppIcon : public ui::Widget {
@@ -59,8 +50,8 @@ public:
     void setPath(std::wstring);
     void paint(ui::Painter&) override;
     std::wstring tooltipAt(ui::Point) const override;
+    Words words() const;
 private:
-    std::wstring shown() const;
     std::wstring path_;
 };
 
@@ -70,6 +61,7 @@ public:
     void set(std::wstring text, bool problem);
     void paint(ui::Painter&) override;
     bool hitTest(ui::Point) const override { return false; }
+    Words words() const;
 private:
     std::wstring text_;
     bool problem_ = false;
@@ -78,6 +70,7 @@ private:
 // Drawn around the control that has the keyboard.
 class FocusRing : public ui::Widget {
 public:
+    static constexpr float kReach = 4;                     // 2 wide, 2 away from the control
     void paint(ui::Painter&) override;
     bool hitTest(ui::Point) const override { return false; }
 };

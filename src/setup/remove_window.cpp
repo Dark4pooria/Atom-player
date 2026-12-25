@@ -11,8 +11,19 @@ void RemoveWindow::addOptions() {
 }
 
 void RemoveWindow::placeOptions(Rect area) {
-    const float w = std::ceil(measureText(settings_->text, TextStyle::Body)) + 24;
-    settings_->setBounds({std::round(area.x + (area.w - w) / 2), area.y, w, 22});
+    const float w = checkboxWidth(*settings_);
+    settings_->setBounds({std::round(area.x + (area.w - w) / 2), area.y, w, area.h});
+}
+
+void RemoveWindow::places(const PlaceSink& tell) const {
+    SetupWindow::places(tell);
+    if (settings_->visible()) tell("settings", settings_->bounds());
+}
+
+std::vector<Words> RemoveWindow::texts() const {
+    std::vector<Words> all = SetupWindow::texts();
+    if (settings_->visible()) all.push_back(checkboxWords(*settings_));
+    return all;
 }
 
 void RemoveWindow::showOptions(bool visible) { settings_->setVisible(visible); }

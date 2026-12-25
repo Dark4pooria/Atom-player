@@ -9,15 +9,18 @@ namespace atom::setup {
 class InstallWindow : public SetupWindow {
 public:
     InstallWindow(const CommandLine&, std::span<const uint8_t> payload);
-private:
+    void places(const PlaceSink&) const override;          // also folder change note desktop startmenu openwith
+    std::vector<Words> texts() const override;
+protected:
     void addOptions() override;
+    float optionsHeight() const override;
     void placeOptions(ui::Rect) override;
     void showOptions(bool) override;
     void begin() override;
     void onSucceeded(const std::wstring& remark) override;
     void onFailed(const std::wstring& reason) override;
     void onCancelled() override;
-
+private:
     void ask(std::wstring headline, std::wstring message, std::wstring button, Action secondary = {});
     void askFirst();
     void startInstalling(bool update);

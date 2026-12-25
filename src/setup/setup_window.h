@@ -1,5 +1,7 @@
-// The window that installing and removing share: icon, two texts, options or progress, two buttons, full keyboard use.
+// The window that installing and removing share: a strip to drag it by, a card with icon, two texts, options or progress, two buttons
+// below it, full keyboard use.
 #pragma once
+#include "app/places.h"
 #include "setup/setup_controls.h"
 #include "setup/worker.h"
 
@@ -9,6 +11,10 @@ class SetupWindow : public ui::Window {
 public:
     bool open(int show);                                   // SW_..., in the middle of the screen with the pointer
     void run();                                            // until the window is closed
+    // For tests: where everything on show is, and what is written there. Names: minimize close card icon headline message progress
+    // status primary secondary, and those of the options.
+    virtual void places(const PlaceSink&) const;
+    virtual std::vector<Words> texts() const;
 protected:
     enum class Page { Options, Progress, Result };
     struct Action { std::wstring text; std::function<void()> press; };       // no text: no button
@@ -17,7 +23,8 @@ protected:
 
     // For the two kinds of setup
     virtual void addOptions() = 0;                         // once; adds widgets with addStop() where the keyboard can go
-    virtual void placeOptions(ui::Rect) = 0;
+    virtual float optionsHeight() const = 0;
+    virtual void placeOptions(ui::Rect) = 0;               // at the lower end of the card
     virtual void showOptions(bool) = 0;
     virtual void begin() = 0;                              // shows the first page, or starts working at once
     virtual void onSucceeded(const std::wstring& remark) = 0;
@@ -52,7 +59,8 @@ private:
     Page page_ = Page::Options;
     bool active_ = true, working_ = false, closing_ = false;
     bool keyboard_ = false;                                // Tab was used after the last click
-    TitleButtons* titleButtons_ = nullptr;
+    ui::Rect card_;
+    ui::CaptionButtons* captions_ = nullptr;
     AppIcon* icon_ = nullptr;
     ui::Label *headline_ = nullptr, *message_ = nullptr, *status_ = nullptr;
     SmoothProgress* progress_ = nullptr;
