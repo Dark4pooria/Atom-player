@@ -36,7 +36,7 @@ Glyph describe(Icon icon) {
     switch (icon) {
     case Icon::Previous: return {.lines = kNext, .mirrored = true};
     case Icon::Next: return {.lines = kNext};
-    case Icon::Play: return {.lines = "P 1.6 6.9 3.6 20.4 12 6.9 20.4"};
+    case Icon::Play: return {.lines = "P 1.25 6.75 3.4 20.8 12 6.75 20.6"};
     case Icon::Pause: return {.lines = "P 1 6.75 5.25 9.75 5.25 9.75 18.75 6.75 18.75 P 1 14.25 5.25 17.25 5.25 17.25 18.75 14.25 18.75"};
     case Icon::Stop: return {.lines = "P 1.75 5.25 5.25 18.75 5.25 18.75 18.75 5.25 18.75"};
     case Icon::List: return {.lines = "M 8.25 6 H 20.25 M 8.25 12 H 20.25 M 8.25 18 H 20.25", .fill = "M 4.5 6 o 1.15 M 4.5 12 o 1.15 M 4.5 18 o 1.15"};
