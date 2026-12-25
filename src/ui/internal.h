@@ -4,6 +4,7 @@
 #include <dcomp.h>
 #include <dxgi1_3.h>
 #include <wrl/client.h>
+#include "ui/glass.h"
 #include "ui/menu.h"
 
 namespace ui {
@@ -13,6 +14,7 @@ using Microsoft::WRL::ComPtr;
 // Everything that dies with the graphics device. `generation` changes when it is rebuilt.
 struct Devices {
     struct Gradient { Color top, bottom; ComPtr<ID2D1LinearGradientBrush> brush; };
+    struct Pixel { Color color; ComPtr<IDXGISwapChain1> chain; };
     ComPtr<ID3D11Device> d3d;
     ComPtr<IDXGIDevice3> dxgi;
     ComPtr<IDXGIFactory2> factory;
@@ -20,6 +22,7 @@ struct Devices {
     ComPtr<ID2D1DeviceContext> context;
     ComPtr<ID2D1SolidColorBrush> brush;
     std::vector<Gradient> gradients;
+    std::vector<Pixel> pixels;
     unsigned generation = 0;
 };
 Devices* devices();                               // created on first use; nullptr when neither WARP nor the graphics card works
@@ -28,7 +31,27 @@ void releaseUnusedMemory(bool anythingVisible);
 
 ID2D1Factory1* direct2d();
 IDWriteFactory* directWrite();
-IDCompositionDesktopDevice* composition();
+IDCompositionDesktopDevice* composition();        // one for all windows, so one Commit reaches them all
+IDXGISwapChain1* onePixel(Color);                 // to be stretched: a plane of one colour, lives as long as the devices
+ComPtr<IDCompositionGaussianBlurEffect> gaussianBlur();   // null where Windows cannot do it
+
+// Changes of a composition tree wait until somebody commits them. While they are held, only the last release does.
+void compositionChanged();
+void commitComposition();
+void holdCommits();
+void releaseCommits();
+struct HoldCommits { HoldCommits() { holdCommits(); } ~HoldCommits() { releaseCommits(); } HoldCommits(const HoldCommits&) = delete; HoldCommits& operator=(const HoldCommits&) = delete; };
+unsigned compositionCommits();                    // so many there were
+
+// Glass. The box that a layer or a popup lies on: shadow around it, tint (or the solid colour where nothing is blurred), edge.
+void paintGlass(Painter&, Rect box, float shadow, bool blurred);
+RECT glassBox(Rect box, float scale);             // px, as the painted box is snapped
+bool glassBlurs();                                // what the conditions and forceGlass() say
+void noteGlassMessage(UINT msg, WPARAM, LPARAM);  // reads the conditions again where the message calls for it
+void watchEnergySaver(HWND);                      // Windows tells this window from now on
+void unwatchEnergySaver(HWND);
+void refreshGlass();                              // every window follows glassBlurs()
+void pretendGlass(std::optional<GlassConditions>);   // tests only: conditions that this PC does not have
 
 struct Font { ComPtr<IDWriteTextFormat> line, wrapped; float capHeight = 0; };
 const Font& font(TextStyle);
@@ -56,6 +79,7 @@ public:
     void popClip() override;
     ID2D1DeviceContext* raw() override { return context_; }
     float scale() const override { return scale_; }
+    Rect area() const { return area_; }
 private:
     bool hidden(Rect r) const { return r.x > area_.right() || r.right() < area_.x || r.y > area_.bottom() || r.bottom() < area_.y; }
     ID2D1Brush* solid(Color);

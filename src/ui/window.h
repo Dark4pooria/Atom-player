@@ -8,8 +8,11 @@
 #include <vector>
 #include "ui/gfx.h"
 
+struct IDXGISwapChain;
+
 namespace ui {
 
+class Layer;
 class Window;
 
 struct MouseEvent {
@@ -46,7 +49,9 @@ public:
     void removeAllChildren();
 
     Window* window() const;
-    void invalidate();
+    void invalidate() { invalidate(bounds_); }
+    void invalidate(Rect);                       // window DIPs: a part of the widget, or more than it when it has a shadow
+    virtual Layer* asLayer() { return nullptr; }
 
     virtual void layout() {}
     virtual void paint(Painter&) {}              // own content; children are painted after it
@@ -87,6 +92,10 @@ public:
         HWND owner = nullptr;
         RECT bounds{};                           // physical px
         bool transparent = false;                // per-pixel alpha (HUD, panels, menus)
+        bool overChildren = false;               // our pixels lie above child windows. Holes in them also need `transparent`
+        // A popup whose box, this far inside, lies on glass: the blurred pixels of the window that owns it in the end. The window
+        // paints shadow, glass and edge of the box itself, before onPaint(). Always transparent.
+        float glassMargin = 0;
         bool activates = true;                   // false: WS_EX_NOACTIVATE behaviour
         HICON icon = nullptr;
     };
@@ -102,6 +111,21 @@ public:
     void invalidate();                           // coalesced into one paint
     void paintNow();                             // for live resizing and the first frame before ShowWindow
     void fadeTo(float opacity, int ms);          // compositor animation, no repaint
+
+    // What lies below the layers (see stage.h). Each call reaches the screen at once, also in the glass of every popup.
+    void showBase(bool);                         // false: the window's own pixels go and give their buffers back, only the layers stay
+    void setPicture(IDXGISwapChain*, RECT px, bool scaled = false);   // null: none. scaled: until the engine has the new size
+    void setGround(bool);                        // black below everything. false while a child window shows the picture: then glass is solid
+    // Changes that reach the screen as one: when the last one ends, the window is painted and everything is committed.
+    class Batch {
+    public:
+        explicit Batch(Window&);
+        ~Batch();
+        Batch(const Batch&) = delete;
+        Batch& operator=(const Batch&) = delete;
+    private:
+        Window& window_;
+    };
     void releaseCapture();
     RECT toScreen(Rect) const;                   // DIPs -> screen px
 
@@ -118,6 +142,8 @@ private:
     HWND hwnd_ = nullptr;
     Widget root_;
     friend class Widget;
+    friend class Layer;
+    friend void refreshGlass();
 };
 
 }  // namespace ui

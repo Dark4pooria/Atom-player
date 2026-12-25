@@ -9,10 +9,12 @@ Window* Widget::window() const {
     return w->window_;
 }
 
-void Widget::invalidate() {
-    for (const Widget* w = this; w; w = w->parent_) {
-        if (!w->visible_) return;
-        if (w->window_) w->window_->impl_->invalidate(bounds_);
+void Widget::invalidate(Rect area) {
+    Layer* layer = nullptr;                       // whose pixels these are
+    for (Widget* w = this; w; w = w->parent_) {
+        if (!layer) layer = w->asLayer();
+        if (!w->visible_ && w != layer) return;   // a hidden layer remembers
+        if (w->window_) w->window_->impl_->invalidate(area, layer);
     }
 }
 
@@ -28,10 +30,15 @@ void Widget::setBounds(Rect r) {
 }
 
 void Widget::setVisible(bool visible) {
+    if (Layer* layer = asLayer()) return visible ? layer->show() : layer->hide(0);
     if (visible == visible_) return;
     invalidate();                                 // one of the two calls sees the widget visible
     visible_ = visible;
     invalidate();
+    Window* w = window();
+    if (!w) return;
+    if (visible) w->impl_->layersStale = true;
+    else if (w->impl_->releaseLayers(*this)) w->impl_->sync();
 }
 
 void Widget::setEnabled(bool enabled) {
@@ -44,7 +51,7 @@ void Widget::adopt(std::unique_ptr<Widget> child) {
     child->parent_ = this;
     children_.push_back(std::move(child));
     if (Window* w = window()) {
-        w->impl_->layoutPending = true;
+        w->impl_->layersStale = w->impl_->layoutPending = true;
         w->impl_->invalidateAll();
     }
 }
@@ -52,12 +59,14 @@ void Widget::adopt(std::unique_ptr<Widget> child) {
 void Widget::removeAllChildren() {
     Window* w = window();
     if (w) w->impl_->forget(*this);
+    const bool layers = w && w->impl_->releaseLayers(*this);
     for (auto& child : children_) {
         child->parent_ = nullptr;
         if (w) w->impl_->graveyard.push_back(std::move(child));
     }
     children_.clear();
     invalidate();
+    if (layers) w->impl_->sync();
 }
 
 void Widget::startTimer(int ms) {

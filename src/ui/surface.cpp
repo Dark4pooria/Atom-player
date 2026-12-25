@@ -3,19 +3,6 @@
 
 namespace ui {
 
-bool Surface::ensureTarget() {
-    if (target_) return true;
-    IDCompositionDesktopDevice* device = composition();
-    ComPtr<IDCompositionTarget> target;
-    // topmost = FALSE: child windows (the video) stay above our pixels.
-    if (!device || FAILED(device->CreateTargetForHwnd(hwnd_, FALSE, &target)) || FAILED(device->CreateVisual(&visual_)) ||
-        FAILED(target->SetRoot(visual_.Get())))
-        return false;
-    target_ = std::move(target);
-    shown_ = false;
-    return true;
-}
-
 HRESULT Surface::createChain(SIZE size) {
     DXGI_SWAP_CHAIN_DESC1 desc{};
     desc.Width = size.cx;
@@ -28,21 +15,20 @@ HRESULT Surface::createChain(SIZE size) {
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;        // keeps the buffers, so small changes repaint little
     desc.AlphaMode = transparent_ ? DXGI_ALPHA_MODE_PREMULTIPLIED : DXGI_ALPHA_MODE_IGNORE;
     const Devices* d = devices();
-    shown_ = false;
     return d->factory->CreateSwapChainForComposition(d->d3d.Get(), &desc, nullptr, &chain_);
 }
 
-HRESULT Surface::prepare(SIZE client, bool roomy) {
+HRESULT Surface::prepare(SIZE wanted, bool roomy) {
     const Devices* d = devices();
-    if (!d || !ensureTarget()) return E_FAIL;
+    if (!d) return E_FAIL;
     if (generation_ != d->generation) {
         releaseBuffers();
         generation_ = d->generation;
     }
-    if (chain_ && (exactFor(client) || (roomy && size_.cx >= client.cx && size_.cy >= client.cy))) return S_OK;
+    if (chain_ && ((size_.cx == wanted.cx && size_.cy == wanted.cy) || (roomy && size_.cx >= wanted.cx && size_.cy >= wanted.cy))) return S_OK;
 
     const auto roundUp = [](LONG v) { return (v + 255) / 256 * 256; };
-    const SIZE size = roomy ? SIZE{std::max(size_.cx, roundUp(client.cx)), std::max(size_.cy, roundUp(client.cy))} : client;
+    const SIZE size = roomy ? SIZE{std::max(size_.cx, roundUp(wanted.cx)), std::max(size_.cy, roundUp(wanted.cy))} : wanted;
     bitmap_.Reset();
     if (chain_ && FAILED(chain_->ResizeBuffers(0, size.cx, size.cy, DXGI_FORMAT_UNKNOWN, 0))) chain_.Reset();
     HRESULT hr = chain_ ? S_OK : createChain(size);
@@ -59,10 +45,11 @@ HRESULT Surface::prepare(SIZE client, bool roomy) {
     return S_OK;
 }
 
-HRESULT Surface::draw(SIZE client, bool roomy, float scale, RECT dirty, UINT vsyncs, const std::function<void(Painter&, Rect)>& paint) {
-    HRESULT hr = prepare(client, roomy);
+HRESULT Surface::draw(RECT place, bool roomy, float scale, RECT dirty, UINT vsyncs, const std::function<void(Painter&, Rect)>& paint) {
+    HRESULT hr = prepare({place.right - place.left, place.bottom - place.top}, roomy);
     if (FAILED(hr)) return hr;
     const RECT whole{0, 0, size_.cx, size_.cy};
+    OffsetRect(&dirty, -place.left, -place.top);
     if (fresh_) dirty = previous_ = whole;
     RECT area;
     UnionRect(&area, &dirty, &previous_);
@@ -71,9 +58,11 @@ HRESULT Surface::draw(SIZE client, bool roomy, float scale, RECT dirty, UINT vsy
 
     Devices& d = *devices();
     ID2D1DeviceContext* context = d.context.Get();
-    const Rect clip{area.left / scale, area.top / scale, (area.right - area.left) / scale, (area.bottom - area.top) / scale};
+    const float left = place.left / scale, top = place.top / scale;
+    const Rect clip{left + area.left / scale, top + area.top / scale, (area.right - area.left) / scale, (area.bottom - area.top) / scale};
     context->SetTarget(bitmap_.Get());
     context->SetDpi(96 * scale, 96 * scale);
+    context->SetTransform(D2D1::Matrix3x2F::Translation(-left, -top));        // whole pixels, so everything stays sharp
     context->BeginDraw();
     context->PushAxisAlignedClip({clip.x, clip.y, clip.right(), clip.bottom()}, D2D1_ANTIALIAS_MODE_ALIASED);
     context->Clear(D2D1::ColorF(0, transparent_ ? 0.0f : 1.0f));
@@ -81,6 +70,7 @@ HRESULT Surface::draw(SIZE client, bool roomy, float scale, RECT dirty, UINT vsy
     paint(canvas, clip);
     context->PopAxisAlignedClip();
     hr = context->EndDraw();
+    context->SetTransform(D2D1::Matrix3x2F::Identity());
     context->SetTarget(nullptr);
     if (FAILED(hr)) return hr;
 
@@ -93,63 +83,14 @@ HRESULT Surface::draw(SIZE client, bool roomy, float scale, RECT dirty, UINT vsy
     if (FAILED(hr)) return hr;
     previous_ = dirty;
     fresh_ = false;
-    if (!shown_) {
-        visual_->SetContent(chain_.Get());
-        composition()->Commit();
-        shown_ = true;
-    }
     return S_OK;
 }
 
-float Surface::opacityNow() const {
-    const ULONGLONG passed = GetTickCount64() - fade_.start;
-    if (fade_.ms <= 0 || passed >= static_cast<ULONGLONG>(fade_.ms)) return fade_.to;
-    const float t = static_cast<float>(passed) / fade_.ms;
-    return fade_.from + (fade_.to - fade_.from) * t * (2 - t);
-}
-
-void Surface::fade(float opacity, int ms) {
-    const float from = opacityNow();
-    if (!ensureTarget()) return;
-    IDCompositionDesktopDevice* device = composition();
-    fade_ = {from, opacity, GetTickCount64(), from == opacity ? 0 : ms};
-    ComPtr<IDCompositionEffectGroup> effect;
-    if (FAILED(device->CreateEffectGroup(&effect))) return;
-    ComPtr<IDCompositionAnimation> animation;
-    if (fade_.ms > 0 && SUCCEEDED(device->CreateAnimation(&animation))) {
-        const double seconds = ms / 1000.0;
-        const float change = opacity - from;                   // ease out: from + change * (2t - t^2)
-        animation->AddCubic(0, from, static_cast<float>(2 * change / seconds), static_cast<float>(-change / (seconds * seconds)), 0);
-        animation->End(seconds, opacity);
-        effect->SetOpacity(animation.Get());
-    } else {
-        effect->SetOpacity(opacity);
-    }
-    visual_->SetEffect(fade_.ms <= 0 && opacity >= 1 ? nullptr : effect.Get());
-    device->Commit();
-}
-
 void Surface::releaseBuffers() {
-    if (!chain_) return;
     bitmap_.Reset();
-    if (visual_) {
-        visual_->SetContent(nullptr);
-        composition()->Commit();
-    }
     chain_.Reset();
     size_ = {};
     fresh_ = true;
-    shown_ = false;
-}
-
-void Surface::release() {
-    releaseBuffers();
-    visual_.Reset();
-    if (target_) {
-        target_.Reset();
-        composition()->Commit();
-    }
-    fade_ = {};
 }
 
 }  // namespace ui
