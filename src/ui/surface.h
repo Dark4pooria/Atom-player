@@ -6,6 +6,10 @@ namespace ui {
 
 class Surface {
 public:
+    Surface() = default;
+    ~Surface() { releaseBuffers(); }
+    Surface(const Surface&) = delete;
+    Surface& operator=(const Surface&) = delete;
     void setTransparent(bool on) { transparent_ = on; }
     // Repaints `dirty` and presents it. `area` is what the pixels cover; both in px of the window. `roomy` over-allocates, so that
     // live resizing rarely reallocates.

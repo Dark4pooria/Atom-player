@@ -2,6 +2,15 @@
 #include <algorithm>
 
 namespace ui {
+namespace {
+
+size_t g_bytes = 0;
+
+size_t bytes(SIZE size) { return static_cast<size_t>(size.cx) * size.cy * 4 * 2; }     // two buffers
+
+}  // namespace
+
+size_t bufferBytes() { return g_bytes; }
 
 HRESULT Surface::createChain(SIZE size) {
     DXGI_SWAP_CHAIN_DESC1 desc{};
@@ -40,6 +49,7 @@ HRESULT Surface::prepare(SIZE wanted, bool roomy) {
     hr = chain_->GetBuffer(0, IID_PPV_ARGS(&back));
     if (SUCCEEDED(hr)) hr = d->context->CreateBitmapFromDxgiSurface(back.Get(), &props, &bitmap_);
     if (FAILED(hr)) return hr;
+    g_bytes += bytes(size) - bytes(size_);
     size_ = size;
     fresh_ = true;
     return S_OK;
@@ -89,6 +99,7 @@ HRESULT Surface::draw(RECT place, bool roomy, float scale, RECT dirty, UINT vsyn
 void Surface::releaseBuffers() {
     bitmap_.Reset();
     chain_.Reset();
+    g_bytes -= bytes(size_);
     size_ = {};
     fresh_ = true;
 }

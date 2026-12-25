@@ -1,0 +1,174 @@
+// Pictures of the glass, to look at. The film is drawn here: a sky at dusk with a sun, hills, lights and a white wall. It moves.
+
+uint32_t mix(uint32_t a, uint32_t b, float t) {
+    uint32_t result = 0;
+    for (const int shift : {0, 8, 16}) result |= static_cast<uint32_t>(std::lround(part(a, shift) + (part(b, shift) - part(a, shift)) * std::clamp(t, 0.0f, 1.0f))) << shift;
+    return result;
+}
+
+Film::Pixels dusk(int w, int h, float time) {
+    return [=](int px, int py) {
+        const float x = static_cast<float>(px) / w, y = static_cast<float>(py) / h, wide = static_cast<float>(w) / h;
+        uint32_t color = y < 0.5f ? mix(0x18305E, 0xB0587A, y * 2) : mix(0xB0587A, 0xFFB060, (y - 0.5f) * 3);
+        const float dx = (x - 0.62f - time * 0.1f) * wide, dy = y - 0.52f, sun = std::sqrt(dx * dx + dy * dy);
+        color = mix(0xFFF6D8, color, (sun - 0.09f) * 40);
+        if (y > 0.66f + 0.07f * std::sin(x * 7 + time)) color = mix(0x3A2A48, 0x1A1828, (y - 0.6f) * 3);
+        if (y > 0.8f + 0.04f * std::sin(x * 13 + 2 + time * 2)) color = 0x101820;
+        if (y > 0.84f && std::fmod(x * 24 + time, 1.0f) < 0.25f && std::fmod(y * 30, 1.0f) < 0.4f) color = 0xFFD890;
+        if (x > 0.02f && x < 0.2f && y > 0.12f && y < 0.95f) color = std::fmod(y * 12, 1.0f) < 0.12f ? 0xB8B8C0u : 0xF6F6FAu;
+        return color;
+    };
+}
+
+struct BarWords : Widget {
+    void paint(Painter& p) override {
+        const Rect b = bounds();
+        const Color ink = rgb(0xF1F2F6), quiet = rgb(0xCFD1D8);
+        p.text(L"12:41", {b.x + 14, b.y + 12, 50, 16}, TextStyle::Time, ink);
+        p.text(L"-48:07", {b.right() - 64, b.y + 12, 50, 16}, TextStyle::Time, quiet, Align::Right);
+        const Rect track{b.x + 64, b.y + 18, b.w - 136, 4};
+        p.fillRounded(track, 2, rgb(0xFFFFFF, .22f));
+        p.fillRounded({track.x, track.y, track.w * 0.21f, 4}, 2, rgb(0x4A95FF));
+        p.circle({track.x + track.w * 0.21f, track.y + 2}, 6, ink);
+        const Icon icons[] = {Icon::Previous, Icon::Pause, Icon::Next};
+        for (int i = 0; i < 3; ++i) p.icon(icons[i], Rect{b.x + b.w / 2 - 66 + 44 * i, b.y + 38, 44, 32}.centered(18, 18), ink);
+        p.fillRounded({b.x + 14, b.y + 44, 40, 20}, 6, rgb(0xFFD25C, .20f));
+        p.text(L"A-B", {b.x + 14, b.y + 44, 40, 20}, TextStyle::Small, rgb(0xFFD25C), Align::Center);
+        p.text(L"100 %", {b.right() - 64, b.y + 44, 50, 20}, TextStyle::Small, quiet, Align::Right);
+    }
+};
+
+struct TitleWords : Widget {
+    void paint(Painter& p) override { p.text(L"Evening by the harbour.mkv", bounds().inset(14, 0), TextStyle::Title, rgb(0xF1F2F6), Align::Center); }
+};
+
+void paintMenu(Painter& p, Rect box) {
+    const std::pair<const wchar_t*, const wchar_t*> lines[] = {{L"Open files\u2026", L"Ctrl+O"}, {L"Play from the start", L""}, {L"Speed", L""}, {L"Audio effects\u2026", L"Ctrl+E"}, {L"Video effects\u2026", L"Ctrl+Shift+E"}, {L"Full screen", L"F"}};
+    float y = box.y + 6;
+    for (const auto& [name, keys] : lines) {
+        const bool under = y > box.y + 50 && y < box.y + 80;
+        if (under) p.fillRounded({box.x + 6, y, box.w - 12, 28}, 8, rgb(0x1874F4));
+        p.text(name, {box.x + 30, y, box.w - 40, 28}, TextStyle::Body, rgb(0xF1F2F6));
+        p.text(keys, {box.x + 30, y, box.w - 48, 28}, TextStyle::Small, rgb(0xB7B9C0), Align::Right);
+        y += 28;
+    }
+}
+
+// Windows on top of each other as Windows shows them, on a grey desktop.
+Shot together(std::initializer_list<const Window*> windows, int around) {
+    RECT all{LONG_MAX, LONG_MAX, LONG_MIN, LONG_MIN};
+    for (const Window* w : windows) {
+        RECT r;
+        GetWindowRect(w->hwnd(), &r);
+        all = {std::min(all.left, r.left), std::min(all.top, r.top), std::max(all.right, r.right), std::max(all.bottom, r.bottom)};
+    }
+    InflateRect(&all, around, around);
+    Shot result{all.right - all.left, all.bottom - all.top, {}};
+    result.pixels.assign(static_cast<size_t>(result.w) * result.h, 0xFF9AA4B2);
+    for (const Window* w : windows) {
+        RECT r;
+        GetWindowRect(w->hwnd(), &r);
+        const Shot shot = capture(w->hwnd());
+        for (int y = 0; y < shot.h; ++y)
+            for (int x = 0; x < shot.w; ++x) {
+                const uint32_t above = shot.pixels[static_cast<size_t>(y) * shot.w + x];
+                uint32_t& below = result.pixels[static_cast<size_t>(y + r.top - all.top) * result.w + x + r.left - all.left];
+                uint32_t sum = 0;
+                for (const int shift : {0, 8, 16}) sum |= static_cast<uint32_t>(std::min(255, part(above, shift) + part(below, shift) * (255 - part(above, 24)) / 255)) << shift;
+                below = sum;
+            }
+    }
+    return result;
+}
+
+int takePictures(const std::filesystem::path& folder) {
+    std::filesystem::create_directories(folder);
+    bool good = true;
+    pretendGlass(GlassConditions{});
+    for (const float scale : {1.0f, 1.5f, 2.0f}) {
+        forceScale(scale);
+        const auto name = [&](const wchar_t* what) { return (folder / (std::wstring(L"glass-") + what + L"-" + std::to_wstring(std::lround(scale * 100)) + L".png")).wstring(); };
+        const auto px = [scale](float v) { return static_cast<int>(std::lround(v * scale)); };
+        Screen screen(false, scale);
+        const auto play = [&](float time) { screen.film.show(dusk(screen.film.all().right, screen.film.all().bottom, time)); };
+        play(0);
+        Layer* title = screen.layer({10, 10, 620, 38});
+        title->emplace<TitleWords>()->setBounds(title->bounds());
+        Layer* bar = screen.layer({10, 310, 620, 80});
+        bar->emplace<BarWords>()->setBounds(bar->bounds());
+        title->show();
+        bar->show();
+        screen.appear();
+        good &= save(together({&screen}, 0), name(L"layers"));
+        play(2);
+        pump(60);
+        good &= save(together({&screen}, 0), name(L"layers-later"));
+        RECT main;
+        GetWindowRect(screen.hwnd(), &main);
+        const RECT within{main.left + px(60), main.top + px(70), main.left + px(300), main.top + px(250)};
+        Popup menu(screen, within);
+        menu.draw = paintMenu;
+        menu.appear();
+        good &= save(together({&screen, &menu}, 0), name(L"popup"));
+        const int around = px(glass::menuShadow);
+        SetWindowPos(menu.hwnd(), nullptr, main.right - px(110) - around, main.bottom - px(120) - around, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        pump(60);
+        good &= save(together({&screen, &menu}, px(20)), name(L"popup-half-outside"));
+        forceGlass(false);
+        pump(80);
+        good &= save(together({&screen, &menu}, px(20)), name(L"solid"));
+        forceGlass(std::nullopt);
+    }
+    std::printf(good ? "saved\n" : "could not save\n");
+    return good ? 0 : 1;
+}
+
+// ---- costs -----------------------------------------------------------------------------------------------------
+
+int measure() {
+    pretendGlass(GlassConditions{});
+    const auto now = [] { LARGE_INTEGER t, f; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&f); return 1000.0 * t.QuadPart / f.QuadPart; };
+    for (const float scale : {1.0f, 2.0f}) {
+        forceScale(scale);
+        Screen screen(false, scale);
+        Layer* bar = screen.layer({10, 310, 620, 80});
+        auto* words = bar->emplace<BarWords>();
+        words->setBounds(bar->bounds());
+        auto* title = screen.layer({10, 10, 620, 38});
+        title->emplace<TitleWords>()->setBounds(title->bounds());
+        screen.appear();
+        const auto median = [&](const std::function<void()>& before) {
+            std::vector<double> times;
+            for (int i = 0; i < 40; ++i) {
+                before();
+                const double start = now();
+                screen.paintNow();
+                times.push_back(now() - start);
+                pump(20);
+            }
+            std::sort(times.begin(), times.end());
+            return times[20];
+        };
+        std::printf("%3.0f %%: bar shown %.2f ms, ", scale * 100, median([&] { bar->hide(0); bar->show(); }));
+        std::printf("whole bar again %.2f ms, ", median([&] { screen.invalidate(); }));
+        std::printf("its words %.2f ms, ", median([&] { words->invalidate(); }));
+        std::printf("the time only %.2f ms, ", median([&] { words->invalidate({24, 322, 50, 16}); }));
+        std::printf("buffers %.1f MB\n", bufferBytes() / 1048576.0);
+        // Two layers in one paint that waits for the screen: does each of them wait?
+        title->show();
+        pump(100);
+        for (const bool both : {false, true}) {
+            std::vector<double> times;
+            for (int i = 0; i < 40; ++i) {
+                words->invalidate({24, 322, 50, 16});
+                if (both) title->invalidate();
+                const double start = now();
+                SendMessageW(screen.hwnd(), WM_PAINT, 0, 0);
+                times.push_back(now() - start);
+            }
+            std::sort(times.begin(), times.end());
+            std::printf("       painting %s without a pause: median %.1f ms\n", both ? "two layers" : "one layer", times[20]);
+        }
+    }
+    return 0;
+}
