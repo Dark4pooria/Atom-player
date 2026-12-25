@@ -163,7 +163,7 @@ def works_while_the_list_has_focus(env: Env):
         with env.paused(clip, SHORT) as (player, start):
             player.press("L")
             player.wait("view", library=1)
-            player.click(player.dips(400), player.dips(28 + 24 + 24 + 12))     # below title bar, menu bar and header: the first row
+            player.click_on("row0")
             player.press(VK_DOWN)
             player.never("volume", 0.2)             # it moves the selection
             skips_both_ways(player, start, fps)
@@ -172,11 +172,10 @@ def works_while_the_list_has_focus(env: Env):
 def works_after_a_slider_was_used(env: Env):
     for clip, fps in FILMS:
         with env.paused(clip) as (player, start):
-            _, _, width, height = win32.client_rect(player.main)
-            player.click(width - player.dips(110), height - player.dips(18))
+            player.click_on("volume", across=0.3)
             player.wait("volume")
             skips_both_ways(player, start, fps)
-            player.click(width * 0.55, height - player.dips(18))               # the timeline
+            player.click_on("track", across=0.55)
             player.wait("seek")
             time.sleep(0.5)
             skips_both_ways(player, player.still_frame(), fps)
@@ -185,8 +184,7 @@ def works_after_a_slider_was_used(env: Env):
 def works_while_the_mouse_holds_a_slider(env: Env):
     for clip, fps in FILMS:
         with env.paused(clip) as (player, start):
-            _, _, width, height = win32.client_rect(player.main)
-            target, *at = win32.window_at(player.main, width - player.dips(110), height - player.dips(18))
+            target, *at = win32.window_at(player.main, *map(round, player.point_in("volume", across=0.3)))
             down, up, _, held = win32.BUTTON_MESSAGES["left"]
             win32.post(target, down, held, win32.point(*at))
             player.wait("volume")
@@ -206,10 +204,10 @@ def works_while_a_panel_has_focus(env: Env):
 def works_while_the_menu_bar_is_active(env: Env):
     for clip, fps in FILMS:
         with env.paused(clip) as (player, start):
-            small = player.video_area().height
             player.press(VK_MENU, alt=True)
-            check(win32.wait_until(lambda: player.video_area().height < small, 1), "Alt does not show the menu bar")
+            player.place("menu0")
             skips_both_ways(player, start, fps)
+            check("menu0" in player.places(), "an arrow key closed the menu bar")
 
 
 def works_in_full_screen(env: Env):
@@ -283,7 +281,7 @@ def every_tap_of_a_steady_rhythm_shows_at_once(env: Env):
 
 
 def screen_reacts_at_once(env: Env):
-    """From the key message to changed pixels in the control bar, as seen from outside. Includes the time of a screenshot."""
+    """From the key message to other digits in the control bar, as seen from outside. Includes the time of a screenshot."""
     for clip, _ in FILMS:
         position_shows_at_once(env, clip)
 
@@ -292,10 +290,10 @@ def position_shows_at_once(env: Env, clip: str) -> None:
     with env.paused(clip) as (player, _):
         times = []
         for _ in range(8):
-            before = player.control_bar()
+            before = player.time_shown()
             begin = time.perf_counter()
             player.press(VK_RIGHT)
-            changed = win32.wait_until(lambda: player.control_bar().data != before.data, 1, interval=0)
+            changed = win32.wait_until(lambda: player.time_shown().other_words(before), 1, interval=0)
             check(changed, "the control bar did not change")
             times.append((time.perf_counter() - begin) * 1000)
             time.sleep(0.4)

@@ -1,4 +1,5 @@
 """A captured picture: BGRA bytes, top row first. Enough to sample colours, compare and write PNG files."""
+import operator
 import struct
 import zlib
 from dataclasses import dataclass
@@ -47,6 +48,10 @@ class Image:
             a, b = self.data[i:i + 3], other.data[i:i + 3]
             changed += a != b and max(abs(p - q) for p, q in zip(a, b)) > 12
         return changed / (self.width * self.height)
+
+    def other_words(self, other: "Image") -> bool:
+        """Whether the text on glass has changed. The blurred picture behind it may change as well, but never by so much."""
+        return max(map(abs, map(operator.sub, self.data[1::4], other.data[1::4])), default=0) > 110
 
     def save(self, path: Path) -> Path:
         rgb = bytearray(self.width * self.height * 3)

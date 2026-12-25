@@ -7,6 +7,7 @@ from pathlib import Path
 from harness import Player
 
 FPS = 30        # of every oracle clip used for exact positions
+BARE = ("bare",)            # for tests that judge the picture itself: nothing lies over it
 
 
 class Skip(Exception):
@@ -23,8 +24,10 @@ def near(value: float, wanted: float, tolerance: float, what: str) -> None:
 
 
 class Env:
-    def __init__(self, exe: Path, media: Path, work: Path):
-        self.exe, self.media, self.work = exe, media, work
+    """way: words for ATOM_TEST that every player gets. old: the program of 1.0.0, if there is one. kind: what drives the player."""
+
+    def __init__(self, exe: Path, media: Path, work: Path, way: tuple[str, ...] = (), old: Path | None = None, kind: type[Player] = Player):
+        self.exe, self.media, self.work, self.way, self.old, self.kind = exe, media, work, way, old, kind
         self.facts = json.loads((media / "media.json").read_text(encoding="utf-8"))["clips"]
         self.notes: list[str] = []
         self.last_player: Player | None = None
@@ -39,9 +42,10 @@ class Env:
             raise Skip(f"no clip {name}: run make_media.py")
         return path
 
-    def player(self, *files, folder: str = "player", **options) -> Player:
+    def player(self, *files, folder: str = "player", switches: tuple[str, ...] = (), **options) -> Player:
         """Files are names from media.json or whole paths. The same folder means the same settings."""
-        self.last_player = Player(self.exe, [f if isinstance(f, Path) else self.path(f) for f in files], self.work / folder, **options)
+        words = dict.fromkeys((*self.way, *switches))
+        self.last_player = self.kind(self.exe, [f if isinstance(f, Path) else self.path(f) for f in files], self.work / folder, switches=words, **options)
         return self.last_player
 
     @contextmanager

@@ -12,7 +12,7 @@ gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 psapi = ctypes.WinDLL("psapi", use_last_error=True)
 
-WM_CLOSE, WM_DROPFILES = 0x0010, 0x0233
+WM_NULL, WM_CLOSE, WM_DROPFILES = 0x0000, 0x0010, 0x0233
 WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP = 0x0100, 0x0101, 0x0104, 0x0105
 WM_MOUSEMOVE, WM_MOUSEWHEEL = 0x0200, 0x020A
 BUTTON_MESSAGES = {"left": (0x0201, 0x0202, 0x0203, 1), "right": (0x0204, 0x0205, 0x0206, 2)}   # down, up, double click, held flag
@@ -25,6 +25,7 @@ SWP_NOACTIVATE, SWP_ASYNCWINDOWPOS, HWND_BOTTOM = 0x0010, 0x4000, 1
 PW_RENDERFULLCONTENT = 2
 CWP_SKIPINVISIBLE, CWP_SKIPDISABLED, CWP_SKIPTRANSPARENT = 1, 2, 4
 MONITOR_DEFAULTTONEAREST = 2
+SMTO_ABORTIFHUNG = 2
 
 
 class BitmapInfo(ctypes.Structure):
@@ -61,6 +62,7 @@ for declaration in [
     (user32, "GetWindowRect", w.BOOL, w.HWND, ctypes.POINTER(w.RECT)), (user32, "GetClientRect", w.BOOL, w.HWND, ctypes.POINTER(w.RECT)),
     (user32, "ClientToScreen", w.BOOL, w.HWND, ctypes.POINTER(w.POINT)), (user32, "GetDpiForWindow", w.UINT, w.HWND),
     (user32, "ChildWindowFromPointEx", w.HWND, w.HWND, w.POINT, w.UINT),
+    (user32, "SendMessageTimeoutW", ctypes.c_ssize_t, w.HWND, w.UINT, w.WPARAM, ctypes.c_void_p, w.UINT, w.UINT, ctypes.POINTER(ctypes.c_size_t)),
     (user32, "PostMessageW", w.BOOL, w.HWND, w.UINT, w.WPARAM, w.LPARAM), (user32, "MapVirtualKeyW", w.UINT, w.UINT, w.UINT),
     (user32, "SetWindowPos", w.BOOL, w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.UINT),
     (user32, "PrintWindow", w.BOOL, w.HWND, w.HDC, w.UINT), (user32, "GetDC", w.HDC, w.HWND), (user32, "ReleaseDC", ctypes.c_int, w.HWND, w.HDC),
@@ -165,6 +167,11 @@ def scale(hwnd: int) -> float:
 def place(hwnd: int, x: int, y: int, width: int, height: int) -> None:
     """Moves a window behind all others without activating it. Returns at once, even if its owner hangs."""
     user32.SetWindowPos(hwnd, HWND_BOTTOM, x, y, width, height, SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS)
+
+
+def let_finish(hwnd: int, timeout: float = 2) -> None:
+    """Returns when the window has done what it was at. Keys and clicks that still wait in its queue are not looked at."""
+    user32.SendMessageTimeoutW(hwnd, WM_NULL, 0, None, SMTO_ABORTIFHUNG, round(timeout * 1000), ctypes.byref(ctypes.c_size_t()))
 
 
 # ---------------------------------------------------------------------------------------------------- pictures

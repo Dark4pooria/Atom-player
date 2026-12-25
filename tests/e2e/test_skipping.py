@@ -5,7 +5,7 @@ import time
 
 import win32
 from harness import Player
-from support import Env, check, near
+from support import BARE, Env, check, near
 from win32 import VK_LEFT, VK_RIGHT, VK_SPACE
 
 FILM, UHD = "oracle/h264 1080p 2min.mp4", "oracle/hevc10 4k60 2min.mkv"
@@ -51,7 +51,7 @@ def at_the_slowest_and_the_fastest_speed(env: Env):
 
 
 def in_a_turned_and_mirrored_picture(env: Env):
-    with env.paused(FILM) as (player, _):
+    with env.paused(FILM, switches=BARE) as (player, _):
         player.press("R", ctrl=True)
         player.menu("V\nM\n")
         player.wait("mirror", h=1)

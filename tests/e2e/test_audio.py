@@ -1,6 +1,6 @@
 """Volume, boost and mute. Silent: the player runs with the null audio output."""
 from support import Env, check
-from win32 import VK_DOWN, VK_UP, client_rect
+from win32 import VK_DOWN, VK_UP
 
 CLIP = "oracle/360p 60s.mp4"
 
@@ -28,11 +28,12 @@ def boost_goes_to_200_and_does_not_interrupt(env: Env):
 
 def the_wheel_over_the_volume_slider_changes_the_volume(env: Env):
     with env.playing(CLIP) as player:
-        _, _, width, height = client_rect(player.main)
-        player.wheel(width - player.dips(110), height - player.dips(18), -1)
+        player.show_bars()
+        at = player.point_in("volume")
+        player.wheel(*at, -1)
         lower = player.wait("volume").number("value")
         check(80 <= lower < 100, f"one notch down gave {lower:g} %")
-        player.wheel(width - player.dips(110), height - player.dips(18), 1)
+        player.wheel(*at, 1)
         player.wait("volume", value=100)
 
 

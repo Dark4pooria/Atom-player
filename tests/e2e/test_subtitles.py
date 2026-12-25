@@ -1,18 +1,17 @@
-"""Loading, encodings, styles, tracks and timing. The video is black, so every lit pixel below the messages is a subtitle.
+"""Loading, encodings, styles, tracks and timing. The video is black and nothing lies over it, so every lit pixel is a subtitle.
 Cues last from 10 to 15 s and from 28 to 33 s."""
 import time
 
 from harness import Player
 from image import Image
-from support import Env, check
+from support import BARE, Env, check
 from win32 import VK_LEFT, VK_RIGHT, VK_SPACE, wait_until
 
 PLAIN, MATCHED, MANY = "subtitles/no match.mkv", "subtitles/same name.mkv", "subtitles/many tracks.mkv"
 
 
 def lit_pixels(picture: Image) -> int:
-    """Without the top quarter: there the player says which track it shows."""
-    return picture.count(lambda r, g, b: max(r, g, b) > 120, y=picture.height // 4, step=2)
+    return picture.count(lambda r, g, b: max(r, g, b) > 120, step=2)
 
 
 def at_10_seconds(player: Player) -> Image:
@@ -36,7 +35,7 @@ def subtitle_shown(player: Player, wanted: bool) -> None:
 
 
 def a_file_with_the_same_name_loads_by_itself(env: Env):
-    with env.playing(MATCHED) as player:
+    with env.playing(MATCHED, switches=BARE) as player:
         at_10_seconds(player)
         subtitle_shown(player, True)
         player.press(VK_RIGHT)
@@ -48,14 +47,14 @@ def a_file_with_the_same_name_loads_by_itself(env: Env):
 
 
 def without_a_match_there_is_none(env: Env):
-    with env.playing(PLAIN) as player:
+    with env.playing(PLAIN, switches=BARE) as player:
         at_10_seconds(player)
         subtitle_shown(player, False)
 
 
 def opened_files_attach_in_every_format(env: Env):
     for name in ("utf8.srt", "utf16.srt", "captions.vtt", "styled red.ass"):
-        with env.playing(PLAIN, env.path(f"subtitles/{name}")) as player:
+        with env.playing(PLAIN, env.path(f"subtitles/{name}"), switches=BARE) as player:
             picture = at_10_seconds(player)
             check(lit_pixels(picture) > 40, f"{name} does not show")
             if name.endswith(".ass"):
@@ -67,7 +66,7 @@ def opened_files_attach_in_every_format(env: Env):
 def windows_1256_text_is_recognised(env: Env):
     pictures = []
     for name in ("persian utf8.srt", "persian windows-1256.srt"):
-        with env.playing(PLAIN, env.path(f"subtitles/{name}")) as player:
+        with env.playing(PLAIN, env.path(f"subtitles/{name}"), switches=BARE) as player:
             pictures.append(at_10_seconds(player))
     check(lit_pixels(pictures[0]) > 40, "the UTF-8 file does not show")
     check(pictures[0].difference(pictures[1]) < 0.001, "the Windows-1256 file shows other letters than the same text in UTF-8")
@@ -75,7 +74,7 @@ def windows_1256_text_is_recognised(env: Env):
 
 def v_goes_through_the_tracks(env: Env):
     """While playing: paused, mpv may not draw a newly chosen track before the next frame."""
-    with env.playing(MANY) as player:
+    with env.playing(MANY, switches=BARE) as player:
         at_10_seconds(player)
         player.press(VK_SPACE)
         seen = {}
@@ -89,7 +88,7 @@ def v_goes_through_the_tracks(env: Env):
 
 
 def g_and_h_shift_the_timing(env: Env):
-    with env.playing(MATCHED) as player:
+    with env.playing(MATCHED, switches=BARE) as player:
         at_10_seconds(player)                       # exactly where the first cue begins
         subtitle_shown(player, True)
         player.press("H")
