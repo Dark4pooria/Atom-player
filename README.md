@@ -1,6 +1,6 @@
 # Atom Player
 
-A light, fast video player for 64-bit Windows 10 and 11 in dark grey and black, inspired by the look of VLC on the Mac.
+A light, fast video player for 64-bit Windows 10 and 11 in the look of dark glass.
 
 ![A video playing in Atom Player](docs/screenshots/player.png)
 
@@ -12,6 +12,7 @@ A light, fast video player for 64-bit Windows 10 and 11 in dark grey and black, 
 - Subtitles: load, choose, shift in time, resize
 - Rotate, mirror, crop; brightness, contrast, colour
 - Sound boost up to 200 % with a limiter, 10-band equalizer
+- The film fills the whole window. Title and controls float over it as glass and leave when the mouse rests
 - Updates itself, and only with signed updates
 
 ## Install
@@ -48,6 +49,12 @@ No administrator rights needed. Windows may show an "unknown publisher" warning,
 
 The play, stop, next and previous keys of a keyboard or headset work too.
 
+## Glass
+
+The bars show the film behind them, blurred. If you prefer plain dark bars, switch off "Transparency effects" in the settings of Windows:
+Personalisation, Colours. The player also does without the blur while Windows saves energy, in a high contrast theme, over a remote connection, and on
+PCs whose graphics card cannot do it. All controls stay the same.
+
 ## Security
 
 - Media files can never reach the network: playlists, links and references inside files are ignored.
@@ -71,7 +78,7 @@ The program is then in `build\release`. The video engine is in `third_party` and
 ## Publish a new version (owner only)
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\publish.ps1 -Version 1.0.1
+powershell -ExecutionPolicy Bypass -File scripts\publish.ps1 -Version 2.0.1
 ```
 
 This builds, tests and signs the installer. After you confirm, it puts the source and the release on GitHub. Add `-UpdateEngine` to include a newer mpv engine.
@@ -81,9 +88,11 @@ It needs the signing key, which is never in this repository, and for the tests P
 ## Licence
 
 Atom Player is under the [MIT licence](LICENSE). The video engine in `third_party` and in the installer belongs to others and keeps
-its own licences: see [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
+its own licences. The typeface Inter, which is built into the program, is under the SIL Open Font License 1.1. For both see
+[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 
 ## Credits
 
-Plays media with [mpv](https://mpv.io) (libmpv, LGPL) and [FFmpeg](https://ffmpeg.org). See `THIRD-PARTY-NOTICES.txt`.
+Plays media with [mpv](https://mpv.io) (libmpv, LGPL) and [FFmpeg](https://ffmpeg.org), writes in [Inter](https://rsms.me/inter) by
+The Inter Project Authors. See `THIRD-PARTY-NOTICES.txt`.
 Not affiliated with VideoLAN, mpv or FFmpeg.

@@ -21,7 +21,7 @@ VK_RETURN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_ESCAPE, VK_SPACE = 0x0D, 0x10, 0x11
 VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN, VK_F11 = 0x25, 0x26, 0x27, 0x28, 0x7A
 EXTENDED_KEYS = {VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN, 0x21, 0x22, 0x23, 0x24, 0x2D, 0x2E}
 
-SWP_NOACTIVATE, SWP_ASYNCWINDOWPOS, HWND_BOTTOM = 0x0010, 0x4000, 1
+SWP_NOACTIVATE, SWP_ASYNCWINDOWPOS, HWND_BOTTOM, HWND_TOPMOST = 0x0010, 0x4000, 1, -1
 PW_RENDERFULLCONTENT = 2
 CWP_SKIPINVISIBLE, CWP_SKIPDISABLED, CWP_SKIPTRANSPARENT = 1, 2, 4
 MONITOR_DEFAULTTONEAREST = 2
@@ -54,6 +54,7 @@ def _declare(library, name, result, *arguments):
 
 
 EnumProc = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+MonitorProc = ctypes.WINFUNCTYPE(w.BOOL, w.HMONITOR, w.HDC, ctypes.POINTER(w.RECT), w.LPARAM)
 for declaration in [
     (user32, "EnumWindows", w.BOOL, EnumProc, w.LPARAM), (user32, "EnumChildWindows", w.BOOL, w.HWND, EnumProc, w.LPARAM),
     (user32, "GetWindowThreadProcessId", w.DWORD, w.HWND, ctypes.POINTER(w.DWORD)), (user32, "IsWindowVisible", w.BOOL, w.HWND),
@@ -68,6 +69,7 @@ for declaration in [
     (user32, "PrintWindow", w.BOOL, w.HWND, w.HDC, w.UINT), (user32, "GetDC", w.HDC, w.HWND), (user32, "ReleaseDC", ctypes.c_int, w.HWND, w.HDC),
     (user32, "AttachThreadInput", w.BOOL, w.DWORD, w.DWORD, w.BOOL), (user32, "SetKeyboardState", w.BOOL, ctypes.c_char_p),
     (user32, "MonitorFromWindow", w.HMONITOR, w.HWND, w.DWORD), (user32, "GetMonitorInfoW", w.BOOL, w.HMONITOR, ctypes.POINTER(MonitorInfo)),
+    (user32, "EnumDisplayMonitors", w.BOOL, w.HDC, ctypes.POINTER(w.RECT), MonitorProc, w.LPARAM),
     (user32, "SetProcessDpiAwarenessContext", w.BOOL, ctypes.c_void_p),
     (gdi32, "CreateCompatibleDC", w.HDC, w.HDC), (gdi32, "SelectObject", w.HGDIOBJ, w.HDC, w.HGDIOBJ), (gdi32, "DeleteObject", w.BOOL, w.HGDIOBJ),
     (gdi32, "DeleteDC", w.BOOL, w.HDC),
@@ -160,6 +162,18 @@ def monitor_rect(hwnd: int) -> tuple[int, int, int, int]:
     return m.left, m.top, m.right - m.left, m.bottom - m.top
 
 
+def monitors() -> list[tuple[int, int, int, int]]:
+    """Every screen: x, y, width, height. The main one begins at 0, 0."""
+    found = []
+
+    def visit(_monitor, _dc, area, _):
+        r = area.contents
+        found.append((r.left, r.top, r.right - r.left, r.bottom - r.top))
+        return True
+    user32.EnumDisplayMonitors(None, None, MonitorProc(visit), 0)
+    return found
+
+
 def scale(hwnd: int) -> float:
     return user32.GetDpiForWindow(hwnd) / 96
 
@@ -167,6 +181,11 @@ def scale(hwnd: int) -> float:
 def place(hwnd: int, x: int, y: int, width: int, height: int) -> None:
     """Moves a window behind all others without activating it. Returns at once, even if its owner hangs."""
     user32.SetWindowPos(hwnd, HWND_BOTTOM, x, y, width, height, SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS)
+
+
+def show_on_top(hwnd: int, x: int, y: int, width: int, height: int) -> None:
+    """Moves a window in front of all others without giving it the keyboard."""
+    user32.SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE)
 
 
 def let_finish(hwnd: int, timeout: float = 2) -> None:

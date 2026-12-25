@@ -45,6 +45,11 @@ def _decode(picture: Image, rotation: int, mirrored: bool) -> int | None:
         x, y = _place((cell + 0.5) / CELLS, v, rotation, mirrored)
         levels.append(picture.brightness(min(int(x * picture.width), picture.width - 2),
                                          min(int(y * picture.height), picture.height - 2), 2, 2))
+    return number(levels)
+
+
+def number(levels: list[float]) -> int | None:
+    """What the brightness of the 32 cells says."""
     guards = list(zip(levels[:4] + levels[-4:], START + END))
     white = min(level for level, bit in guards if bit)
     black = max(level for level, bit in guards if not bit)
@@ -54,15 +59,15 @@ def _decode(picture: Image, rotation: int, mirrored: bool) -> int | None:
     word = 0
     for level in levels[4:28]:
         word = word << 1 | (level > middle)
-    number = word >> 8
-    return number if checksum(number) == word & 0xFF else None
+    frame = word >> 8
+    return frame if checksum(frame) == word & 0xFF else None
 
 
 def read(picture: Image) -> Reading | None:
     """picture: exactly the area the video fills. None if there is no readable code."""
     for mirrored in (False, True):
         for rotation in (0, 90, 180, 270):
-            number = _decode(picture, rotation, mirrored)
-            if number is not None:
-                return Reading(number, rotation, mirrored)
+            frame = _decode(picture, rotation, mirrored)
+            if frame is not None:
+                return Reading(frame, rotation, mirrored)
     return None

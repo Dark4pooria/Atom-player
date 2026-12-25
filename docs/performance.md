@@ -1,7 +1,32 @@
 # Performance
 
+## 2.0 beside 1.0.0
+
+<!-- The first line of numbers and both tables come from: python tests/e2e/measure.py --report <file of the runs> -->
+
+How it is measured: `python tests/e2e/measure.py <exe> <media> --against <AtomPlayer.exe of 1.0.0>` on one quiet PC (i9-14900KF, RTX 4070 Ti,
+Windows 11). Both programs run in turn, round by round, each run with fresh settings, so whatever else the PC does meets both alike. A run
+in which somebody touched the keyboard is thrown away and done again. The tables show the median of all rounds and the worst single value.
+
+- Times go from the key, or from the start of the program, to the change in the player's own window (captured with PrintWindow). One capture
+  takes about 13 ms, for both programs, so short times are upper bounds.
+- 2.0 is measured as people see it, with its controls over the film. While a film runs, they leave after 2.5 s; "with the controls on show"
+  means that the mouse kept moving.
+- "31 in a row": when nothing but the film changes on the screen, the driver of the graphics card slows its video decoder down after about
+  11 s of skipping, and exact pictures take about 120 ms longer. That needs a paused film without controls and without the sign, which
+  only happens with the test switch `ATOM_TEST=bare`. So this state is measured too, but nothing is asked of it.
+- The blur of the glass is not the work of the player but of the desktop (`dwm.exe`), which puts all windows together. The load of the
+  desktop therefore stands beside that of the player; it contains everything else on the screen as well.
+- Lost and late pictures are read off the screen itself (desktop duplication): every frame of the 4K60 film carries its number. A number
+  that never came is lost; a frame that stood longer than 25 ms, one and a half of its time, is late.
+
+What is allowed: 5 % or 5 ms more than 1.0.0, whichever is larger; 15 ms more for the exact picture in 4K; 10 ms more until the window is on
+the screen; 25 MB more memory; not one lost picture more. The limits that 1.0.0 had to keep stay as they were.
+
+## 1.0.0
+
 Measured on 20 December 2026 with the real `AtomPlayer.exe` on an i9-14900KF (32 threads) with an RTX 4070 Ti, Windows 11, while
-the PC was otherwise quiet (2 to 4 % load): `python tests/e2e/measure.py <exe> <media>`. Medians of three runs; times from the
+the PC was otherwise quiet (2 to 4 % load), with the `tests/e2e/measure.py` of that time. Medians of three runs; times from the
 key or start to the change in the player's own window (captured with PrintWindow). Other work on the PC spoils these numbers, so
 compare runs on the same quiet PC only.
 

@@ -43,10 +43,6 @@ class CopyData(ctypes.Structure):
     _fields_ = [("kind", ctypes.c_size_t), ("size", w.DWORD), ("data", ctypes.c_void_p)]
 
 
-win32.user32.SendMessageTimeoutW.restype = ctypes.c_ssize_t
-win32.user32.SendMessageTimeoutW.argtypes = [w.HWND, w.UINT, w.WPARAM, ctypes.c_void_p, w.UINT, w.UINT, ctypes.POINTER(ctypes.c_size_t)]
-
-
 # ---------------------------------------------------------------------------------------------------- the hostile files
 
 @dataclass
