@@ -395,6 +395,25 @@ TEST(the_window_is_moved_where_there_is_no_control) {
     CHECK(!view.isDragArea(lib.middle("update")));
 }
 
+TEST(every_icon_tells_what_it_does) {
+    struct Open : ui::Widget { static const auto& children(const ui::Widget& w) { return w.*&Open::children_; } };
+    Library lib;
+    lib.size(480, 320);                              // the sidebar has icons only
+    int icons = 0;
+    const auto look = [&](const auto& self, const ui::Widget& w) -> void {
+        const ui::Rect r = w.bounds();
+        if (dynamic_cast<const ui::IconButton*>(&w)) {
+            ++icons;
+            CHECK(w.tooltipAt({r.x + r.w / 2, r.y + r.h / 2}).find(L'(') != std::wstring::npos);      // with its key
+        }
+        if (const auto* bar = dynamic_cast<const LibrarySidebar*>(&w))
+            for (const char* entry : {"nav0", "nav1", "nav2", "nav3"}) CHECK(!bar->tooltipAt(lib.middle(entry)).empty());
+        for (const auto& child : Open::children(w)) self(self, *child);
+    };
+    look(look, lib.root());
+    CHECK_EQ(icons, 3);
+}
+
 // ---- toolbar, title and card ------------------------------------------------------------------------------------
 
 TEST(the_menu_button_opens_all_seven) {

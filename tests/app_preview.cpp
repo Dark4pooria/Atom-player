@@ -15,6 +15,7 @@
 #include "app/folder_reader.h"
 #include "app/library_layout.h"
 #include "app/library_rows.h"
+#include "app/library_sidebar.h"
 #include "app/library_view.h"
 #include "app/name_filter.h"
 #include "app/user_folders.h"
