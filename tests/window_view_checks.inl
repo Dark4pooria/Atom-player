@@ -101,6 +101,8 @@ TEST(bars_stay_with_the_menu_row_and_a_drag) {
     f.press(f.middle("volume"));
     CHECK(f.secondsWithBars(3) >= 3);
     f.release(f.middle("volume"));
+    CHECK(f.secondsWithBars(3) >= 3);                       // the mouse is still on the bar
+    f.hover({300, 200});
     CHECK_NEAR(f.secondsWithBars(4), 2.5, 0.3);
 }
 

@@ -103,7 +103,7 @@ TEST(the_right_controls_leave_first) {
         return placesOf(*list.footer);
     };
     const Places wide = row(776), mockup = row(496), narrow = row(416);
-    CHECK_EQ(joined(namesOf(wide)), "ab back forward full left next play previous sliders speaker stop time track view volume");
+    CHECK_EQ(joined(namesOf(wide)), "ab back forward full left next play previous sliders speaker stop switch time track volume");
     CHECK_EQ(joined(namesOf(mockup)), "back forward full left play sliders speaker stop time track volume");
     CHECK_EQ(joined(namesOf(narrow)), "back forward full play speaker stop time track volume");
     CHECK(wide.at("volume").w > mockup.at("volume").w);
@@ -461,7 +461,7 @@ TEST(bars_say_their_places) {
     stage.paintNow();
     const Places controls = placesOf(stage.controls()), title = placesOf(*stage.title);
     CHECK_EQ(joined(namesOf(controls)), "ab back forward full left next play previous repeat sliders speaker stop subtitles time track volume");
-    CHECK_EQ(joined(namesOf(title)), "close maximize menu minimize title update view");
+    CHECK_EQ(joined(namesOf(title)), "close maximize menu minimize switch title update");
     checkNothingOverlaps(controls, stage.bar->bounds(), "floating bar");
     checkNothingOverlaps(title, stage.title->bounds(), "glass title");
     const auto across = [&](const char* name) { return middle(title.at(name)).x; };
