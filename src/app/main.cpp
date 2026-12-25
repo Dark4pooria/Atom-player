@@ -10,6 +10,7 @@
 #include "core/log.h"
 #include "core/memory_cap.h"
 #include "core/test_switches.h"
+#include "ui/gfx.h"
 #include "ui/glass.h"
 
 using namespace atom;
@@ -27,6 +28,7 @@ int runMessages(MainWindow& window) {
 }
 
 int runPlayer(CommandLine start) {
+    ui::initGraphics();                                     // the font is read meanwhile; the parts of the window measure text as soon as they are made
     if (testSwitch("solid")) ui::forceGlass(false);
     if (FAILED(OleInitialize(nullptr))) return 1;
     int code = 1;

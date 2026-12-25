@@ -563,6 +563,21 @@ TEST(every_icon_says_its_key) {
     CHECK_EQ(ofTitle(narrow, "menu"), std::wstring(L"Menu (Alt). Update ready: see Help"));
 }
 
+// The line of the file in the list shows its time at once, and both are on show together.
+TEST(the_clock_does_not_wait_for_the_next_look) {
+    Stage stage({1000, 400}, Form::List);
+    stage.playFilm();
+    const auto shows = [&](double seconds) {                // is there something new to paint?
+        ValidateRect(stage.hwnd(), nullptr);
+        stage.app.seekFraction(seconds / 754, false);
+        return GetUpdateRect(stage.hwnd(), nullptr, FALSE) != 0;
+    };
+    pump(150);
+    CHECK(shows(299.90));
+    CHECK(!shows(299.96));                                  // ten times a second are enough
+    CHECK(shows(300.01));
+}
+
 TEST(long_names_are_cut) {
     const SolidGlass solid;
     const std::wstring arabic = L"\u0645\u0633\u0627\u0621 \u0639\u0646\u062F \u0627\u0644\u0628\u062D\u064A\u0631\u0629 ", japanese = L"\u6E56\u306E\u307B\u3068\u308A\u306E\u5915\u66AE\u308C";

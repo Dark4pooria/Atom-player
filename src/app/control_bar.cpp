@@ -226,11 +226,11 @@ struct ControlBar::Impl {
         return true;
     }
 
-    // The engine reports every frame. Ten steps a second look the same and cost a sixth.
+    // The engine reports every frame. Ten steps a second look the same and cost a sixth. A new second shows at once, as in the list.
     bool worthShowing() const {
         if (!playing() || bar.interacting()) return true;
-        const double passed = log::nowMs() - shownAt, moved = app.displayPosition() - shownPosition;
-        return passed >= kRefreshMs || moved < 0 || moved > 1;
+        const double at = app.displayPosition();
+        return log::nowMs() - shownAt >= kRefreshMs || at < shownPosition || std::floor(at) > std::floor(shownPosition);
     }
 
     // ---- places --------------------------------------------------------------------------------------------------
