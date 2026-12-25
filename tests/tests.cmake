@@ -41,6 +41,9 @@ endif()
 
 atom_test(core_tests LIBS atom_core)
 atom_test(player_tests SOURCES tests/player_without_format.cpp LIBS atom_engine atom_core)
+if(TARGET player_tests)
+  set_tests_properties(player_tests PROPERTIES TIMEOUT 900)   # everything twice: once for each way of drawing
+endif()
 atom_test(updater_tests LIBS atom_engine atom_core)
 atom_test(app_tests SOURCES src/app/app.cpp src/app/app_playback.cpp src/app/app_effects.cpp src/app/app_updates.cpp src/app/path_opener.cpp
                             src/app/incoming_files.cpp src/app/commands.cpp src/app/file_dialogs.cpp tests/app_command_tests.cpp tests/app_update_tests.cpp
@@ -51,20 +54,23 @@ foreach(name app_tests updater_tests)   # no clips, so only a part ran (see the 
   endif()
 endforeach()
 atom_test(ui_gallery LIBS atom_ui atom_core)
+atom_test(glass_tests LIBS atom_ui atom_core d3d11 dxgi)
 atom_test(setup_tests LIBS atom_setup atom_core)
 if(TARGET ui_gallery)
   add_test(NAME ui_gallery COMMAND ui_gallery --test)
 endif()
 
-# The real windows on a pretend App, for working on the look without the engine.
+# The real windows on a pretend App, for working on the look without the engine: the playlist view with the panels, and the control bars.
 file(GLOB preview_sources CONFIGURE_DEPENDS src/app/*.cpp)
 list(FILTER preview_sources EXCLUDE REGEX "/(app|app_playback|app_effects|app_updates|commands|main)\\.cpp$")
-if(EXISTS ${CMAKE_SOURCE_DIR}/tests/fake_app.cpp AND EXISTS ${CMAKE_SOURCE_DIR}/tests/app_preview.cpp AND TARGET atom_engine)
-  add_executable(app_preview WIN32 tests/app_preview.cpp tests/fake_app.cpp ${preview_sources} src/app/app.rc src/app/app.manifest)
-  target_link_libraries(app_preview PRIVATE atom_engine atom_ui atom_core comdlg32 shell32 ole32 oleaut32 uuid comctl32 shcore propsys)
-  add_test(NAME app_preview COMMAND app_preview --test)
-  set_tests_properties(app_preview PROPERTIES TIMEOUT 120)
-endif()
+foreach(name app_preview bars_preview)
+  if(EXISTS ${CMAKE_SOURCE_DIR}/tests/fake_app.cpp AND EXISTS ${CMAKE_SOURCE_DIR}/tests/${name}.cpp AND TARGET atom_engine)
+    add_executable(${name} WIN32 tests/${name}.cpp tests/fake_app.cpp ${preview_sources} src/app/app.rc src/app/app.manifest)
+    target_link_libraries(${name} PRIVATE atom_engine atom_ui atom_core comdlg32 shell32 ole32 oleaut32 uuid comctl32 shcore propsys)
+    add_test(NAME ${name} COMMAND ${name} --test)
+    set_tests_properties(${name} PROPERTIES TIMEOUT 120)
+  endif()
+endforeach()
 
 # The real main window on the same pretend App.
 if(EXISTS ${CMAKE_SOURCE_DIR}/tests/fake_app.cpp AND EXISTS ${CMAKE_SOURCE_DIR}/src/app/main_window.cpp AND TARGET atom_engine)

@@ -3,8 +3,7 @@
 //   app_preview --shot <file.png> [the same]                          saves a picture and exits
 //   app_preview --test [name]                                         behaviour checks on hidden windows
 //   --files <folder>                                                  where to put the sample files; their sizes are right on NTFS only
-// States: empty, list, folder[-inside|-empty], search[-none], drop, drop-empty, drop-folder, video-effects[-1|-2|-off], audio-effects[-1|-off]
-// (a number is the tab; off: without a video, or with the equalizer switched off).
+// States: empty, list, folder[-inside|-empty], search[-none], drop, drop-empty, drop-folder, and those of the panels in panel_pictures.inl.
 #include <cstdio>
 #include <map>
 #include "app/app.h"
@@ -142,15 +141,7 @@ private:
     int listener_ = 0;
 };
 
-void pickTab(Preview& p, ui::Panel& panel, int tab) {
-    const float x[] = {-100, 0, 100}, two[] = {-40, 40};
-    panel.show();
-    const bool three = &panel == &p.video;
-    const ui::Point at{20 + 202 + (three ? x[tab] : two[tab]), 20 + 22 + 23};
-    const LPARAM where = MAKELPARAM(std::lround(at.x * panel.scale()), std::lround(at.y * panel.scale()));
-    SendMessageW(panel.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, where);
-    SendMessageW(panel.hwnd(), WM_LBUTTONUP, 0, where);
-}
+HWND enterPanel(Preview&, const std::wstring& state);                          // panel_pictures.inl; null: no state of a panel
 
 // Brings the window into the wanted state and returns the window to take a picture of.
 HWND enter(Preview& p, const std::wstring& state) {
@@ -161,6 +152,7 @@ HWND enter(Preview& p, const std::wstring& state) {
     for (const size_t known : {0, 1, 2, 5, 6, 8}) p.app.playIndex(known);
     p.app.playIndex(1);
     p.library->setWindowActive(true);
+    if (const HWND panel = enterPanel(p, state)) return panel;
     if (is(L"list")) {
         p.click({400, 24 + 20 + 24 * 3 + 12});
         p.library->onKey(VK_DOWN, false, true);
@@ -183,23 +175,6 @@ HWND enter(Preview& p, const std::wstring& state) {
         for (const wchar_t c : std::wstring(state == L"search-none" ? L"zebra" : L"trip mount")) p.library->onChar(c);
     } else if (state == L"drop") {
         p.library->dragOver(ui::Point{500, 24 + 20 + 24 * 5});
-    } else if (is(L"video-effects")) {
-        VideoEffects fx = p.app.effects();
-        fx.picture = {.brightness = 12, .contrast = -8, .saturation = 35, .gamma = 0, .hue = -100};
-        fx.mirrorH = true;
-        fx.rotation = 90;
-        fx.crop = {.left = 0.12, .bottom = 0.05};
-        fx.subtitleDelay = -0.15;
-        if (state != L"video-effects-off") p.app.setEffects(fx);
-        else p.app.stop();
-        pickTab(p, p.video, is(L"video-effects-2") ? 2 : is(L"video-effects-1") || is(L"video-effects-off") ? 1 : 0);
-        return p.video.hwnd();
-    } else if (is(L"audio-effects")) {
-        AudioSettings a{.volume = 135};
-        if (state == L"audio-effects-1") a.eqEnabled = true, a.preampDb = eqPresets()[14].preampDb, a.bandsDb = eqPresets()[14].bandsDb;
-        p.app.setAudio(a);
-        pickTab(p, p.audio, is(L"audio-effects-") ? 1 : 0);
-        return p.audio.hwnd();
     }
     return p.hwnd();
 }
@@ -207,6 +182,9 @@ HWND enter(Preview& p, const std::wstring& state) {
 #include "library_checks.inl"
 
 }  // namespace
+
+#include "panel_checks.inl"
+#include "panel_pictures.inl"
 
 int wmain(int argc, wchar_t** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
