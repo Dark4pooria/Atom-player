@@ -105,6 +105,8 @@ int takePictures(const std::filesystem::path& folder) {
         const auto shoot = [&](const wchar_t* what, bool around) {
             RECT r{80, 80, 80 + px(640), 80 + px(400)};
             if (around) r = {40, 40, r.right + px(170), r.bottom + px(170)};
+            r.right = std::min(r.right, static_cast<LONG>(GetSystemMetrics(SM_CXSCREEN)));
+            r.bottom = std::min(r.bottom, static_cast<LONG>(GetSystemMetrics(SM_CYSCREEN)));
             const std::optional<Shot> shot = photograph(r);
             if (!shot || !save(*shot, name(what))) good = false;
         };
