@@ -23,6 +23,7 @@
 #include "core/seek.h"
 #include "core/settings.h"
 #include "core/sha256.h"
+#include "core/test_switches.h"
 #include "core/update_keys.h"
 #include "core/version.h"
 #include "signing.h"
@@ -1330,6 +1331,25 @@ TEST(memory_cap_works_inside_another_job) {
     QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &counted, sizeof counted, nullptr);
     CHECK_EQ(counted.TotalProcesses, DWORD{2});         // the other job keeps both of them
     CloseHandle(job);
+}
+
+// Only these three words exist, spelled exactly like this. Nothing else in the variable has an effect.
+TEST(test_switches_are_a_closed_list) {
+    const auto on = [](const char* value) {
+        SetEnvironmentVariableA("ATOM_TEST", value);
+        std::string words;
+        for (const char* word : {"bare", "solid", "engine-window", "glass", "Bare", "", "bare,solid"}) if (testSwitch(word)) words += std::string(word) + "|";
+        return words;
+    };
+    CHECK_EQ(on(nullptr), "");
+    CHECK_EQ(on(""), "");
+    CHECK_EQ(on("bare"), "bare|");
+    CHECK_EQ(on("solid,bare"), "bare|solid|");
+    CHECK_EQ(on(",,engine-window,"), "engine-window|");
+    CHECK_EQ(on("bare,solid,engine-window"), "bare|solid|engine-window|");
+    CHECK_EQ(on("glass,Bare,barefoot,engine window, solid"), "");
+    CHECK_EQ(on((std::string(5000, ',') + "bare").c_str()), "");
+    SetEnvironmentVariableA("ATOM_TEST", nullptr);
 }
 
 int main(int argc, char** argv) {

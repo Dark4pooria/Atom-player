@@ -49,9 +49,9 @@ window back and the glass turns solid; the layout is the same.
 
 ## Review focus
 1. Arrow keys hammered or held: while bars fade, the menu row is lit, the view changes, the file opens, in both ways of drawing. The sign adds up; the jump is exact. In an **open** menu Left and Right walk, as in 1.0.0.
-2. The engine's swap chain is a bare address that comes with an event. It is turned into a reference in the same turn, never stored as a number, and is taken
-   out of every tree before the engine ends. A rebuilt chain is not announced. "The same turn" is not enough by itself: the engine could free the chain on its own thread between
-   its answer and our `AddRef`. So the output is never rebuilt behind our back: no option of `vo`, `gpu-…` or `d3d11-…` is set after the start, and the way out takes the picture out first.
+2. The engine's swap chain is a bare address. It is made a reference exactly once, on the worker, between the start of the engine and its first command: the only moment at which the engine cannot
+   free it meanwhile. Every later answer is only compared with it, never followed. No option of `vo`, `gpu-…` or `d3d11-…` is set after the start but `d3d11-composition-size`, which keeps
+   the chain. If the output is lost all the same, the way out takes the picture out of every tree first. See "Chain" in task 3.
 3. No blur, no Direct3D 11, transparency off, energy saver, high contrast, remote session, each also switched while a film runs.
 4. Mixed scaling, a window or a menu dragged between monitors, full screen on the second one, device loss with glass on screen.
 5. Click areas: nothing hidden takes a click; close reaches the corner of a maximised window; the upper 5 stay a resize edge otherwise; Snap Layouts.
@@ -200,15 +200,21 @@ void start(HWND videoHost, HWND notifyWnd, UINT playerMsg, UINT updaterMsg, cons
 IDXGISwapChain* pictureChain() const;  Drawing drawing() const;  void setPictureSize(SIZE px);
 Change bit kPictureChain = 4096               // PictureChanged arrived (kPicture is taken in app_effects.cpp). fake_app.cpp gets the same
 ```
-- **Options for Composition, before `mpv_initialize`:** `d3d11-output-mode=composition`, `d3d11-composition-size=WxH`, `gpu-context=d3d11` alone (with `win` the engine opens a loose window), `target-peak=80` on an SDR screen, no `wid`.
+- **Options for Composition, before `mpv_initialize`:** `d3d11-output-mode=composition`, `d3d11-composition-size=WxH`, `gpu-context=d3d11` alone (with `win` the engine opens a loose window), `target-peak=80` on an SDR screen, `force-window=immediate` (see "Chain"), no `wid`.
   `requiredOptions()` and every other option stay as they are.
-- **Chain:** observe `display-swapchain` (INT64) and `osd-dimensions`. At every `MPV_EVENT_VIDEO_RECONFIG` also ask with `mpv_get_property_async`: a rebuilt output is not announced. QueryInterface in the same turn, 0 means none. Replies to older
-  questions are dropped. The size of the start must be known before `mpv_initialize`: it comes with `start()`.
+- **Chain:** what happens when the output is lost was looked up in the engine's source at our version and provoked with a small program:
+  - The engine never builds an output again by itself. After a lost graphics device it goes on without a word: presenting fails, the error is ignored, the picture stands still and the sound plays on.
+  - The next change of the picture's size then fails (`ResizeBuffers`). The engine frees the output **on its own thread**, before it says anything; the file ends, or plays on without its picture. Only the **next** file gets a new output, at another
+    address. So an address that was just asked for may already be freed when we follow it. Asking in the same turn does not help, and in the engine's own callback nothing may be asked.
+  - With `force-window=immediate` the output is made inside `mpv_initialize`. Nothing has been asked of the engine yet, so nothing can make it give the output up. There, on the worker, `display-swapchain` is read and referenced at once. It costs nothing: with `yes`
+    the output comes at the same time (about 190 ms), only later in the order.
+  - From then on our reference keeps the chain alive, and its address stays taken. At every `MPV_EVENT_VIDEO_RECONFIG` the address is asked for again (`mpv_get_property_async`) and **only compared**: another one, or none, means that the output is lost. It is never followed.
+  - `d3d11-composition-size` keeps the chain. A new size of it is known from `osd-dimensions`.
 - **`PictureChanged` never gets lost:** it belongs to the engine, not to a file. `forgetFile()` keeps it like `Ready`, and `App::Impl::handle` passes it on before the line `if (file == File::None) return;`. (`Message` belongs to the file and may go.) On the way out it comes with null first. At closing it
   cannot reach the window, because `App::shutdown()` clears the listeners before the engine ends: there the window lets go by itself (task 8).
-- **Way out:** the engine reports, with the prefix `cplayer`, "Error opening/initializing the VO window." (comes first, right at the start, because of `force-window=yes`) or "Error opening/initializing the selected video_out (--vo) device."
-  (`build/glass/runs/fallback/player.log`; `onEngineMessage` looks only at the prefix `file` today), or an output is there without a chain. The first of them counts, once: end this engine on the worker, start one with `Window`, ask again for everything that was asked (file, position, sound,
-  effects, tracks), report `PictureChanged`. Once per run, no message to the user, one log line `drawing way=window why=…`.
+- **Way out:** taken once, by the first of: the engine does not start in this way or has no chain then (no Direct3D 11), a file ends with `MPV_ERROR_VO_INIT_FAILED`, the comparison above finds another chain or none, or the graphics device of the chain says that it was removed
+  (asked when a new position arrives, so nothing polls). At the start the worker simply sets up a second engine with `Window`; nothing has been asked of the first. Later: take the picture out (`PictureChanged` with null), end this engine on a thread of its own, start one with `Window`,
+  ask again for everything that was asked (file, position, sound, effects, tracks). The user sees the same file go on; nothing is reported twice. Once per run, no message to the user, one log line `drawing way=window why=…`.
 - **HDR screen:** if the window's monitor runs in HDR at the start (`DisplayConfigGetDeviceInfo`, advanced colour on), use `Window` from the beginning: HDR then looks as in 1.0.0, the bars are solid. Asked on the worker, not on the UI thread. Asked again at `WM_DISPLAYCHANGE` and when the window reaches another monitor: if HDR came, the way out is taken with the next file that is opened, not in the middle of one. It never goes back within a run.
 - **Display on:** `SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED)` on the UI thread while a video plays, `ES_CONTINUOUS` on pause, end, stop and shutdown; in both ways of drawing.
   1.0.0 leaves this to the engine's window. Measure first with `CallNtPowerInformation(SystemExecutionState)` what `build/v1/AtomPlayer.exe` does for a film, a sound file and a paused film, and do the same: if it keeps the display on for sound too, so does 2.0.
@@ -233,7 +239,7 @@ struct CommandHost { … virtual bool effectsOpen() const { return false; }  vir
 - Order and first letters of all menus stay ("V, M, Enter" mirrors).
 
 **Tests:** all of `player_tests` run once per way of drawing; without an argument, as `ctest` and `package.ps1` call it, both one after the other; `--drawing window|composition` picks one. What the composition stage needs of `d3d11` and `dcomp` it links in `player_stage.h` (`#pragma comment(lib, …)`), because `tests.cmake` is task 1's. The engine option test knows the new ones; only the message-size tests go. New: `composition_shows_the_exact_frame` (frame number from our own window, 20 jumps),
-`a_rebuilt_output_is_noticed` (24 rebuilds, picture taken out before each), `an_opened_file_does_not_lose_the_chain` (load, stop, load within one turn), `no_direct3d_falls_back_to_a_window` (file, position, volume, rotation kept), `a_new_size_reaches_the_engine`, `the_chain_is_gone_before_the_engine`, `the_display_stays_on_only_while_a_video_plays`,
+`a_lost_output_is_noticed` (24 lost outputs, each with our reference still good and the picture taken out first), `an_opened_file_does_not_lose_the_chain` (load, stop, load within one turn), `no_direct3d_falls_back_to_a_window`, `a_lost_output_goes_on_in_a_window` (file, position, volume, rotation, tracks kept), `a_new_size_reaches_the_engine`, `the_chain_is_gone_before_the_engine`, `the_display_stays_on_only_while_a_video_plays`,
 `hostile_files_in_composition_mode` (all of `player_security.inl`), in `app_tests`: `the_chain_reaches_the_app_without_a_file`, `messages_keep_their_words`, `quick_taps_add_up_in_the_message`, `a_sound_file_has_messages_too`; `core_tests`: `test_switches_are_a_closed_list`.
 Colours: HDR10, HLG and SDR clip in both ways at most 2/255 apart (it was 1/255 in the glass test).
 
