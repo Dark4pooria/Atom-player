@@ -2,7 +2,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cwchar>
+#include <optional>
 #include <utility>
+
+#include "app/menu_bar.h"
 
 namespace atom {
 namespace {
@@ -15,12 +19,18 @@ constexpr float kAboveFooter = 12;
 constexpr float kUnderTitle = 2 * theme::glassInset + theme::glassTitle;
 constexpr int kLeaveMs = 160;
 
+// "Volume 30 %": the same loudspeaker as in the bar.
+Icon volumeIcon(const std::wstring& text) {
+    const long value = std::wcstol(text.c_str() + std::min(text.find_first_of(L"0123456789"), text.size()), nullptr, 10);
+    return value == 0 ? Icon::VolumeMute : value < 50 ? Icon::VolumeLow : Icon::VolumeHigh;
+}
+
 Icon iconOf(const Message& message) {
     using Kind = Message::Kind;
     switch (message.kind) {
     case Kind::Back: case Kind::Start: return Icon::Back10;
     case Kind::Forward: case Kind::End: return Icon::Forward10;
-    case Kind::Volume: return Icon::VolumeHigh;
+    case Kind::Volume: return volumeIcon(message.text);
     case Kind::Muted: return Icon::VolumeMute;
     case Kind::Speed: return Icon::Play;
     case Kind::Repeat: case Kind::Loop: return Icon::Repeat;
@@ -61,6 +71,8 @@ void Sign::say(const Message& message) {
     const float width = 2 * padding + (isSkip() ? kSkipIcon : kIcon) + kGap + words + detail;
     width_ = isSkip() && sameSign ? std::max(width_, width) : width;    // stands still while quick taps count up
 
+    std::optional<Window::Batch> together;                              // else a sign that is still leaving would flare up with its old words
+    if (Window* w = window(); w && w->hwnd() && !shown()) together.emplace(*w);
     setBounds(box());
     invalidate();
     show();
@@ -80,7 +92,7 @@ Rect Sign::box() const {
     if (w <= 0) return {};
     if (!overVideo_) return {around(area_.x + area_.w / 2), area_.bottom() - kAboveFooter - h, w, h};
     if (isSkip()) return {around(area_.x + area_.w * (isBack() ? kBack : kForward)), area_.y + std::floor(area_.h * kDown), w, h};
-    return {area_.x + theme::glassInset, area_.y + kUnderTitle + (menuRow_ ? kHeight + theme::glassInset : 0), w, h};
+    return {area_.x + theme::glassInset, area_.y + kUnderTitle + (menuRow_ ? MenuBar::kHeight + theme::glassInset : 0), w, h};
 }
 
 void Sign::places(const PlaceSink& say) const {
@@ -93,7 +105,7 @@ void Sign::paint(Painter& p) {
     const TextStyle style = skip ? TextStyle::Page : TextStyle::Medium;
     const float padding = skip ? kSkipPadding : kPadding, icon = skip ? kSkipIcon : kIcon;
     p.icon(iconOf(message_), {bounds_.x + padding, bounds_.y + (bounds_.h - icon) / 2, icon, icon},
-           message_.kind == Message::Kind::Warning ? theme::loop : theme::text);
+           message_.kind == Message::Kind::Warning ? theme::danger : theme::text);
 
     float x = bounds_.x + padding + icon + kGap;
     const float end = bounds_.right() - padding;

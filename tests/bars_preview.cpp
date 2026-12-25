@@ -300,13 +300,25 @@ void enter(Stage& s, const std::wstring& state) {
     movePointer(s, state);
 }
 
+// The screen is right, but PrintWindow now and then gives glass with the blur of a window that is gone. So: until three in a row are the same.
+Shot settled(HWND hwnd) {
+    Shot last = capture(hwnd);
+    for (int same = 1, tries = 0; same < 3 && tries < 20; ++tries) {
+        pump(60);
+        Shot next = capture(hwnd);
+        same = next.pixels == last.pixels ? same + 1 : 1;
+        last = std::move(next);
+    }
+    return last;
+}
+
 bool takePicture(const Scene& scene, const std::wstring& path) {
     Stage stage(scene.size, scene.form);
     enter(stage, scene.name);
     pump(300);                                    // the compositor draws the blur of a new layer a few frames later
     movePointer(stage, scene.name);               // once more: Windows soon sees that no pointer is there
     stage.paintNow();
-    return save(capture(stage.hwnd()), path);
+    return save(settled(stage.hwnd()), path);
 }
 
 int takePictures(const std::filesystem::path& folder) {

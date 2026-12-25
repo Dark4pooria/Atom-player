@@ -214,6 +214,34 @@ TEST(the_wheel_works_everywhere_on_a_bar) {
     }
 }
 
+TEST(the_volume_follows_the_pointer_past_100) {
+    for (const Form form : {Form::Video, Form::List}) {
+        Stage stage({1000, 400}, form);
+        stage.playFilm();
+        stage.app.setVolume(80);
+        const Rect slider = placesOf(stage.controls()).at("volume");
+        Slider likeIt(0, 200, 100, 5);
+        likeIt.setBounds(slider);
+        const auto at = [&](double value) { return likeIt.pointAt(value); };
+        stage.mouse(WM_MOUSEMOVE, at(80));
+        stage.mouse(WM_LBUTTONDOWN, at(80), MK_LBUTTON);
+        for (double value = 85; value <= 150; value += 5) {
+            stage.mouse(WM_MOUSEMOVE, at(value), MK_LBUTTON);
+            CHECK_NEAR(stage.app.audio().volume, value, 2);
+        }
+        CHECK(placesOf(stage.controls()).contains("percent"));
+        CHECK_EQ(placesOf(stage.controls()).at("volume").x, slider.x);  // or the next move would leap to 200 %
+        stage.mouse(WM_LBUTTONUP, at(150));
+        CHECK_NEAR(stage.app.audio().volume, 150, 2);
+
+        stage.app.setVolume(80);                                        // a double click is 100 %, also above it
+        stage.click(at(160));
+        stage.mouse(WM_LBUTTONDBLCLK, at(160), MK_LBUTTON);
+        stage.mouse(WM_LBUTTONUP, at(160));
+        CHECK_EQ(stage.app.audio().volume, 100);
+    }
+}
+
 TEST(a_click_on_bare_glass_does_nothing) {
     Stage stage;
     stage.playFilm();
@@ -221,6 +249,10 @@ TEST(a_click_on_bare_glass_does_nothing) {
     const std::string before = everything(stage, left);
     stage.click({bar.x + 3, middle(bar).y});
     CHECK_EQ(everything(stage, left), before);
+    stage.menus->show();
+    stage.arrange();
+    const Rect row = stage.menus->bounds();
+    CHECK(stage.menus->onMouseDown({.pos = {row.x + 1, middle(row).y}, .left = true}));
 }
 
 TEST(quick_taps_change_one_sign) {
@@ -258,6 +290,59 @@ TEST(quick_taps_change_one_sign) {
     stage.sign->hide(0);
     stage.app.playIndex(0);                                             // tells of everything, old messages too
     CHECK(!sign.shown());
+}
+
+TEST(a_tap_while_the_sign_leaves_brings_it_back_whole) {
+    const SolidGlass solid;
+    Stage stage;
+    stage.playFilm();
+    stage.app.changeVolume(5);
+    stage.paintNow();
+    pump(100);
+    stage.sign->hide(160);
+    pump(90);
+    stage.paintNow();
+    const unsigned commits = compositionCommits();
+    stage.app.skip(10);
+    CHECK(compositionCommits() == commits || !GetUpdateRect(stage.hwnd(), nullptr, FALSE));    // or the old words would flare up for a frame
+    const Shot at = capture(stage.hwnd());
+    pump(300);                                                          // longer than the leaving would have taken
+    const Rect box = stage.sign->bounds();
+    CHECK(stage.sign->shown());
+    CHECK(samePixels(at, capture(stage.hwnd()), box, 1));
+    CHECK(nearest(at, box, theme::text, 1) < 12);
+}
+
+TEST(the_sign_shows_the_loudspeaker_of_the_bar) {
+    const Scaled large(3);
+    const SolidGlass solid;
+    Stage stage;
+    stage.playFilm();
+    const auto picture = [&](int percent, const wchar_t* text) {
+        stage.app.setVolume(percent);
+        stage.sign->hide(0);
+        stage.sign->say({.kind = Message::Kind::Volume, .text = text});
+        stage.paintNow();
+        return capture(stage.hwnd());
+    };
+    const Shot none = picture(0, L"Volume 0 %"), low = picture(30, L"Volume 30 %"), high = picture(80, L"Volume 80 %");
+    Rect icon = stage.sign->bounds();
+    icon.w = icon.h;                                                    // the words begin behind it
+    icon = icon.inset(6, 6);
+    CHECK(!samePixels(none, low, icon, 3));
+    CHECK(!samePixels(low, high, icon, 3));
+}
+
+TEST(a_warning_is_red_and_not_yellow_like_a_section) {
+    const Scaled large(3);
+    const SolidGlass solid;
+    Stage stage;
+    stage.playFilm();
+    stage.sign->say({.kind = Message::Kind::Warning, .text = L"This file has no times."});
+    stage.paintNow();
+    const Shot shot = capture(stage.hwnd());
+    CHECK(nearest(shot, stage.sign->bounds(), theme::danger, 3) < 12);
+    CHECK(nearest(shot, stage.sign->bounds(), theme::loop, 3) > 40);
 }
 
 TEST(the_sign_is_there_within_a_frame) {
@@ -379,6 +464,8 @@ TEST(bars_say_their_places) {
     CHECK_EQ(joined(namesOf(title)), "close maximize menu minimize title update view");
     checkNothingOverlaps(controls, stage.bar->bounds(), "floating bar");
     checkNothingOverlaps(title, stage.title->bounds(), "glass title");
+    const auto across = [&](const char* name) { return middle(title.at(name)).x; };
+    CHECK(across("minimize") - across("view") > across("maximize") - across("minimize"));     // two groups
     const Shot shot = capture(stage.hwnd());
     const auto is = [&](Rect r, Color color) { return nearest(shot, r, color, 1) < 12; };
     CHECK(is(controls.at("play"), theme::accent));
@@ -467,6 +554,13 @@ TEST(every_icon_says_its_key) {
         }
     }
     CHECK_EQ(film.controls().tooltipAt(middle(placesOf(film.controls()).at("forward"))), std::wstring(L"Forward 10 seconds (Right)"));
+
+    const auto ofTitle = [](const Stage& stage, const char* name) { return stage.title->tooltipAt(middle(placesOf(*stage.title).at(name))); };
+    CHECK_EQ(ofTitle(film, "menu"), std::wstring(L"Menu (Alt)"));
+    CHECK_EQ(ofTitle(film, "view"), std::wstring(L"Playlist (L)"));
+    Stage narrow({480, 320});                                           // the blue point says what it stands for
+    narrow.title->setUpdate(L"Update ready", L"Restart into Atom Player 2.0.1");
+    CHECK_EQ(ofTitle(narrow, "menu"), std::wstring(L"Menu (Alt). Update ready: see Help"));
 }
 
 TEST(long_names_are_cut) {
@@ -502,6 +596,7 @@ TEST(a_bar_repaints_only_what_has_changed) {
     stage.controls().refresh(kAll, false, false);
     stage.controls().refresh(kPosition, false, false);
     stage.title->setTitle(stage.app.title());
+    stage.title->setUpdate({}, {});
     CHECK(!stale());
     stage.app.seekFraction(.6, false);
     CHECK(stale());

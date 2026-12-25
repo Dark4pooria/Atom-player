@@ -20,6 +20,7 @@ public:
     bool isDragArea(ui::Point) const;                       // moves the window
     ui::CaptionButtons& captions() const { return *captions_; }
     void places(const PlaceSink&) const;
+    std::wstring tooltipAt(ui::Point) const override;       // of the part at this point
 
     void layout() override;
     void paint(ui::Painter&) override;

@@ -58,7 +58,6 @@ GlassTitle::GlassTitle() {
     playlist_->setTooltip(L"Playlist (L)");
     playlist_->onClick = [this] { if (onPlaylist) onPlaylist(); };
     captions_ = emplace<CaptionButtons>();
-    setUpdate({}, {});
 }
 
 void GlassTitle::setTitle(std::wstring title) {
@@ -68,9 +67,10 @@ void GlassTitle::setTitle(std::wstring title) {
 }
 
 void GlassTitle::setUpdate(std::wstring text, std::wstring tooltip) {
+    update_->setTooltip(std::move(tooltip));
+    if (text == updateText_) return;
     updateText_ = std::move(text);
     update_->setText(updateText_);
-    update_->setTooltip(std::move(tooltip));
     layout();
     invalidate();
 }
@@ -97,19 +97,25 @@ bool GlassTitle::isDragArea(Point p) const {
     return !on(update_) && !on(menu_) && !on(playlist_);
 }
 
+std::wstring GlassTitle::tooltipAt(Point at) const {
+    for (const Widget* part : std::initializer_list<const Widget*>{update_, menu_, playlist_, captions_})
+        if (part->visible() && part->hitTest(at)) return part->tooltipAt(at);
+    return {};
+}
+
 void GlassTitle::layout() {
     const float middle = bounds_.y + bounds_.h / 2, out = maximized_ ? theme::glassInset : 0;
     const auto button = [middle](float x, float w) { return Rect{x, middle - kButton / 2, w, kButton}; };
     float right = bounds_.right() - kEdge - captions_->preferredWidth();
     captions_->setBounds({right, bounds_.y - out, bounds_.right() + out - right, middle + CaptionButtons::kHeight / 2 - bounds_.y + out});
-    playlist_->setBounds(button(right -= kButton + 1, kButton));
+    playlist_->setBounds(button(right -= kButton + kGap, kButton));
     menu_->setBounds(button(right -= kButton, kButton));
 
     const float left = bounds_.x + kPadding + kTile + kGap, words = update_->preferredWidth();
     const bool fits = !updateText_.empty() && right - words - kGap - left >= kLeastName;
     update_->setVisible(fits);
     menu_->setPoint(!fits && !updateText_.empty());
-    menu_->setTooltip(fits || updateText_.empty() ? L"Menu" : L"Menu: " + updateText_);
+    menu_->setTooltip(fits || updateText_.empty() ? L"Menu (Alt)" : L"Menu (Alt). " + updateText_ + L": see Help");
     if (fits) update_->setBounds(button(right -= words, words));
     name_ = {left, bounds_.y, std::max(0.0f, right - kGap - left), bounds_.h};
 }

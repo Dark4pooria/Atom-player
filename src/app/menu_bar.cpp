@@ -93,10 +93,8 @@ void MenuBar::paint(Painter& p) {
 
 bool MenuBar::onMouseDown(const MouseEvent& e) {
     if (!e.left) return false;
-    const size_t i = itemAt(e.pos);
-    if (i == npos) return false;
-    open(i);
-    return true;
+    if (const size_t i = itemAt(e.pos); i != npos) open(i);
+    return true;                                            // also on the bare glass: not for what lies below
 }
 
 void MenuBar::onMouseMove(const MouseEvent& e) { light(hot_, itemAt(e.pos)); }

@@ -277,8 +277,10 @@ struct ControlBar::Impl {
         for (int p = 0; p < kParts; ++p) part[p]->setVisible(shown[p]);
     }
 
+    // In both forms the number above 100 % stands before the slider. Behind it, it would push the slider away from below the pointer,
+    // and a drag to 105 % would leap to 200.
     void arrangeFooter(Rect b) {
-        static constexpr std::array kRow{Previous, Back, Play, Forward, Next, Stop, Ab, Time, Seek, Left, Speaker, Volume, Percent, Effects, View, Full};
+        static constexpr std::array kRow{Previous, Back, Play, Forward, Next, Stop, Ab, Time, Seek, Left, Speaker, Percent, Volume, Effects, View, Full};
         for (const Part p : {Repeat, Subtitles}) hide(p);          // in the playlist view they are above the list
         widths[Seek] = 0;
         const auto room = [&] { return b.w - 2 * kFooterPadding - widthOf(kRow, kFooterGap); };
@@ -290,7 +292,7 @@ struct ControlBar::Impl {
     void arrangeGlass(Rect b) {
         static constexpr std::array kTimes{Time, Seek, Left};
         static constexpr std::array kLeft{Repeat, Ab, Subtitles, Stop};
-        static constexpr std::array kMiddle{Previous, Back, Play, Forward, Next}, kRight{Speaker, Volume, Percent, Effects, Full};
+        static constexpr std::array kMiddle{Previous, Back, Play, Forward, Next}, kRight{Speaker, Percent, Volume, Effects, Full};
         hide(View);                              // it is in the glass title
         const float x = b.x + kGlassPadding, width = b.w - 2 * kGlassPadding, second = b.y + kSecondLine;
         widths[Seek] = 0;
