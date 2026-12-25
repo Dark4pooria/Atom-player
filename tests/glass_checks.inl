@@ -386,6 +386,35 @@ TEST(a_layer_moves_with_its_glass) {
     CHECK_COLOR(shot.at(284, 184), behindGlass(0xE00000), 4);     // not darker near the edge of the window
 }
 
+// The user drags the edge of the window: buffers have room to grow meanwhile, and the exact size again at the end.
+TEST(a_bar_stays_at_the_edge_while_the_window_is_resized) {
+    const AsWindowsSays normal;
+    struct Sized : Screen {
+        Layer* bar = nullptr;
+        void onLayout(Size s) override { if (bar) bar->setBounds({10, s.h - 60, s.w - 20, 50}); }
+    } screen;
+    screen.film.show(0xFFFFFFu);
+    screen.bar = screen.layer({10, 340, 620, 50});
+    screen.bar->show();
+    screen.appear();
+    SendMessageW(screen.hwnd(), WM_ENTERSIZEMOVE, 0, 0);
+    for (int i = 1; i <= 30; ++i) {
+        const int w = 640 - 11 * i, h = 400 - 6 * i;
+        const unsigned commits = compositionCommits();
+        SetWindowPos(screen.hwnd(), nullptr, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        CHECK_EQ(compositionCommits(), commits + 1);          // bar, glass and base go together
+        if (i % 10) continue;
+        const Shot shot = capture(screen.hwnd());
+        CHECK_COLOR(shot.at(w / 2, h - 35), behindGlass(0xFFFFFF), 3);
+        CHECK_COLOR(shot.at(w - 14, h - 35), behindGlass(0xFFFFFF), 6);
+        CHECK(part(shot.at(w - 5, h - 35), 8) > part(behindGlass(0xFFFFFF), 8) + 20);
+    }
+    SendMessageW(screen.hwnd(), WM_EXITSIZEMOVE, 0, 0);
+    const SIZE client{640 - 330, 400 - 180};
+    CHECK_EQ(bufferBytes(), static_cast<size_t>((client.cx * client.cy + client.cx * (60 + 32)) * 4 * 2));      // the shadow is cut at three edges
+    CHECK_COLOR(capture(screen.hwnd()).at(150, client.cy - 35), behindGlass(0xFFFFFF), 3);
+}
+
 TEST(the_window_without_base_shows_the_picture) {
     const AsWindowsSays normal;
     Screen screen;
@@ -496,6 +525,23 @@ TEST(a_popup_blurs_the_main_window_at_the_right_place) {
         pump(400);
         CHECK_COLOR(capture(popup.hwnd()).at(around + px(120), around + px(80)), behindGlass(0xFFFFFF), 3);
     }
+}
+
+TEST(a_popup_fades_with_its_glass) {
+    const AsWindowsSays normal;
+    Screen screen;
+    screen.film.show(0xFFFFFFu);
+    screen.appear();
+    Popup popup(screen, {200, 200, 340, 320});
+    popup.fadeTo(0, 0);
+    popup.appear();
+    CHECK_COLOR(capture(popup.hwnd()).at(94, 84), 0u, 0);
+    popup.fadeTo(1, 400);
+    pump(120);
+    const int half = part(capture(popup.hwnd()).at(94, 84), 8), full = part(behindGlass(0xFFFFFF), 8);
+    CHECK(half > 8 && half < full - 6);
+    pump(450);
+    CHECK_COLOR(capture(popup.hwnd()).at(94, 84), behindGlass(0xFFFFFF), 3);
 }
 
 TEST(a_new_picture_chain_reaches_every_glass) {
