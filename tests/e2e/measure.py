@@ -5,8 +5,8 @@
 
 Parts: start, skips, clock, load, film, growth; without any, all of them (about 35 minutes with 1.0.0 beside it, 20 alone).
 Both programs run in turn, so whatever else the PC does meets them alike. Each run is written to the file at once; called again with
-the same file, it goes on where it stopped and repeats the runs in which the PC was not quiet. The end prints the tables of docs/performance.md. The windows of "load" and "film" lie
-on top, on the second screen if there is one: do not cover them, and leave the PC alone meanwhile.
+the same file, it goes on where it stopped and repeats the runs in which the PC was not quiet. The end prints the tables of docs/performance.md. Nearly all windows lie on top,
+on the second screen if there is one: do not cover them, and leave the PC alone meanwhile.
 """
 import argparse
 import hashlib
@@ -32,7 +32,7 @@ from harness import Player  # noqa: E402
 from measure_report import NEW, OLD  # noqa: E402
 from old_player import OldPlayer  # noqa: E402
 from support import BARE, FPS, Env, check  # noqa: E402
-from test_arrow_keys import CLIP, UHD, timed_jumps  # noqa: E402
+from test_arrow_keys import CLIP, UHD  # noqa: E402
 from win32 import VK_LEFT, VK_RIGHT, VK_SPACE  # noqa: E402
 
 SOUND = "audio/flac.flac"
@@ -49,10 +49,11 @@ class Lengths:
     film: float = 60
     files: int = 200
     skips: int = 1000
+    taps: int = 9
     clock: tuple[int, ...] = (11, 10, 10)       # taps right, left, right: the clip is only two minutes long
 
 
-LONG, SHORT = Lengths(), Lengths(load=1, film=4, files=5, skips=20, clock=(2, 2, 2))
+LONG, SHORT = Lengths(), Lengths(load=1, film=4, files=5, skips=20, taps=3, clock=(2, 2, 2))
 lengths = LONG
 
 
@@ -66,9 +67,28 @@ def first_picture(env: Env, clip: str = "") -> Values:
 
 def skips(env: Env, clip: str, fps: int) -> Values:
     with env.paused(clip) as (player, frame):
-        first, exact = timed_jumps(player, frame, fps)
+        first, exact = timed_skips(player, frame, [(VK_RIGHT, 10 * fps)] * lengths.taps, rest=0.5)
     with env.paused(clip) as (player, _):
-        return {"first": first, "exact": exact, "position": [time_to_position(player) for _ in range(8)]}
+        return {"first": first, "exact": exact, "position": [time_to_position(player) for _ in range(lengths.taps)]}
+
+
+def timed_skips(player: Player, aim: int, taps: list[tuple[int, int]], every: float = 0, rest: float = 0) -> tuple[list[float], list[float]]:
+    """Milliseconds from each key until any new picture and until the exact one are on the screen.
+    taps: key and how many frames it skips. every, rest: seconds from key to key, and from the exact picture to the next key."""
+    first, exact = [], []
+    on_top(player)
+    time.sleep(0.5)
+    with screen.Eye(player.main) as eye:
+        for key, frames in taps:
+            before, aim, begin = aim, aim + frames, time.perf_counter()
+            player.press(key)
+            seen = eye.watch(3, until=lambda frame: abs(frame - aim) <= 1)
+            new = [s for s in seen if s.frame is not None and abs(s.frame - before) > 1]
+            check(new and abs(new[-1].frame - aim) <= 1, f"frame {aim} did not come, only {[s.frame for s in seen]}")
+            first.append(new[0].ms - begin * 1000)
+            exact.append(new[-1].ms - begin * 1000)
+            time.sleep(max(0, max(begin + every, new[-1].ms / 1000 + rest) - time.perf_counter()))
+    return first, exact
 
 
 def time_to_position(player: Player) -> float:
@@ -83,15 +103,9 @@ def time_to_position(player: Player) -> float:
 def skips_in_a_row(env: Env, switches: tuple[str, ...] = ()) -> Values:
     """0.7 s apart: the graphics card slows its decoder down only after about 11 s in which nothing but the film changes."""
     right, left, again = lengths.clock
-    exact = []
-    with env.paused(CLIP, switches=switches) as (player, aim):
-        for key, way in ((VK_RIGHT, 1),) * right + ((VK_LEFT, -1),) * left + ((VK_RIGHT, 1),) * again:
-            begin = time.perf_counter()
-            aim += way * 10 * FPS
-            player.press(key)
-            player.wait_frame(lambda now: abs(now - aim) <= 1)
-            exact.append((time.perf_counter() - begin) * 1000)
-            time.sleep(max(0, begin + 0.7 - time.perf_counter()))
+    taps = [(VK_RIGHT, 10 * FPS)] * right + [(VK_LEFT, -10 * FPS)] * left + [(VK_RIGHT, 10 * FPS)] * again
+    with env.paused(CLIP, switches=switches) as (player, frame):
+        _, exact = timed_skips(player, frame, taps, every=0.7)
     half = len(exact) // 2 + 1
     return {"exact": exact[:half], "exact late": exact[half:]}
 

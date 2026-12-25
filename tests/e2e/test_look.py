@@ -16,10 +16,6 @@ SIGN_SECONDS = 1.5                  # the sign has left again
 SOLID = (0x26, 0x27, 0x2B)          # glass without a blur
 
 
-def between_the_bars(player: Player) -> Image:
-    return player.uncovered()
-
-
 def text_box(picture: Image) -> Place | None:
     """The rectangle around everything that is as bright as text."""
     lit = [(x, y) for y in range(0, picture.height, 2) for x in range(0, picture.width, 2) if max(picture.pixel(x, y)) > 150]
@@ -34,11 +30,11 @@ def sign_shows(player: Player, text: str) -> None:
     """The log names the last sign, the screen shows one on the side of its direction, and it leaves."""
     check(win32.wait_until(lambda: (signs := player.logged("sign")) and signs[-1].fields["text"] == text, 1),
           f"signs {[e.fields['text'] for e in player.logged('sign')]}, the last should be {text}")
-    box = win32.wait_until(lambda: text_box(between_the_bars(player)), 0.6)
+    box = win32.wait_until(lambda: text_box(player.uncovered()), 0.6)
     check(box, f"the sign {text} is not on the screen")
     middle, width = box[0] + box[2] / 2, player.place("picture")[2]
     check(middle > width / 2 if text.startswith("+") else middle < width / 2, f"the sign {text} is on the wrong side: {box} of {width}")
-    check(win32.wait_until(lambda: not text_box(between_the_bars(player)), SIGN_SECONDS + 1), f"the sign {text} stays")
+    check(win32.wait_until(lambda: not text_box(player.uncovered()), SIGN_SECONDS + 1), f"the sign {text} stays")
 
 
 def the_sign_adds_up_quick_taps(env: Env):

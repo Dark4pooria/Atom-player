@@ -1,6 +1,7 @@
 """Watches the screen itself, as a person does: which frame of a test clip is on it, and since when. Uses Windows' desktop duplication,
 so it works for every player alike. The watched window must lie on top. For measure.py; the tests need none of it."""
 import ctypes
+import time
 from ctypes import wintypes as w
 from dataclasses import dataclass
 
@@ -90,6 +91,9 @@ class Eye:
         if not self.copy:
             raise OSError("Windows does not let this program watch the screen")
         self.width = self.area.right - self.area.left
+        frequency = ctypes.c_int64()
+        ctypes.windll.kernel32.QueryPerformanceFrequency(ctypes.byref(frequency))
+        self.frequency = frequency.value
         self.line = self.device.get(5, ctypes.byref(TextureDesc(self.width, 1, 1, 1, BGRA8, 1, 0, STAGING, 0, CPU_READ, 0)), None)
 
     def __enter__(self) -> "Eye":
@@ -115,23 +119,18 @@ class Eye:
             a += 1
         raise OSError("no graphics card shows the monitor of this window")
 
-    def watch(self, seconds: float) -> list[Seen]:
-        """Every new picture of the screen in this time."""
-        seen, frequency = [], ctypes.c_int64()
-        ctypes.windll.kernel32.QueryPerformanceFrequency(ctypes.byref(frequency))
-        now = ctypes.c_int64()
-        ctypes.windll.kernel32.QueryPerformanceCounter(ctypes.byref(now))
-        end = now.value + int(seconds * frequency.value)
-        while now.value < end:
+    def watch(self, seconds: float, until=lambda frame: False) -> list[Seen]:
+        """Every new picture of the screen in this time, or until one shows a frame that is accepted."""
+        seen, end = [], time.perf_counter() + seconds
+        while time.perf_counter() < end and not (seen and seen[-1].frame is not None and until(seen[-1].frame)):
             info, resource = FrameInfo(), ctypes.c_void_p()
             result = self.copy.call(8, 100, ctypes.byref(info), ctypes.byref(resource))       # AcquireNextFrame
-            ctypes.windll.kernel32.QueryPerformanceCounter(ctypes.byref(now))
             if result == WAIT_TIMEOUT:
                 continue
             if result != S_OK:
                 raise OSError(f"the screen can no longer be watched: {result:#x}")
             if info.presented:
-                seen.append(Seen(info.presented * 1000 / frequency.value, self._number(Com(resource)), info.composed))
+                seen.append(Seen(info.presented * 1000 / self.frequency, self._number(Com(resource)), info.composed))
             Com(resource).release()
             self.copy.call(14)                                              # ReleaseFrame
         return seen

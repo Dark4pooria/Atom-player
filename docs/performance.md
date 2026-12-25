@@ -8,8 +8,8 @@ How it is measured: `python tests/e2e/measure.py <exe> <media> --against <AtomPl
 Windows 11). Both programs run in turn, round by round, each run with fresh settings, so whatever else the PC does meets both alike. A run
 in which somebody touched the keyboard is thrown away and done again. The tables show the median of all rounds and the worst single value.
 
-- Times go from the key, or from the start of the program, to the change in the player's own window (captured with PrintWindow). One capture
-  takes about 13 ms, for both programs, so short times are upper bounds.
+- Times of a skip go from the key to the picture on the screen itself (desktop duplication): every frame of the test films carries its number.
+  The time until the position changes is read from the player's own window (PrintWindow); a capture takes about 13 ms for that alone.
 - 2.0 is measured as people see it, with its controls over the film. While a film runs, they leave after 2.5 s; "with the controls on show"
   means that the mouse kept moving.
 - "31 in a row": when nothing but the film changes on the screen, the driver of the graphics card slows its video decoder down after about
@@ -17,8 +17,8 @@ in which somebody touched the keyboard is thrown away and done again. The tables
   only happens with the test switch `ATOM_TEST=bare`. So this state is measured too, but nothing is asked of it.
 - The blur of the glass is not the work of the player but of the desktop (`dwm.exe`), which puts all windows together. The load of the
   desktop therefore stands beside that of the player; it contains everything else on the screen as well.
-- Lost and late pictures are read off the screen itself (desktop duplication): every frame of the 4K60 film carries its number. A number
-  that never came is lost; a frame that stood longer than 25 ms, one and a half of its time, is late.
+- Lost and late pictures are read off the screen in the same way. A number that never came is lost; a frame that stood longer than 25 ms,
+  one and a half of its time, is late.
 
 What is allowed: 5 % or 5 ms more than 1.0.0, whichever is larger; 15 ms more for the exact picture in 4K; 10 ms more until the window is on
 the screen; 25 MB more memory; not one lost picture more. The limits that 1.0.0 had to keep stay as they were.
