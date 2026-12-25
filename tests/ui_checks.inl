@@ -3,6 +3,8 @@
 struct Pad : Window {
     Pad() {
         create({.title = L"checks", .bounds = {0, 0, 400, 400}});
+        const int px = static_cast<int>(400 * scale());                          // the same room on every monitor
+        SetWindowPos(hwnd(), nullptr, 0, 0, px, px, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         paintNow();
     }
     LPARAM px(Point p) const { return MAKELPARAM(std::lround(p.x * scale()), std::lround(p.y * scale())); }
