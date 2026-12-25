@@ -65,7 +65,7 @@ struct LibraryView::Impl {
 
     PlaylistRows playlist;
     std::vector<uint32_t> playlistIds;                                // of the rows on show, to keep the selection on its files
-    struct Mark { size_t current = Playlist::npos; double duration = -1; bool operator==(const Mark&) const = default; } mark;
+    struct Mark { uint32_t file = 0; double duration = -1; bool operator==(const Mark&) const = default; } mark;      // what runs, 0 = nothing
     FolderRows folder;
     FolderReader reader;
 
@@ -170,6 +170,8 @@ struct LibraryView::Impl {
                 if (std::ranges::binary_search(chosen, playlistIds[row])) again.push_back(row);
             list->modelChanged();
             list->setSelection(std::move(again));
+        } else {
+            list->invalidate();                                       // a length or a warning sign may be new
         }
         if (section == Section::Playlist) path->setDetail(playlist.summary());
         arrange();
@@ -178,13 +180,13 @@ struct LibraryView::Impl {
     void playbackChanged() {
         sidebar->setRunning(running(), app.title());
         const size_t current = app.playlist().current();
-        const Mark now{current, current == Playlist::npos ? -1 : app.playlist().at(current).duration};
+        const Mark now = current == Playlist::npos ? Mark{} : Mark{app.playlist().at(current).id, app.playlist().at(current).duration};
         if (now == mark) return;
-        const bool moved = std::exchange(mark, now).current != current;
+        const bool started = std::exchange(mark, now).file != now.file;
         if (section == Section::Playlist) path->setDetail(playlist.summary());
         if (!showsPlaylist()) return;
         list->invalidate();
-        if (moved) revealCurrent();
+        if (started) revealCurrent();
     }
 
     // Also while the next file opens: the last picture stays until then, and so does its kind.

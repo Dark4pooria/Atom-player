@@ -15,13 +15,19 @@ namespace {
 
 using namespace ui;
 
-constexpr float kPadding = 13, kGap = 10, kTile = 26, kTileRadius = 8, kIcon = 16, kPlayIcon = 14, kTime = 44, kLongTime = 52, kSize = 60, kChevron = 12, kChevronAir = 3;
+constexpr float kPadding = 13, kGap = 10, kTile = 26, kTileRadius = 8, kIcon = 16, kPlayIcon = 14, kTime = 44, kFigure = 8, kSize = 64, kChevron = 12, kChevronAir = 3;
 // The running file: position, length and a bar, on sheets from 420 on.
-constexpr float kProgress = 120, kProgressFrom = 420 - 2 - 2 * theme::rowInset, kWordsTop = 7, kWords = 15, kBarTop = 25, kBar = 4;
+constexpr float kProgress = 120, kWordGap = 6, kProgressFrom = 420 - 2 - 2 * theme::rowInset, kWordsTop = 7, kWords = 15, kBarTop = 25, kBar = 4;
+
+constexpr double kLongest = 1e9;                                     // seconds; anything longer is a broken time stamp, as formatTime() has it
 
 Rect tileOf(Rect body) { return {body.x + kPadding, body.y + (body.h - kTile) / 2, kTile, kTile}; }
 Rect rightOf(Rect body, float width) { return {body.right() - kPadding - width, body.y, width, body.h}; }
-Rect timeOf(Rect body, double length) { return rightOf(body, length < 36'000 ? kTime : kLongTime); }           // ten hours need a figure more
+Rect timeOf(Rect body, double length) {                               // ten hours need a figure more, and so on
+    float width = kTime;
+    for (double most = 36'000; most <= length && most < kLongest; most *= 10) width += kFigure;
+    return rightOf(body, width);
+}
 Rect chevronOf(Rect body) { return rightOf({body.x, body.y, body.w + kChevronAir, body.h}, kChevron); }       // its tip below the figures
 Rect between(Rect tile, Rect detail) { return {tile.right() + kGap, detail.y, std::max(0.0f, detail.x - kGap - tile.right() - kGap), detail.h}; }
 
@@ -103,7 +109,7 @@ std::wstring PlaylistRows::summary() const {
     double total = 0;
     for (size_t i = 0; i < playlist_.size(); ++i) {
         const double length = playlist_.at(i).duration;
-        if (length < 0) return filesText(playlist_.size());
+        if (!(length >= 0 && length < kLongest)) return filesText(playlist_.size());
         total += length;
     }
     return filesText(playlist_.size()) + L", " + roughLength(total) + L" in total";
@@ -152,8 +158,10 @@ void PlaylistRows::paintRow(Painter& p, size_t row, Rect r, bool selected, bool)
         return;
     }
     const Rect words{progress.x, progress.y, progress.w, kWords}, bar{progress.x, r.y + kBarTop, progress.w, kBar};
-    p.text(formatTime(position_), words, TextStyle::Heading, theme::text);
-    if (item.duration >= 0) p.text(L"of " + formatTime(item.duration), words, TextStyle::TimeSmall, theme::textSecondary, Align::Right);
+    const std::wstring now = formatTime(position_), whole = item.duration >= 0 ? L"of " + formatTime(item.duration) : L"";
+    p.text(now, words, TextStyle::Heading, theme::text);
+    if (measureText(now, TextStyle::Heading) + kWordGap + measureText(whole, TextStyle::TimeSmall) <= words.w)     // a broken file may claim to last for years
+        p.text(whole, words, TextStyle::TimeSmall, theme::textSecondary, Align::Right);
     p.fillRounded(bar, bar.h / 2, theme::trackOnGlass);
     if (const float w = static_cast<float>(bar.w * done()); w > 0) p.fillRounded({bar.x, bar.y, std::max(w, bar.h), bar.h}, bar.h / 2, theme::accentBar);
 }

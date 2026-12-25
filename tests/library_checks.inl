@@ -522,12 +522,29 @@ TEST(the_total_is_told_only_when_known) {
     CHECK(rows.summary() == L"2 files");
     list.setDuration(list.at(1).id, 300);
     CHECK(rows.summary() == L"2 files, 25 min in total");
+    list.setDuration(list.at(0).id, 1e12);           // a broken time stamp
+    CHECK(rows.summary() == L"2 files");
     list.remove({0});
     CHECK(rows.summary() == L"1 file, 5 min in total");
     FolderRows folder;
     CHECK(folder.summary() == L"No files");
     folder.listing = readFolder({sampleRoot + L"\\Videos"});
     CHECK(folder.summary() == L"2 folders, 7 files");
+}
+
+TEST(the_way_to_a_folder_with_a_long_name) {
+    Library lib({});
+    auto* path = lib.root().emplace<PathBar>();
+    const std::wstring name = L"Holiday films of the whole family from the first summer at the lake to the last one";
+    path->setBounds({300, 50, 260, 52});
+    path->setPath({L"Videos", name, L"Norway"});
+    const ui::Rect title = path->titleBounds();
+    const ui::Point step{title.x + 40, title.bottom() + 8};
+    CHECK(path->tooltipAt(step) == name);
+    CHECK(path->tooltipAt({title.x + 10, title.y + 10}).empty());               // Norway fits
+    path->setPath({L"Videos", L"Holidays", name});
+    CHECK(path->tooltipAt(step).empty());
+    CHECK(path->tooltipAt({title.x + 10, title.y + 10}) == name);
 }
 
 // ---- rows --------------------------------------------------------------------------------------------------------
@@ -560,6 +577,49 @@ TEST(a_tooltip_tells_the_name_that_is_cut) {
     CHECK(rows.tooltip(1, body).starts_with(L"This file could not be played."));
     CHECK(rows.tooltip(2, body) == files.at(2).title);
     CHECK(rows.tooltip(2, {0, 0, 900, 38}).empty());
+}
+
+TEST(times_and_sizes_have_room) {
+    struct Open : LibraryRows { static ui::Rect name(const LibraryRows& rows, ui::Rect body) { return (rows.*&Open::nameBounds)(0, body); } };
+    const ui::Rect body{0, 0, 400, 38};
+    const auto room = [&](const LibraryRows& rows) { return body.right() - 13 - (Open::name(rows, body).right() + 10); };
+    Playlist files;
+    files.add({L"C:\\a.mkv"});
+    const PlaylistRows rows(files);
+    for (const double length : {-1.0, 0.0, 35'999.0, 36'000.0, 359'999.0, 360'000.0, 999'999'999.0, 1e9, 1e300, std::numeric_limits<double>::infinity()}) {
+        files.setDuration(files.at(0).id, length);
+        CHECK(room(rows) >= ui::measureText(formatTime(length), ui::TextStyle::TimeSmall) && room(rows) < 90);
+    }
+    FolderRows folder;
+    for (const uint64_t size : {0ull, 1023ull, 1023ull << 10, 1023ull << 20, 1023ull << 30}) {
+        folder.listing.entries = {{.name = L"a.mkv", .size = size}};
+        wchar_t text[32];
+        StrFormatByteSizeW(size, text, ARRAYSIZE(text));
+        CHECK(room(folder) >= ui::measureText(text, ui::TextStyle::TimeSmall));
+    }
+}
+
+TEST(a_length_of_years_does_not_lie_on_the_position) {
+    Library lib;
+    lib.app.playIndex(1);
+    lib.app.togglePlay();
+    auto& files = const_cast<Playlist&>(lib.app.playlist());
+    const auto inked = [&](double length, double position) {                    // columns with something to read, right of the position
+        files.setDuration(files.at(1).id, length);
+        const_cast<PlayerState&>(lib.app.player()).position = position;
+        lib.library->refresh(kPlaylist | kPosition);
+        lib.appear();
+        lib.paintNow();
+        const Looks looks(lib);
+        const ui::Rect first = lib.place("row0"), words = PlaylistRows::progressBounds({first.x, first.y + ui::theme::row, first.w, first.h});
+        const uint32_t ground = looks.at(words.x - 3, words.y + 7);
+        int columns = 0;
+        for (float x = words.x + 78; x < words.right(); x += 1 / lib.scale())
+            for (float y = words.y; y < words.y + 14; y += 1 / lib.scale()) if (difference(looks.at(x, y), ground) > 40) { ++columns; break; }
+        return columns;
+    };
+    CHECK(inked(359'999, 300'000) > 10);             // "83:20:00 of 99:59:59"
+    CHECK_EQ(inked(999'999'999, 400'000), 0);        // only the position
 }
 
 TEST(playing_and_selected_can_be_told_apart) {
@@ -637,6 +697,44 @@ TEST(a_position_repaints_only_the_playing_row) {
     CHECK_EQ(lib.frames, frames);
 }
 
+// Its name is no longer grey, its warning sign has gone, its length is another one: the same files in the same order.
+TEST(a_row_is_painted_again_when_its_file_changes) {
+    Library lib;
+    lib.app.playIndex(1);
+    lib.app.togglePlay();
+    lib.settle();
+    const ui::Rect first = lib.place("row0");
+    auto* row = lib.root().emplace<Probe>();
+    row->setBounds({first.x, first.y + ui::theme::row, 100, first.h});
+    lib.settle();
+    auto& files = const_cast<Playlist&>(lib.app.playlist());                     // as the real app does when a file opens or fails
+    for (const bool failed : {true, false}) {
+        const int before = row->paints;
+        files.setFailed(files.at(1).id, failed);
+        lib.library->refresh(kPlaylist);
+        lib.paintNow();
+        CHECK(row->paints > before);
+    }
+}
+
+TEST(the_list_moves_to_a_file_only_when_it_starts) {
+    std::vector<std::wstring> files;
+    for (int i = 0; i < 60; ++i) files.push_back(L"C:\\file " + std::to_wstring(i) + L".mkv");
+    Library lib(files);
+    lib.app.playIndex(40);
+    lib.settle();
+    CHECK(!lib.find("row0"));                        // the list went to the running file
+    lib.key(VK_HOME);
+    lib.settle();
+    REQUIRE(lib.find("row0"));
+    lib.app.removeItems({3});                        // the running file is now the 39th
+    CHECK(lib.find("row0"));
+    lib.app.moveItems({0}, 59);
+    CHECK(lib.find("row0"));
+    lib.app.next();
+    CHECK(!lib.find("row0"));
+}
+
 TEST(the_hole_is_where_the_picture_goes) {
     Library lib;
     lib.app.playIndex(1);
@@ -655,6 +753,44 @@ TEST(the_hole_is_where_the_picture_goes) {
         CHECK(difference(card, l.at(slot.x + 2, down)) > 8);
         for (const float x : {slot.x + 0.7f, slot.right() - 0.7f}) CHECK(difference(l.at(x, slot.y + 0.7f), film(x, slot.y + 0.7f)) > 20);      // round corners
     }
+}
+
+// What is painted bit by bit looks like what is painted at once: nothing reaches out of its place and stays there.
+TEST(no_traces_are_left_behind) {
+    Library lib;
+    lib.app.playIndex(1);
+    lib.app.togglePlay();
+    lib.appear();
+    const auto everywhere = [&](const char* when) {
+        lib.mouse(WM_MOUSEMOVE, lib.middle("title"));
+        lib.root().invalidate();
+        lib.paintNow();
+        lib.library->setWindowActive(false), lib.paintNow();
+        lib.library->setWindowActive(true), lib.paintNow();
+        std::vector<std::string> places;
+        lib.library->places([&](std::string_view name, ui::Rect) { places.emplace_back(name); });
+        for (const std::string& name : places) lib.mouse(WM_MOUSEMOVE, lib.middle(name)), lib.paintNow();
+        for (const char* mode : {"repeat1", "repeat0"}) lib.click(lib.middle(mode)), lib.paintNow();
+        lib.mouse(WM_MOUSEMOVE, lib.middle("title"));
+        test::pump(100);
+        lib.paintNow();
+        const scene::Shot bits = scene::capture(lib.hwnd());
+        lib.root().invalidate();
+        lib.paintNow();
+        const scene::Shot whole = scene::capture(lib.hwnd());
+        int worst = 0, x = 0, y = 0;
+        for (int i = 0; i < whole.w * whole.h; ++i)
+            if (const int d = difference(bits.pixels[i], whole.pixels[i]); d > worst) worst = d, x = i % whole.w, y = i / whole.w;
+        if (worst > 2) test::fail(__FILE__, __LINE__, std::string(when) + ": " + std::to_string(worst) + " off at " + std::to_string(x) + ", " + std::to_string(y));
+    };
+    everywhere("playlist");
+    lib.go("nav1");
+    lib.doubleClick(lib.row(0));
+    lib.settle();
+    everywhere("folder");
+    lib.size(480, 320);
+    lib.library->setUpdate(L"Update ready", L"");
+    everywhere("small");
 }
 
 double ms(const std::function<void()>& work) {

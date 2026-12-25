@@ -3,11 +3,12 @@
 //   app_preview --shot <file.png> [the same]                          saves a picture and exits
 //   app_preview --test [name]                                         behaviour checks on hidden windows
 //   --files <folder>                                                  where to put the sample files; their sizes are right on NTFS only
-// States: mockup, inactive, sound, update, maximized, empty, list, folder[-inside|-deep|-empty], search[-none], drop, drop-empty, drop-folder,
+// States: mockup, inactive, sound, update, maximized, names, empty, list, folder[-inside|-deep|-empty], search[-none], drop, drop-empty, drop-folder,
 // and those of the panels in panel_pictures.inl.
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <limits>
 #include <map>
 #include "app/app.h"
 #include "app/commands.h"
@@ -18,12 +19,14 @@
 #include "app/library_sidebar.h"
 #include "app/library_view.h"
 #include "app/name_filter.h"
+#include "app/path_bar.h"
 #include "app/user_folders.h"
 #include "capture.h"
 #include "check.h"
 #include "core/format.h"
 #include "ui/internal.h"
 #include "ui/layer.h"
+#include <shlwapi.h>
 #include <windowsx.h>
 #include <winioctl.h>
 
@@ -241,11 +244,31 @@ void enterMockup(Preview& p) {
     p.app.togglePlay();                                                          // it stays at this place
 }
 
+// Other scripts, no spaces, long times. The one with the longest time runs.
+void enterNames(Preview& p) {
+    const Known files[] = {
+        {L"C:\\\u0631\u062D\u0644\u0629 \u0625\u0644\u0649 \u0627\u0644\u0628\u062D\u0631.mp4", 754}, {L"C:\\\u05D9\u05D5\u05DD \u05D4\u05D5\u05DC\u05D3\u05EA 2026.mkv", 3725},
+        {L"C:\\\u4EAC\u90FD\u306E\u79CB\u3000\u7D05\u8449\u3068\u5BFA\u9662\u3092\u5DE1\u308B\u65C5\u3000\u7B2C\u4E8C\u56DE\u3000\u5B8C\u5168\u7248\u3000\u9AD8\u753B\u8CEA.mp4", 37'000}, {L"C:\\\uD55C\uAC15\uC758 \uBC24.mov", 0.4},
+        {L"C:\\\u0E07\u0E32\u0E19\u0E40\u0E25\u0E35\u0E49\u0E22\u0E07\u0E1B\u0E35\u0E43\u0E2B\u0E21\u0E48.mp4", 187}, {L"C:\\\u041F\u043E\u0435\u0437\u0434\u043A\u0430 \U0001F600\U0001F3D4.mp3", 96},
+        {L"C:\\2026-07-14_holiday_raw_camera_A_4k60_hdr_take_0031_without_any_space_in_its_name_at_all_final_final_2.mp4", 359'999}, {L"C:\\x.mp4", 360'000}};
+    std::vector<std::wstring> paths;
+    for (const Known& file : files) paths.push_back(file.path);
+    p.app.openPaths(paths, App::Open::Append);
+    p.app.playIndex(6);
+    auto& playlist = const_cast<Playlist&>(p.app.playlist());
+    for (size_t i = 0; i < playlist.size(); ++i) playlist.setDuration(playlist.at(i).id, files[i].seconds);
+    auto& player = const_cast<PlayerState&>(p.app.player());
+    player.duration = files[6].seconds;
+    player.position = 300'000;
+    p.app.togglePlay();
+}
+
 // Brings the window into the wanted state and returns the window to take a picture of.
 HWND enter(Preview& p, const std::wstring& state) {
     const auto is = [&](const wchar_t* prefix) { return state.starts_with(prefix); };
     p.library->setWindowActive(state != L"inactive");
     if (state == L"empty") return p.hwnd();
+    if (state == L"names") return enterNames(p), p.library->refresh(kAll), p.hwnd();
     if (state == L"drop-empty") return p.library->dragOver(ui::Point{500, 300}), p.hwnd();
     if (state == L"mockup" || state == L"inactive" || state == L"update" || state == L"maximized" || state == L"sound") {
         enterMockup(p);

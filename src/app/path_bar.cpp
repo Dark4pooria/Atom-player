@@ -86,7 +86,12 @@ void PathBar::paint(Painter& p) {
 }
 
 std::wstring PathBar::tooltipAt(Point p) const {
-    if (stepAt(p) == 0) return L"Back to " + names_[steps_[0].depth] + L" (Backspace)";
+    const int step = stepAt(p);
+    if (step == 0) return L"Back to " + names_[steps_[0].depth] + L" (Backspace)";
+    if (step > 0) {
+        const std::wstring& name = names_[steps_[step].depth];
+        return std::ceil(measureText(name, TextStyle::Small)) + 2 * kStepPadding > steps_[step].box.w ? name : L"";
+    }
     const Rect title = titleBounds();
     return !names_.empty() && title.contains(p) && measureText(names_.back(), TextStyle::Page) > title.w ? names_.back() : L"";
 }
