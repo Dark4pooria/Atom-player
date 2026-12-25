@@ -239,6 +239,7 @@ bool Stage::show(const Scene& scene) {
         Node* n = node(part.layer, true);
         if (!n) continue;
         n->shown = true;
+        n->position = order.size();
         changed |= showLayer(*n, part, scene);
         order.push_back(n->root.Get());
     }
@@ -249,11 +250,13 @@ bool Stage::show(const Scene& scene) {
         changed = true;
     }
     std::erase_if(nodes_, [](const auto& n) { return !n->shown; });
+    std::sort(nodes_.begin(), nodes_.end(), [](const auto& a, const auto& b) { return a->position < b->position; });
     if (changed) compositionChanged();
     return changed;
 }
 
 bool Stage::setPicture(IDXGISwapChain* chain, RECT px, bool scaled) {
+    if (IsRectEmpty(&px)) chain = nullptr;
     Sheet::Place at{static_cast<float>(px.left), static_cast<float>(px.top), 1, 1, static_cast<float>(px.right - px.left), static_cast<float>(px.bottom - px.top)};
     DXGI_SWAP_CHAIN_DESC desc{};
     if (chain && scaled && SUCCEEDED(chain->GetDesc(&desc)) && desc.BufferDesc.Width && desc.BufferDesc.Height) {

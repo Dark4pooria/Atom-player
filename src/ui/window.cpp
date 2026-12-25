@@ -141,7 +141,7 @@ void Window::Impl::render(UINT vsyncs) {
         const std::vector<Layer*> waiting = layersToPaint();
         HRESULT hr = paintBase(client, waiting.empty() ? vsyncs : 0);          // only the last one waits for the screen
         for (Layer* layer : waiting)
-            if (SUCCEEDED(hr)) hr = paintLayer(*layer, client, layer == waiting.back() ? vsyncs : 0);
+            if (SUCCEEDED(hr)) hr = paintLayer(*layer, layer == waiting.back() ? vsyncs : 0);
         if (SUCCEEDED(hr) || !deviceLost(hr)) break;
         rebuildDevices();
     }
@@ -219,6 +219,7 @@ LRESULT Window::Impl::handle(UINT msg, WPARAM w, LPARAM l) {
     case WM_PAINT:
         ValidateRect(hwnd, nullptr);              // first, so that paint() may ask for the next frame
         if (outOfDate()) render(1);
+        else sync();                              // after device loss the ground is a new one
         return 0;
     case WM_ERASEBKGND:
         return 1;
@@ -561,8 +562,8 @@ void Window::showBase(bool on) {
     impl_->baseOn = on;
     impl_->dirty = kEverything;
     if (!on) impl_->surface.releaseBuffers();
-    if (on) InvalidateRect(hwnd_, nullptr, FALSE);            // it comes when it is painted
-    else impl_->sync();
+    if (!on) impl_->sync();
+    else if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);    // it comes when it is painted
 }
 
 void Window::setPicture(IDXGISwapChain* chain, RECT px, bool scaled) {

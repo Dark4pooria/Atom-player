@@ -74,8 +74,8 @@ public:
 private:
     struct Node {
         const void* layer = nullptr;
-        bool shown = false;                       // in the latest scene
-        bool built = false, onGlass = false;
+        size_t position = 0;                      // in the latest scene
+        bool shown = false, built = false, onGlass = false;
         RECT box{};
         POINT at{};
         ComPtr<IDXGISwapChain1> pixels;
@@ -98,7 +98,7 @@ private:
     ComPtr<IDXGISwapChain1> ground_, base_;
     SIZE client_{};
     Backdrop glass_;                              // of a popup
-    std::vector<std::unique_ptr<Node>> nodes_;
+    std::vector<std::unique_ptr<Node>> nodes_;    // back to front
     std::vector<IDCompositionVisual2*> order_;    // the root's children, back to front
     Fade fade_;
 };

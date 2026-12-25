@@ -37,8 +37,12 @@ void Widget::setVisible(bool visible) {
     invalidate();
     Window* w = window();
     if (!w) return;
-    if (visible) w->impl_->layersStale = true;
-    else if (w->impl_->releaseLayers(*this)) w->impl_->sync();
+    if (!visible) {
+        if (w->impl_->releaseLayers(*this)) w->impl_->sync();
+        return;
+    }
+    w->impl_->layersStale = true;
+    if (w->hwnd_) InvalidateRect(w->hwnd_, nullptr, FALSE);   // for layers in it: invalidate() asks for nothing while the base is off
 }
 
 void Widget::setEnabled(bool enabled) {

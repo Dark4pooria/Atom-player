@@ -264,11 +264,11 @@ TEST(a_hidden_layer_takes_no_click_and_no_memory) {
     CHECK_EQ(below->clicks, 2);
     const int paints = button->paints;
     button->invalidate();
-    pump(100);
+    pump(500);
     CHECK_EQ(button->paints, paints);
     CHECK(bufferBytes() > without);
     layer->hide(1000);                            // asked again: it does not start over
-    pump(980);
+    pump(770);
     CHECK_EQ(bufferBytes(), without);
     CHECK_COLOR(capture(screen.hwnd()).at(130, 130), 0x204060u, 0);
     layer->show();
@@ -292,6 +292,89 @@ TEST(a_hidden_layer_takes_no_click_and_no_memory) {
     group->removeAllChildren();
     pump(60);
     CHECK_EQ(bufferBytes(), without);
+}
+
+// A menu row that fills itself anew stays where it is, and one that is on its way out still fades.
+TEST(a_layer_may_rebuild_its_children) {
+    const AsWindowsSays normal;
+    Screen screen;
+    Layer* layer = screen.layer({100, 100, 300, 100});
+    const auto fill = [&](Color color) {
+        layer->removeAllChildren();
+        layer->emplace<Block>(color)->setBounds({120, 120, 40, 40});
+    };
+    fill(rgb(0xFF0000));
+    layer->show();
+    screen.appear();
+    unsigned commits = compositionCommits();
+    fill(rgb(0x00FF00));
+    pump(60);
+    CHECK_EQ(compositionCommits(), commits);      // it never left the tree
+    CHECK_COLOR(capture(screen.hwnd()).at(130, 130), 0x00FF00u, 0);
+    layer->hide(1500);
+    commits = compositionCommits();
+    fill(rgb(0x0000FF));
+    pump(100);
+    CHECK_EQ(compositionCommits(), commits);
+}
+
+TEST(a_layer_comes_back_with_the_part_that_holds_it) {
+    const AsWindowsSays normal;
+    Screen screen;
+    auto* group = screen.root().emplace<Widget>();
+    group->setBounds({0, 0, 640, 400});
+    auto* layer = group->emplace<Layer>();
+    layer->setBounds({100, 100, 200, 100});
+    layer->show();
+    screen.showBase(false);                       // nothing but layers has to be painted
+    screen.appear();
+    CHECK_COLOR(capture(screen.hwnd()).at(200, 150), behindGlass(0x808080), 3);
+    const size_t with = bufferBytes();            // to take a picture makes Windows ask for a paint: count first
+    group->setVisible(false);
+    pump(60);
+    CHECK_EQ(bufferBytes(), size_t{0});
+    CHECK_COLOR(capture(screen.hwnd()).at(200, 150), 0x808080u, 1);
+    group->setVisible(true);
+    pump(60);
+    CHECK_EQ(bufferBytes(), with);
+    CHECK_COLOR(capture(screen.hwnd()).at(200, 150), behindGlass(0x808080), 3);
+}
+
+TEST(a_layer_beside_the_window_is_gone) {
+    const AsWindowsSays normal;
+    Screen screen;
+    Layer* layer = screen.layer({100, 100, 200, 100});
+    layer->show();
+    screen.appear();
+    const size_t with = bufferBytes();
+    for (const Rect nowhere : {Rect{100, 500, 200, 100}, Rect{100, 100, 0, 0}}) {
+        layer->setBounds(nowhere);
+        pump(60);
+        CHECK_COLOR(capture(screen.hwnd()).at(200, 150), 0x808080u, 1);
+        CHECK(bufferBytes() < with);
+        layer->setBounds({100, 100, 200, 100});
+        pump(60);
+        CHECK_COLOR(capture(screen.hwnd()).at(200, 150), behindGlass(0x808080), 3);
+        CHECK_EQ(bufferBytes(), with);
+    }
+}
+
+TEST(a_layer_that_has_faded_out_does_not_wait_for_another) {
+    const AsWindowsSays normal;
+    Screen screen;
+    Layer* quick = screen.layer({40, 100, 200, 100});
+    Layer* slow = screen.layer({380, 100, 200, 100});
+    quick->show();
+    slow->show();
+    screen.appear();
+    const size_t both = bufferBytes();
+    quick->hide(100);
+    slow->hide(3000);
+    pump(600);
+    CHECK_EQ(both - bufferBytes(), size_t{(200 + 64) * (100 + 64) * 4 * 2});
+    quick->show();                                // and it may come back while the other one is still fading
+    pump(60);
+    CHECK_EQ(bufferBytes(), both);
 }
 
 TEST(two_layers_fade_apart) {
@@ -463,6 +546,34 @@ TEST(the_window_without_base_shows_the_picture) {
     CHECK_COLOR(shot.at(160, 270), behindGlass(0), 2);
 }
 
+TEST(a_picture_without_room_is_not_shown) {
+    const AsWindowsSays normal;
+    Screen screen;
+    screen.film.show(0xFFFFFFu);
+    screen.appear();
+    screen.setPicture(screen.film.chain(), {200, 100, 200, 100});
+    pump(60);
+    CHECK_COLOR(capture(screen.hwnd()).at(320, 200), 0u, 0);
+    screen.setPicture(screen.film.chain(), screen.film.all());
+    pump(60);
+    CHECK_COLOR(capture(screen.hwnd()).at(320, 200), 0xFFFFFFu, 0);
+}
+
+// While the engine still draws the small picture of the playlist view: soft, not in squares.
+TEST(a_small_picture_is_enlarged_softly) {
+    const AsWindowsSays normal;
+    Screen screen;
+    Film tiny(32, 20);
+    tiny.show(halves(0xFF0000, 0x0000FF, 16));
+    screen.setPicture(tiny.chain(), {0, 0, 640, 400}, true);
+    screen.appear();
+    const Shot shot = capture(screen.hwnd());
+    CHECK_COLOR(shot.at(100, 200), 0xFF0000u, 1);
+    CHECK_COLOR(shot.at(540, 200), 0x0000FFu, 1);
+    CHECK_COLOR(shot.at(320, 200), 0x800080u, 40);
+    CHECK_COLOR(shot.at(2, 2), 0xFF0000u, 40);
+}
+
 // ---- popups ----------------------------------------------------------------------------------------------------
 
 // A layer has the glass that a popup in the same place has to have.
@@ -532,6 +643,24 @@ TEST(a_popup_blurs_the_main_window_at_the_right_place) {
         pump(400);
         CHECK_COLOR(capture(popup.hwnd()).at(around + px(120), around + px(80)), behindGlass(0xFFFFFF), 3);
     }
+}
+
+// The popup shows them in the order they have in the window, not in the order they came.
+TEST(a_popup_sees_layers_in_their_order) {
+    const AsWindowsSays normal;
+    Screen screen;
+    Layer* lower = screen.layer({200, 100, 300, 200});
+    Layer* upper = screen.layer({200, 100, 300, 200});
+    lower->emplace<Block>(rgb(0xFF0000))->setBounds(lower->bounds());
+    upper->emplace<Block>(rgb(0x00FF00))->setBounds(upper->bounds());
+    upper->show();
+    screen.appear();
+    Popup popup(screen, {380, 230, 480, 330});    // 300, 150 of the window
+    popup.appear();
+    lower->show();
+    pump(60);
+    CHECK_COLOR(capture(screen.hwnd()).at(350, 200), 0x00FF00u, 0);
+    CHECK_COLOR(capture(popup.hwnd()).at(24 + 50, 24 + 50), behindGlass(0x00FF00), 3);
 }
 
 TEST(a_popup_fades_with_its_glass) {
@@ -742,6 +871,79 @@ TEST(layers_survive_device_loss) {
     hidden->show();
     pump(60);
     CHECK_COLOR(capture(screen.hwnd()).at(140, 50), behindGlass(0xE00000), 4);
+}
+
+// Nothing of ours has to be painted there, but the black below the picture was made by the old device.
+TEST(a_window_with_only_a_picture_survives_device_loss) {
+    const AsWindowsSays normal;
+    Screen screen;
+    screen.showBase(false);
+    screen.appear();
+    const unsigned commits = compositionCommits();
+    rebuildDevices();
+    pump(60);
+    CHECK_EQ(compositionCommits(), commits + 1);
+    screen.setPicture(nullptr, {});
+    pump(60);
+    CHECK_COLOR(capture(screen.hwnd()).at(320, 200), 0u, 0);
+}
+
+TEST(windows_leave_nothing_behind) {
+    const AsWindowsSays normal;
+    const auto round = [] {
+        Screen screen;
+        Layer* bar = screen.layer({10, 310, 620, 80});
+        Layer* sign = screen.layer({250, 100, 100, 44});
+        bar->show(140);
+        sign->show();
+        screen.paintNow();
+        ShowWindow(screen.hwnd(), SW_SHOWNOACTIVATE);
+        Popup popup(screen, {200, 200, 340, 320});
+        popup.paintNow();
+        ShowWindow(popup.hwnd(), SW_SHOWNOACTIVATE);
+        pump(20);
+        bar->hide(260);
+        sign->hide(160);
+        CHECK_EQ(screen.film.references() > 1, true);
+        screen.setPicture(nullptr, {});
+        CHECK_EQ(screen.film.references(), 1ul);
+        screen.setPicture(screen.film.chain(), screen.film.all());
+        pump(5);
+        screen.destroy();                         // while both are fading, with the popup open
+        CHECK_EQ(screen.film.references(), 1ul);
+    };
+    const size_t bytes = bufferBytes();
+    for (int i = 0; i < 5; ++i) round();
+    pump(200);
+    const auto count = [](DWORD what) { return GetGuiResources(GetCurrentProcess(), what); };
+    const DWORD user = count(GR_USEROBJECTS), gdi = count(GR_GDIOBJECTS);
+    for (int i = 0; i < 20; ++i) round();
+    pump(200);
+    CHECK_EQ(bufferBytes(), bytes);
+    CHECK(count(GR_USEROBJECTS) <= user + 2);
+    CHECK(count(GR_GDIOBJECTS) <= gdi + 2);
+}
+
+// Before there is a window, a call must not reach the windows of other programs: "none" means all of them to Windows.
+TEST(a_window_that_is_not_there_yet_disturbs_nobody) {
+    const AsWindowsSays normal;
+    struct Bystander : Screen {
+        int asked = 0;
+        std::optional<LRESULT> onMessage(UINT msg, WPARAM, LPARAM) override {
+            asked += msg == WM_PAINT || msg == WM_ERASEBKGND;
+            return std::nullopt;
+        }
+    } bystander;
+    bystander.appear();
+    pump(60);
+    bystander.asked = 0;
+    Window later;
+    later.showBase(false);
+    later.showBase(true);
+    later.setGround(true);
+    later.setPicture(nullptr, {});
+    pump(60);
+    CHECK_EQ(bystander.asked, 0);
 }
 
 TEST(nothing_is_committed_without_a_change) {

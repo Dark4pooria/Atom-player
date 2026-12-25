@@ -58,30 +58,36 @@ const std::vector<Layer*>& Window::Impl::layersNow() {
     return layers;
 }
 
-namespace {
-
-RECT withShadow(Rect box, float shadow, float scale, SIZE client) {
-    const RECT wanted{static_cast<LONG>(std::floor((box.x - shadow) * scale)), static_cast<LONG>(std::floor((box.y - shadow) * scale)),
-                      static_cast<LONG>(std::ceil((box.right() + shadow) * scale)), static_cast<LONG>(std::ceil((box.bottom() + shadow) * scale))};
-    const RECT all{0, 0, client.cx, client.cy};
+RECT Window::Impl::areaOf(const Layer& layer) const {
+    const Rect box = layer.bounds_, all = box.inset(-layer.shadow_, -layer.shadow_);
+    if (box.w <= 0 || box.h <= 0) return {};
+    const RECT wanted{static_cast<LONG>(std::floor(all.x * scale)), static_cast<LONG>(std::floor(all.y * scale)),
+                      static_cast<LONG>(std::ceil(all.right() * scale)), static_cast<LONG>(std::ceil(all.bottom() * scale))};
+    const SIZE client = clientPx();
+    const RECT window{0, 0, client.cx, client.cy};
     RECT area;
-    IntersectRect(&area, &wanted, &all);
+    IntersectRect(&area, &wanted, &window);
     return area;
 }
 
-}  // namespace
-
 std::vector<Layer*> Window::Impl::layersToPaint() {
     std::vector<Layer*> stale;
-    for (Layer* layer : layersNow())
-        if (layer->visible_ && (!layer->impl_->surface.chain() || !IsRectEmpty(&layer->impl_->dirty))) stale.push_back(layer);
+    for (Layer* layer : layersNow()) {
+        const Layer::Impl& l = *layer->impl_;
+        const RECT area = areaOf(*layer);
+        if (layer->visible_ && (l.surface.chain() ? !IsRectEmpty(&l.dirty) : !IsRectEmpty(&area))) stale.push_back(layer);
+    }
     return stale;
 }
 
-HRESULT Window::Impl::paintLayer(Layer& layer, SIZE client, UINT vsyncs) {
+HRESULT Window::Impl::paintLayer(Layer& layer, UINT vsyncs) {
     Layer::Impl& l = *layer.impl_;
-    const RECT area = withShadow(layer.bounds_, layer.shadow_, scale, client);
-    if (IsRectEmpty(&area)) return S_OK;
+    const RECT area = areaOf(layer);
+    if (IsRectEmpty(&area)) {                     // it was moved out of the window
+        l.inTree = false;
+        l.surface.releaseBuffers();
+        return S_OK;
+    }
     const RECT part = std::exchange(l.dirty, {});
     const HRESULT hr = l.surface.draw(area, sizing, scale, part, vsyncs, [&](Painter& p, Rect clip) { paintTree(p, clip, layer); });
     if (FAILED(hr)) {
@@ -112,7 +118,7 @@ void Window::Impl::hideLayer(Layer& layer, int ms) {
         stage.fadeLayer(&layer, 0, ms);
         tellPopups();
         commitComposition();
-        SetTimer(self.hwnd_, kLeaveTimer, ms + kFrameMs, nullptr);
+        awaitLeaving();
         return;
     }
     l.leavesAt = 0;
@@ -121,37 +127,39 @@ void Window::Impl::hideLayer(Layer& layer, int ms) {
     sync();
 }
 
-void Window::Impl::letLayersGo() {
-    KillTimer(self.hwnd_, kLeaveTimer);
-    const ULONGLONG now = GetTickCount64();
+void Window::Impl::awaitLeaving() {
     ULONGLONG next = 0;
+    for (const Layer* layer : layersNow())
+        if (const ULONGLONG at = layer->impl_->leavesAt; at && (!next || at < next)) next = at;
+    const ULONGLONG now = GetTickCount64();
+    if (next) SetTimer(self.hwnd_, kLeaveTimer, next > now ? static_cast<UINT>(next - now) : 0, nullptr);
+    else KillTimer(self.hwnd_, kLeaveTimer);
+}
+
+void Window::Impl::letLayersGo() {
+    const ULONGLONG now = GetTickCount64();
     for (Layer* layer : layersNow()) {
         Layer::Impl& l = *layer->impl_;
-        if (!l.leavesAt) continue;
-        if (l.leavesAt > now) {
-            next = next ? std::min(next, l.leavesAt) : l.leavesAt;
-            continue;
-        }
+        if (!l.leavesAt || l.leavesAt > now) continue;
         l.leavesAt = 0;
         l.inTree = false;
         l.surface.releaseBuffers();
     }
     sync();
-    if (next) SetTimer(self.hwnd_, kLeaveTimer, static_cast<UINT>(next - now), nullptr);
+    awaitLeaving();
 }
 
-bool Window::Impl::releaseLayers(Widget& branch) {
+bool Window::Impl::releaseLayers(Widget& holder) {
     bool found = false;
-    const auto release = [&found](auto& recurse, Widget& w) -> void {
-        if (Layer* layer = w.asLayer()) {
-            found = true;
-            layer->impl_->leavesAt = 0;
-            layer->impl_->inTree = false;
-            layer->impl_->surface.releaseBuffers();
-        }
-        for (auto& child : w.children_) recurse(recurse, *child);
-    };
-    release(release, branch);
+    for (auto& child : holder.children_) {
+        found |= releaseLayers(*child);
+        Layer* layer = child->asLayer();
+        if (!layer) continue;
+        found = true;
+        layer->impl_->leavesAt = 0;
+        layer->impl_->inTree = false;
+        layer->impl_->surface.releaseBuffers();
+    }
     layersStale |= found;
     return found;
 }

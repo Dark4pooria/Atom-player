@@ -36,11 +36,13 @@ struct Window::Impl {
     // Layers and glass (layer.cpp)
     const std::vector<Layer*>& layersNow();       // back to front; those that a hidden widget holds are left out
     std::vector<Layer*> layersToPaint();
-    HRESULT paintLayer(Layer&, SIZE client, UINT vsyncs);
+    RECT areaOf(const Layer&) const;              // px of all its pixels, the shadow too; empty: nothing of it is to be seen
+    HRESULT paintLayer(Layer&, UINT vsyncs);
     void showLayer(Layer&, int ms);
     void hideLayer(Layer&, int ms);
     void letLayersGo();                           // those that have faded out
-    bool releaseLayers(Widget& branch);           // the branch is hidden or removed; true when there was one
+    void awaitLeaving();                          // wakes up for the next one of them
+    bool releaseLayers(Widget& holder);           // what it holds is hidden or removed; true when there was one
     void sync(bool changed = false);              // the tree gets what there is now; commits if something is different
     void tellPopups();
     Window* mainWindow() const;                   // whose pixels a popup's glass shows

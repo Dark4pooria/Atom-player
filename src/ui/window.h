@@ -114,7 +114,7 @@ public:
 
     // What lies below the layers (see stage.h). Each call reaches the screen at once, also in the glass of every popup.
     void showBase(bool);                         // false: the window's own pixels go and give their buffers back, only the layers stay
-    void setPicture(IDXGISwapChain*, RECT px, bool scaled = false);   // null: none. scaled: until the engine has the new size
+    void setPicture(IDXGISwapChain*, RECT px, bool scaled = false);   // null or no room: none. scaled: until the engine has the new size
     void setGround(bool);                        // black below everything. false while a child window shows the picture: then glass is solid
     // Changes that reach the screen as one: when the last one ends, the window is painted and everything is committed.
     class Batch {
