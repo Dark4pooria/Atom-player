@@ -54,32 +54,39 @@ void paintMenu(Painter& p, Rect box) {
     }
 }
 
-// Windows on top of each other as Windows shows them, on a grey desktop.
-Shot together(std::initializer_list<const Window*> windows, int around) {
-    RECT all{LONG_MAX, LONG_MAX, LONG_MIN, LONG_MIN};
-    for (const Window* w : windows) {
-        RECT r;
-        GetWindowRect(w->hwnd(), &r);
-        all = {std::min(all.left, r.left), std::min(all.top, r.top), std::max(all.right, r.right), std::max(all.bottom, r.bottom)};
-    }
-    InflateRect(&all, around, around);
-    Shot result{all.right - all.left, all.bottom - all.top, {}};
-    result.pixels.assign(static_cast<size_t>(result.w) * result.h, 0xFF9AA4B2);
-    for (const Window* w : windows) {
-        RECT r;
-        GetWindowRect(w->hwnd(), &r);
-        const Shot shot = capture(w->hwnd());
-        for (int y = 0; y < shot.h; ++y)
-            for (int x = 0; x < shot.w; ++x) {
-                const uint32_t above = shot.pixels[static_cast<size_t>(y) * shot.w + x];
-                uint32_t& below = result.pixels[static_cast<size_t>(y + r.top - all.top) * result.w + x + r.left - all.left];
-                uint32_t sum = 0;
-                for (const int shift : {0, 8, 16}) sum |= static_cast<uint32_t>(std::min(255, part(above, shift) + part(below, shift) * (255 - part(above, 24)) / 255)) << shift;
-                below = sum;
+// A piece of the real screen, so that shadows and round corners are what the eye sees. Only when all of it is ours.
+std::optional<Shot> photograph(RECT r) {
+    for (int attempt = 0; attempt < 20; ++attempt, pump(500)) {
+        bool ours = true;
+        for (LONG y = r.top; y < r.bottom && ours; y += 8)
+            for (LONG x = r.left; x < r.right && ours; x += 8) {
+                DWORD process = 0;
+                GetWindowThreadProcessId(WindowFromPoint({x, y}), &process);
+                ours = process == GetCurrentProcessId();
             }
+        if (!ours) continue;
+        Shot shot{r.right - r.left, r.bottom - r.top, {}};
+        BITMAPINFO info{{sizeof(BITMAPINFOHEADER), shot.w, -shot.h, 1, 32, BI_RGB}};
+        void* bits = nullptr;
+        const HDC screen = GetDC(nullptr), dc = CreateCompatibleDC(screen);
+        const HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+        const HGDIOBJ before = SelectObject(dc, bitmap);
+        DwmFlush();
+        BitBlt(dc, 0, 0, shot.w, shot.h, screen, r.left, r.top, SRCCOPY);
+        GdiFlush();
+        shot.pixels.assign(static_cast<uint32_t*>(bits), static_cast<uint32_t*>(bits) + static_cast<size_t>(shot.w) * shot.h);
+        SelectObject(dc, before);
+        DeleteObject(bitmap);
+        DeleteDC(dc);
+        ReleaseDC(nullptr, screen);
+        return shot;
     }
-    return result;
+    return std::nullopt;
 }
+
+struct Desk : Window {
+    void onPaint(Painter& p, Size s) override { p.fill({0, 0, s.w, s.h}, rgb(0x9AA4B2)); }
+};
 
 int takePictures(const std::filesystem::path& folder) {
     std::filesystem::create_directories(folder);
@@ -89,6 +96,16 @@ int takePictures(const std::filesystem::path& folder) {
         forceScale(scale);
         const auto name = [&](const wchar_t* what) { return (folder / (std::wstring(L"glass-") + what + L"-" + std::to_wstring(std::lround(scale * 100)) + L".png")).wstring(); };
         const auto px = [scale](float v) { return static_cast<int>(std::lround(v * scale)); };
+        const RECT place{20, 20, 80 + px(640) + px(200), 80 + px(400) + px(200)};
+        Desk desk;
+        desk.create({.style = WS_POPUP, .exStyle = WS_EX_TOOLWINDOW | WS_EX_TOPMOST, .bounds = place, .activates = false});
+        ShowWindow(desk.hwnd(), SW_SHOWNOACTIVATE);
+        const auto shoot = [&](const wchar_t* what, bool around) {
+            RECT r{80, 80, 80 + px(640), 80 + px(400)};
+            if (around) r = {40, 40, r.right + px(170), r.bottom + px(170)};
+            const std::optional<Shot> shot = photograph(r);
+            if (!shot || !save(*shot, name(what))) good = false;
+        };
         Screen screen(false, scale);
         const auto play = [&](float time) { screen.film.show(dusk(screen.film.all().right, screen.film.all().bottom, time)); };
         play(0);
@@ -99,24 +116,24 @@ int takePictures(const std::filesystem::path& folder) {
         title->show();
         bar->show();
         screen.appear();
-        good &= save(together({&screen}, 0), name(L"layers"));
+        shoot(L"layers", false);
         play(2);
         pump(60);
-        good &= save(together({&screen}, 0), name(L"layers-later"));
+        shoot(L"layers-later", false);
         RECT main;
         GetWindowRect(screen.hwnd(), &main);
         const RECT within{main.left + px(60), main.top + px(70), main.left + px(300), main.top + px(250)};
         Popup menu(screen, within);
         menu.draw = paintMenu;
         menu.appear();
-        good &= save(together({&screen, &menu}, 0), name(L"popup"));
+        shoot(L"popup", false);
         const int around = px(glass::menuShadow);
         SetWindowPos(menu.hwnd(), nullptr, main.right - px(110) - around, main.bottom - px(120) - around, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         pump(60);
-        good &= save(together({&screen, &menu}, px(20)), name(L"popup-half-outside"));
+        shoot(L"popup-half-outside", true);
         forceGlass(false);
         pump(80);
-        good &= save(together({&screen, &menu}, px(20)), name(L"solid"));
+        shoot(L"solid", true);
         forceGlass(std::nullopt);
     }
     std::printf(good ? "saved\n" : "could not save\n");
@@ -169,6 +186,19 @@ int measure() {
             std::sort(times.begin(), times.end());
             std::printf("       painting %s without a pause: median %.1f ms\n", both ? "two layers" : "one layer", times[20]);
         }
+        const int size = std::lround(500 * scale);
+        Popup panel(screen, {120, 120, 120 + size, 120 + size}, glass::panelShadow);
+        panel.appear();
+        std::vector<double> times;
+        for (int i = 0; i < 40; ++i) {
+            panel.invalidate();
+            const double start = now();
+            panel.paintNow();
+            times.push_back(now() - start);
+            pump(10);
+        }
+        std::sort(times.begin(), times.end());
+        std::printf("       a popup of 500 x 500 whole: median %.2f ms\n", times[20]);
     }
     return 0;
 }

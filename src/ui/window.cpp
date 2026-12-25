@@ -87,10 +87,7 @@ void Window::Impl::invalidateAll() {
 }
 
 bool Window::Impl::outOfDate() {
-    const auto& all = layersNow();
-    return (baseOn && !IsRectEmpty(&dirty)) || std::any_of(all.begin(), all.end(), [](const Layer* l) {
-        return l->visible_ && (!l->impl_->surface.chain() || !IsRectEmpty(&l->impl_->dirty));
-    });
+    return (baseOn && !IsRectEmpty(&dirty)) || !layersToPaint().empty();
 }
 
 bool Window::Impl::exact() {
@@ -141,9 +138,10 @@ void Window::Impl::render(UINT vsyncs) {
     }
     rendering = true;
     for (int attempt = 0; attempt < 2; ++attempt) {
-        HRESULT hr = paintBase(client, vsyncs);
-        for (Layer* layer : layersNow())
-            if (SUCCEEDED(hr)) hr = paintLayer(*layer, client, vsyncs);
+        const std::vector<Layer*> waiting = layersToPaint();
+        HRESULT hr = paintBase(client, waiting.empty() ? vsyncs : 0);          // only the last one waits for the screen
+        for (Layer* layer : waiting)
+            if (SUCCEEDED(hr)) hr = paintLayer(*layer, client, layer == waiting.back() ? vsyncs : 0);
         if (SUCCEEDED(hr) || !deviceLost(hr)) break;
         rebuildDevices();
     }

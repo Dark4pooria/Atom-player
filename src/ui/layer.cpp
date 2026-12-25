@@ -71,10 +71,17 @@ RECT withShadow(Rect box, float shadow, float scale, SIZE client) {
 
 }  // namespace
 
+std::vector<Layer*> Window::Impl::layersToPaint() {
+    std::vector<Layer*> stale;
+    for (Layer* layer : layersNow())
+        if (layer->visible_ && (!layer->impl_->surface.chain() || !IsRectEmpty(&layer->impl_->dirty))) stale.push_back(layer);
+    return stale;
+}
+
 HRESULT Window::Impl::paintLayer(Layer& layer, SIZE client, UINT vsyncs) {
     Layer::Impl& l = *layer.impl_;
     const RECT area = withShadow(layer.bounds_, layer.shadow_, scale, client);
-    if (!layer.visible_ || IsRectEmpty(&area) || (l.surface.chain() && IsRectEmpty(&l.dirty))) return S_OK;
+    if (IsRectEmpty(&area)) return S_OK;
     const RECT part = std::exchange(l.dirty, {});
     const HRESULT hr = l.surface.draw(area, sizing, scale, part, vsyncs, [&](Painter& p, Rect clip) { paintTree(p, clip, layer); });
     if (FAILED(hr)) {

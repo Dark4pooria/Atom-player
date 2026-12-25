@@ -35,6 +35,7 @@ struct Window::Impl {
 
     // Layers and glass (layer.cpp)
     const std::vector<Layer*>& layersNow();       // back to front; those that a hidden widget holds are left out
+    std::vector<Layer*> layersToPaint();
     HRESULT paintLayer(Layer&, SIZE client, UINT vsyncs);
     void showLayer(Layer&, int ms);
     void hideLayer(Layer&, int ms);
