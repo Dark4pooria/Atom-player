@@ -1,4 +1,5 @@
 #include <array>
+#include <thread>
 #include "ui/controls.h"
 #include "ui/internal.h"
 
@@ -32,12 +33,14 @@ struct BuiltInFont {
 
 struct Fonts {
     std::array<Font, kStyleCount> styles;
+    std::array<ComPtr<IDWriteInlineObject>, kStyleCount> ellipsis;
     ComPtr<IDWriteTypography> tabular;
     BuiltInFont inter;
     bool ready = false;
 };
 Fonts g_fonts;
 bool g_systemFontOnly = false;
+std::jthread g_reader;                            // has g_fonts to itself until it is joined
 
 // The resource lives as long as the program. With an owner DirectWrite reads it in place instead of making a copy.
 struct ResourceOwner final : IUnknown {
@@ -49,9 +52,9 @@ struct ResourceOwner final : IUnknown {
     STDMETHOD_(ULONG, Release)() override { return 1; }
 };
 
-void unload(BuiltInFont& font) {
+void unload(BuiltInFont& font, IDWriteFactory* factory) {
     font.collection.Reset();
-    if (font.loader && directWrite()) directWrite()->UnregisterFontFileLoader(font.loader.Get());
+    if (font.loader && factory) factory->UnregisterFontFileLoader(font.loader.Get());
     font.loader.Reset();
 }
 
@@ -96,26 +99,19 @@ ComPtr<IDWriteTextFormat> makeFormat(IDWriteFactory* factory, const Typeface& fa
     if (FAILED(factory->CreateTextFormat(face.name, face.collection, spec.weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, spec.size, L"", &format)))
         return nullptr;
     format->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
-    if (wrap) {
-        if (face.lineSpacing != 1) format->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_PROPORTIONAL, face.lineSpacing, face.lineSpacing);
-    } else {
-        ComPtr<IDWriteInlineObject> ellipsis;
-        constexpr DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
-        if (SUCCEEDED(factory->CreateEllipsisTrimmingSign(format.Get(), &ellipsis))) format->SetTrimming(&trimming, ellipsis.Get());
-    }
+    if (wrap && face.lineSpacing != 1) format->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_PROPORTIONAL, face.lineSpacing, face.lineSpacing);
     return format;
 }
 
-void loadFonts() {
+void loadFonts(IDWriteFactory* factory) {
     g_fonts.ready = true;
-    IDWriteFactory* factory = directWrite();
     if (!factory) return;
     // Lines of Inter lie closer together than those of Segoe UI. 1.115 gives the same 1.35 em as the design and nearly that of 1.0.0.
     Typeface face{L"Inter", nullptr, 1.115f};
     ComPtr<IDWriteFontFamily> family;
     if (!g_systemFontOnly && load(g_fonts.inter, factory)) family = findFamily(face.collection = g_fonts.inter.collection.Get(), face.name);
     if (!family) {
-        unload(g_fonts.inter);
+        unload(g_fonts.inter, factory);
         ComPtr<IDWriteFontCollection> system;
         if (FAILED(factory->GetSystemFontCollection(&system))) return;
         face = {L"Segoe UI Variable Text", nullptr, 1};
@@ -132,20 +128,47 @@ void loadFonts() {
         g_fonts.tabular->AddFontFeature({DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, 1});
 }
 
+// Ends a line that is too long for its box in "...". The sign costs a millisecond per weight, so it waits for the first such line.
+void shorten(IDWriteTextLayout* layout, size_t style, float width) {
+    DWRITE_TEXT_METRICS m;
+    if (FAILED(layout->GetMetrics(&m)) || m.width <= width) return;
+    auto& sign = g_fonts.ellipsis[style];
+    if (!sign) directWrite()->CreateEllipsisTrimmingSign(g_fonts.styles[style].line.Get(), &sign);
+    constexpr DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+    if (sign) layout->SetTrimming(&trimming, sign.Get());
+}
+
 DWRITE_TEXT_ALIGNMENT alignment(Align a) {
     return a == Align::Center ? DWRITE_TEXT_ALIGNMENT_CENTER : a == Align::Right ? DWRITE_TEXT_ALIGNMENT_TRAILING : DWRITE_TEXT_ALIGNMENT_LEADING;
 }
 
 }  // namespace
 
+void prepareFonts() {
+    IDWriteFactory* factory = directWrite();
+    if (!factory || g_reader.joinable() || g_fonts.ready) return;
+    g_reader = std::jthread([factory] {
+        loadFonts(factory);
+        for (const TextStyle style : {TextStyle::Body, TextStyle::Medium, TextStyle::BodyStrong}) {       // the first line of each weight takes longest
+            ComPtr<IDWriteTextLayout> line;
+            DWRITE_TEXT_METRICS m;
+            IDWriteTextFormat* format = g_fonts.styles[static_cast<size_t>(style)].line.Get();
+            if (format && SUCCEEDED(factory->CreateTextLayout(L"Atom", 4, format, 100, 100, &line))) line->GetMetrics(&m);
+        }
+    });
+}
+
 const Font& font(TextStyle style) {
-    if (!g_fonts.ready) loadFonts();
+    if (g_reader.joinable()) g_reader.join();
+    if (!g_fonts.ready) loadFonts(directWrite());
     return g_fonts.styles[static_cast<size_t>(style)];
 }
 
 void releaseFonts() {
-    for (Font& f : g_fonts.styles) f = {};        // they hold on to the collection
-    unload(g_fonts.inter);
+    if (g_reader.joinable()) g_reader.join();
+    g_fonts.styles = {};                          // these two hold on to the collection
+    g_fonts.ellipsis = {};
+    unload(g_fonts.inter, directWrite());
     g_fonts = {};
 }
 
@@ -168,7 +191,9 @@ ComPtr<IDWriteTextLayout> textLayout(std::wstring_view text, TextStyle style, bo
     ComPtr<IDWriteTextLayout> layout;
     if (FAILED(directWrite()->CreateTextLayout(text.data(), length, format, box.w, box.h, &layout))) return nullptr;
     if (align != Align::Left) layout->SetTextAlignment(alignment(align));
-    if (kStyles[static_cast<size_t>(style)].tabular && g_fonts.tabular) layout->SetTypography(g_fonts.tabular.Get(), {0, length});
+    const auto index = static_cast<size_t>(style);
+    if (kStyles[index].tabular && g_fonts.tabular) layout->SetTypography(g_fonts.tabular.Get(), {0, length});
+    if (!wrap) shorten(layout.Get(), index, box.w);
     return layout;
 }
 
