@@ -22,6 +22,7 @@ struct Glyph {
     const char* fill = "";
     const char* fixed = "";                       // more lines, which `mirrored` leaves alone
     bool mirrored = false;                        // flipped left to right
+    bool slanting = false;                        // no upright or level lines: slanting ones start whole pixels from the middle and run through pixel centres
 };
 
 constexpr char kNext[] = "P 1.5 5.25 5.25 16.25 12 5.25 18.75 M 18.75 5.25 V 18.75";
@@ -56,10 +57,10 @@ Glyph describe(Icon icon) {
     case Icon::Minus: return {.lines = "M 5.25 12 H 18.75"};
     case Icon::Plus: return {.lines = "M 5.25 12 H 18.75 M 12 5.25 V 18.75"};
     case Icon::Search: return {.lines = "O 10.5 10.5 6 M 14.9 14.9 L 19.75 19.75"};
-    case Icon::ChevronRight: return {.lines = "M 9 5.25 L 15.75 12 L 9 18.75"};
-    case Icon::ChevronUpDown: return {.lines = "M 7.75 9 L 12 4.75 L 16.25 9 M 7.75 15 L 12 19.25 L 16.25 15"};
-    case Icon::Check: return {.lines = "M 5 12.5 L 9.75 17.25 L 19 7.25"};
-    case Icon::Bullet: return {.fill = "O 12 12 3.5"};
+    case Icon::ChevronRight: return {.lines = "M 15.75 12 l -6.75 -6.75 M 15.75 12 l -6.75 6.75", .slanting = true};
+    case Icon::ChevronUpDown: return {.lines = "M 12 4.75 l -4.25 4.25 M 12 4.75 l 4.25 4.25 M 12 19.25 l -4.25 -4.25 M 12 19.25 l 4.25 -4.25", .slanting = true};
+    case Icon::Check: return {.lines = "M 9.75 16.75 l -4.75 -4.75 M 9.75 16.75 l 9.25 -9.25", .slanting = true};
+    case Icon::Bullet: return {.fill = "M 12 12 o 3.5", .slanting = true};
     case Icon::ArrowDown: return {.lines = "M 12 4.5 V 19.5 M 12 19.5 l -6 -6 M 12 19.5 l 6 -6"};
     case Icon::ArrowLeft: return {.lines = "M 4.5 12 H 19.5 M 4.5 12 l 6 -6 M 4.5 12 l 6 6"};
     case Icon::PlaylistFile: return {.lines = "M 3.75 5.25 H 12.75 M 3.75 9.75 H 12.75 M 3.75 14.25 H 8.25 M 17.25 17.25 V 4.5 l 3.4 2.4 O 14.625 17.25 2.625"};
@@ -96,6 +97,7 @@ class PathReader {
 public:
     std::vector<Figure> figures;
     std::vector<float> upright, level;            // x and y of such lines
+    bool slanting = false;
 
     void read(const char* text, bool mirrored) {
         at_ = text;
@@ -110,7 +112,11 @@ public:
 private:
     void step(char command) {
         switch (command) {
-        case 'M': pen_ = point(); figures.push_back({.from = pen_}); break;
+        case 'M':
+            pen_ = point();
+            if (slanting) snapTo(pen_);
+            figures.push_back({.from = pen_});
+            break;
         case 'L': line(point()); break;
         case 'H': line({flip(number()), pen_.y}); break;
         case 'V': line({pen_.x, number()}); break;
@@ -200,16 +206,16 @@ private:
 // Where the coordinates of one axis go, in pixels. Lines get their place first, everything between them follows evenly.
 class AxisSnap {
 public:
-    AxisSnap(std::vector<float> lines, float size, float width) : unit_(size / 24) {
+    AxisSnap(std::vector<float> lines, float size, float width, bool slanting) : unit_(size / 24) {
         std::sort(lines.begin(), lines.end());
         lines.erase(std::unique(lines.begin(), lines.end(), [](float a, float b) { return b - a < 0.05f; }), lines.end());
         const bool middle = std::any_of(lines.begin(), lines.end(), [](float v) { return std::abs(v - 12) < 0.05f; });
         const auto round = [](float v) { return std::floor(v + 0.5f); };
-        const float centre = middle ? round(size / 2 - width / 2) + width / 2 : size / 2;
+        const float centre = middle && !slanting ? round(size / 2 - width / 2) + width / 2 : size / 2;
         for (const float line : lines) {
             const float away = std::abs(line - 12) * unit_;
             // The outer edge of a line falls on a pixel. With a line in the middle all of them share its place on the pixel.
-            const float snapped = middle ? round(away) : round(centre + away + width / 2) - width / 2 - centre;
+            const float snapped = middle || slanting ? round(away) : round(centre + away + width / 2) - width / 2 - centre;
             places_.push_back({line, centre + std::copysign(snapped, line - 12)});
         }
     }
@@ -306,12 +312,14 @@ const Built& built(Icon icon, int px) {
     if (!isNew) return entry->second;
     const Glyph glyph = describe(icon);
     PathReader lines, fill;
+    lines.slanting = glyph.slanting;
     lines.read(glyph.lines, glyph.mirrored);
     lines.read(glyph.fixed, false);
     fill.read(glyph.fill, glyph.mirrored);
     const auto together = [](std::vector<float> a, const std::vector<float>& b) { a.insert(a.end(), b.begin(), b.end()); return a; };
     const float size = static_cast<float>(px);
-    const AxisSnap across(together(lines.upright, fill.upright), size, lineWidth(px)), down(together(lines.level, fill.level), size, lineWidth(px));
+    const AxisSnap across(together(lines.upright, fill.upright), size, lineWidth(px), glyph.slanting);
+    const AxisSnap down(together(lines.level, fill.level), size, lineWidth(px), glyph.slanting);
     entry->second = {Outline(across, down, size / 24).build(lines.figures, false), Outline(across, down, size / 24).build(fill.figures, true)};
     return entry->second;
 }

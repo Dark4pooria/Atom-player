@@ -10,6 +10,7 @@
 #include <cstring>
 #include <string>
 #include "check.h"
+#include "ui/controls.h"
 #include "ui/internal.h"
 #include "ui/panel.h"
 #include "ui/widgets.h"

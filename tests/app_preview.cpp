@@ -143,6 +143,9 @@ private:
 
 HWND enterPanel(Preview&, const std::wstring& state);                          // panel_pictures.inl; null: no state of a panel
 
+constexpr float kFirstRow = 24 + 20, kRow = ui::theme::row;        // under the header and the column headings
+ui::Point row(int i, float x = 400) { return {x, kFirstRow + kRow * i + kRow / 2}; }
+
 // Brings the window into the wanted state and returns the window to take a picture of.
 HWND enter(Preview& p, const std::wstring& state) {
     const auto is = [&](const wchar_t* prefix) { return state.starts_with(prefix); };
@@ -154,27 +157,27 @@ HWND enter(Preview& p, const std::wstring& state) {
     p.library->setWindowActive(true);
     if (const HWND panel = enterPanel(p, state)) return panel;
     if (is(L"list")) {
-        p.click({400, 24 + 20 + 24 * 3 + 12});
+        p.click(row(3));
         p.library->onKey(VK_DOWN, false, true);
-        p.mouse(WM_MOUSEMOVE, {400, 24 + 20 + 24 * 7 + 12});
+        p.mouse(WM_MOUSEMOVE, row(7));
     } else if (is(L"folder") || state == L"drop-folder") {
         p.click({60, 90});                                                     // Videos
         test::pump(100);
         if (state == L"folder-inside") {
-            p.doubleClick({400, 56});
+            p.doubleClick(row(0));
             test::pump(100);
         }
         if (state == L"folder-empty") {
-            p.doubleClick({400, 80});
+            p.doubleClick(row(1));
             test::pump(100);
         }
-        p.mouse(WM_MOUSEMOVE, {400, 130});
+        p.mouse(WM_MOUSEMOVE, row(3));
         if (state == L"drop-folder") p.library->dragOver(ui::Point{500, 300});
     } else if (is(L"search")) {
         p.library->focusSearch();
         for (const wchar_t c : std::wstring(state == L"search-none" ? L"zebra" : L"trip mount")) p.library->onChar(c);
     } else if (state == L"drop") {
-        p.library->dragOver(ui::Point{500, 24 + 20 + 24 * 5});
+        p.library->dragOver(ui::Point{500, kFirstRow + kRow * 5});
     }
     return p.hwnd();
 }
