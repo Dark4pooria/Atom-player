@@ -101,7 +101,7 @@ void LibrarySidebar::paintEntry(Painter& p, int i) const {
         p.fillRounded(r, kEntryRadius, theme::accent);
         fillTopLight(p, r, kEntryRadius, theme::accentEdge);
     } else if (on || hot_ == i) {
-        p.fillRounded(r, kEntryRadius, on ? theme::controlHover : theme::controlDown);
+        p.fillRounded(r, kEntryRadius, on ? theme::rowOnInactive : theme::rowHover);
     }
     const float left = narrow() ? r.x + (r.w - kIcon) / 2 : r.x + kPadding;
     p.icon(kEntries[i].icon, {left, r.y + (r.h - kIcon) / 2, kIcon, kIcon}, blue ? theme::onAccent : theme::sidebarIcon);

@@ -196,12 +196,9 @@ std::wstring LibraryList::tooltipAt(Point p) const {
     return row && describe ? describe(*row) : L"";
 }
 
-std::optional<size_t> LibraryList::rowAt(Point p) const {             // the boundary half a row further up or down is the row's own
-    constexpr float half = theme::row / 2;
-    std::optional<size_t> row = dropIndexAt({p.x, p.y - half});
-    if (!row)
-        if (const auto next = dropIndexAt({p.x, p.y + half}); next && *next) row = *next - 1;
-    return row && *row < model->count() ? row : std::nullopt;
+std::optional<size_t> LibraryList::rowAt(Point p) const {
+    const float row = std::floor((p.y - rowBounds(0).y) / theme::row);
+    return bounds_.contains(p) && row >= 0 && row < static_cast<float>(model->count()) ? std::optional(static_cast<size_t>(row)) : std::nullopt;
 }
 
 }  // namespace atom
