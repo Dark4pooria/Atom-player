@@ -2,6 +2,7 @@
 //   setup_preview --test [name]                       behaviour checks with synthetic input
 //   setup_preview --shot <folder> [--scale <1.5>]     saves a picture of every page
 #include <windows.h>
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -200,6 +201,8 @@ void checkTexts(const Visitor& v) {
     for (const Words& words : v.window.texts()) {
         if (words.text.empty()) continue;
         const std::string text = toUtf8(words.text.substr(0, 60));
+        if (std::none_of(places.begin(), places.end(), [&](const auto& place) { return place.first != "card" && within(words.box, place.second); }))
+            test::fail(__FILE__, __LINE__, "outside its part of the window: " + text);
         if (words.wrap) {
             const auto layout = ui::textLayout(words.text, words.style, true, {words.box.w, 1000}, ui::Align::Center);
             DWRITE_TEXT_METRICS m{};
