@@ -11,13 +11,13 @@ TEST(two_places_are_painted_without_what_lies_between) {
     const auto is = [](const RECT& a, RECT b) { return EqualRect(&a, &b) != FALSE; };
     Region region;
     CHECK(region.empty());
-    region.add({0, 600, 40, 620});                // the foot of a window, left
-    region.add({900, 600, 940, 620});             // and right
-    region.add({700, 100, 900, 120});             // a row far above
+    region.add(RECT{0, 600, 40, 620});                // the foot of a window, left
+    region.add(RECT{900, 600, 940, 620});             // and right
+    region.add(RECT{700, 100, 900, 120});             // a row far above
     CHECK(is(region.parts[0], {0, 600, 940, 620}) && is(region.parts[1], {700, 100, 900, 120}));
-    region.add({700, 105, 900, 130});
+    region.add(RECT{700, 105, 900, 130});
     CHECK(is(region.parts[1], {700, 100, 900, 130}));
-    region.add({0, 0, 1000, 700});
+    region.add(RECT{0, 0, 1000, 700});
     CHECK(is(region.parts[0], {0, 0, 1000, 700}) && IsRectEmpty(&region.parts[1]));
 }
 
