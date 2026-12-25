@@ -62,6 +62,21 @@ glass bars become owned windows with the host backdrop, as the full-screen bar i
 - Solid `#26272b` in place of the blur when Windows' transparency effects are off, in energy saver, in high contrast, in a remote session,
   or when the blur cannot be made.
 
+## Security
+
+Everything in "Security" of the design of 1.0.0 stays: the hash check of the engine, the closed lists of file kinds and options, the gate
+for files that want to open something else. New are only these:
+
+- **No new DLL.** The composition tree comes from Windows' own `dcomp.dll`, `d3d11.dll` and `dxgi.dll`, taken from System32 only.
+- **The engine's picture is never followed by an address that may be old.** The engine tells the address of its swap chain once, while it
+  starts and has nothing to do yet; the program takes its own reference then. Later addresses are only compared. If the output is lost, a
+  second engine with the same options and the same hash check goes on in a window of its own.
+- **`ATOM_TEST`**, a variable of the environment, knows three words: `bare` (no bars and signs), `solid` (no blur), `engine-window` (the
+  engine's own window). Each only chooses between ways that are built in and that Windows or the graphics card can choose as well. It takes no
+  path, no address, no option of the engine and no number; every other word means nothing. Whoever can set it for the program gains nothing.
+- **The display stays on** while something plays, with the ordinary request of every video player (`SetThreadExecutionState`), taken back on pause,
+  at the end, on stop and when the program ends; Windows drops it by itself if the program dies. 1.0.0 did the same through the engine.
+
 ## The installer
 
 The same window, glows, glass card, Inter, blue button and blue progress bar. Steps, texts and behaviour stay.

@@ -57,7 +57,7 @@ struct Line {
 
 class Stage {
 public:
-    Stage() {
+    explicit Stage(atom::Drawing drawing = way) {
         static const ATOM windowClass = [] {
             WNDCLASSW c{};
             c.lpfnWndProc = procedure;
@@ -78,8 +78,9 @@ public:
         app.subscribe([this](uint32_t changes) {
             all |= changes;
             shown.push_back(app.displayPosition());
+            if (changes & atom::kMessage) messages.push_back(app.message());
         });
-        app.start(host, window, kPlayerNews, kUpdaterNews, L"http://127.0.0.1:9/nobody", updateKeys);      // never asks the real server
+        app.start(host, window, kPlayerNews, kUpdaterNews, L"http://127.0.0.1:9/nobody", updateKeys, drawing, {kWidth, kHeight});       // never asks the real server
     }
     ~Stage() { if (window) shutDown(); }
 
@@ -150,6 +151,7 @@ public:
         from = static_cast<size_t>(fs::file_size(scratch() / "log.txt"));
         all = 0;
         shown.clear();
+        messages.clear();
     }
     std::vector<Line> lines(std::string_view tag) const {
         std::ifstream file(scratch() / "log.txt", std::ios::binary);
@@ -167,11 +169,13 @@ public:
     size_t playing() const { return app.playlist().current(); }
 
     inline static std::span<const atom::PublicKey> updateKeys;  // for the next one
+    inline static atom::Drawing way = atom::Drawing::Composition;       // as the main window; nobody looks at the picture here
 
     App app;
     HWND window = nullptr;
     uint32_t all = 0;                           // every change reported since mark()
     std::vector<double> shown;                  // the position at each of them
+    std::vector<atom::Message> messages;        // since mark()
 private:
     size_t from = 0;                            // where mark() was in the log
 

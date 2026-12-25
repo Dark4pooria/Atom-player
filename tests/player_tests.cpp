@@ -173,8 +173,7 @@ TEST(exact_seeks) {
     }
     std::printf("  slowest exact seek %.0f ms\n", slowest);
     REQUIRE(s.seek(17, false));
-    s.run(50);
-    CHECK_NEAR(s.state().position, 10, kFrame);       // a fast seek goes to a key frame
+    CHECK(s.wait([&] { return std::abs(s.state().position - 10) <= kFrame; }, 200));     // a fast seek goes to a key frame; the engine tells it up to 50 ms later
     CHECK(s.state().paused);
 }
 

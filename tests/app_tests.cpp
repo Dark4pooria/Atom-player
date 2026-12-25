@@ -1,5 +1,5 @@
 // The real App with the real engine and real clips, without a sound. The clips come from tests/make_media.py:
-//   set ATOM_MEDIA=<that folder>, then app_tests [part of a name]
+//   set ATOM_MEDIA=<that folder>, then app_tests [--drawing window|composition] [part of a name]
 // Without them only the tests that need none run, and the exit code is 77 if those pass.
 // The menus and keys are in app_command_tests.cpp.
 #include <random>
@@ -889,6 +889,176 @@ TEST(a_subtitle_on_its_way_never_reaches_the_next_file) {
     }
 }
 
+// ---- messages and the picture ------------------------------------------------------------------------------------
+
+namespace {
+using Kind = Message::Kind;
+
+std::wstring words(const std::vector<Message>& messages) {
+    std::wstring all;
+    for (const Message& m : messages) all += (all.empty() ? L"" : L" | ") + m.text + (m.detail.empty() ? L"" : L" (" + m.detail + L")");
+    return all;
+}
+}  // namespace
+
+TEST(messages_keep_their_words) {               // those of 1.0.0
+    Stage s;
+    App& app = s.app;
+    s.mark();
+    app.changeVolume(5);
+    app.setRepeat(RepeatMode::Off);
+    CHECK(s.messages.empty());                                  // nothing is open, so there is nothing to say it over
+    REQUIRE(s.play({"subtitles/many tracks.mkv"}));
+    app.togglePlay();
+    s.run(100);
+    const auto change = [&app](auto edit) {
+        VideoEffects fx = app.effects();
+        edit(fx);
+        app.setEffects(fx);
+    };
+    const struct { std::function<void()> act; Kind kind; const wchar_t* text; } cases[] = {
+        {[&] { app.setVolume(100), app.changeVolume(5); }, Kind::Volume, L"Volume 105 %"},
+        {[&] { app.toggleMute(); }, Kind::Muted, L"Sound off"},
+        {[&] { app.toggleMute(); }, Kind::Volume, L"Volume 105 %"},
+        {[&] { app.changeSpeed(1); }, Kind::Speed, L"Speed 1.1\u00D7"},
+        {[&] { app.setSpeed(1); }, Kind::Speed, L"Speed 1\u00D7"},
+        {[&] { app.cycleRepeat(); }, Kind::Repeat, L"Repeat: this file"},
+        {[&] { app.cycleRepeat(); }, Kind::Repeat, L"Repeat: whole playlist"},
+        {[&] { app.cycleRepeat(); }, Kind::Repeat, L"Repeat: off"},
+        {[&] { change([](VideoEffects& fx) { fx.picture.brightness = 10; }); }, Kind::Picture, L"Brightness +10"},
+        {[&] { change([](VideoEffects& fx) { fx.picture.hue = -20; }); }, Kind::Picture, L"Hue \u221220"},
+        {[&] { app.resetPicture(); }, Kind::Picture, L"Picture: original"},
+        {[&] { app.rotateBy(-90); }, Kind::Picture, L"Rotation 270\u00B0"},
+        {[&] { change([](VideoEffects& fx) { fx.mirrorH = true; }); }, Kind::Picture, L"Mirrored horizontally"},
+        {[&] { change([](VideoEffects& fx) { fx.mirrorV = true; }); }, Kind::Picture, L"Mirrored both ways"},
+        {[&] { change([](VideoEffects& fx) { fx.mirrorH = false; }); }, Kind::Picture, L"Mirrored vertically"},
+        {[&] { change([](VideoEffects& fx) { fx.mirrorV = false; }); }, Kind::Picture, L"Not mirrored"},
+        {[&] { change([](VideoEffects& fx) { fx.crop.left = 0.1; }); }, Kind::Picture, L"Crop left 10 %"},
+        {[&] { change([](VideoEffects& fx) { fx.crop = {}; }); }, Kind::Picture, L"Not cropped"},
+        {[&] { change([](VideoEffects& fx) { fx.aspect = "4:3"; }); }, Kind::Picture, L"Aspect ratio: 4:3"},
+        {[&] { change([](VideoEffects& fx) { fx.aspect = ""; }); }, Kind::Picture, L"Aspect ratio: original"},
+        {[&] { app.nudgeSubtitle(0.05); }, Kind::Track, L"Subtitle timing +50 ms"},
+        {[&] { change([](VideoEffects& fx) { fx.subtitleScale = 1.1; }); }, Kind::Track, L"Subtitle size 110 %"},
+        {[&] { app.selectTrack(TrackType::Subtitle, 0); }, Kind::Track, L"Subtitles: off"},
+        {[&] { app.selectTrack(TrackType::Audio, 0); }, Kind::Track, L"Audio: off"},
+        {[&] { app.clearAb(); }, Kind::Loop, nullptr},          // there is none
+        {[&] { app.addSubtitle(L"http://127.0.0.1/a.srt"); }, Kind::Warning, nullptr},      // refused in the notice window
+    };
+    unsigned serial = app.message().serial;
+    for (const auto& [act, kind, text] : cases) {
+        s.mark();
+        act();
+        if (!text) {
+            CHECK(s.messages.empty());
+            continue;
+        }
+        REQUIRE(!s.messages.empty());
+        const Message& said = s.messages.back();
+        CHECK_EQ(said.text, std::wstring(text));
+        CHECK_EQ(static_cast<int>(said.kind), static_cast<int>(kind));
+        CHECK(said.detail.empty());
+        CHECK_EQ(said.ms, 1200);
+        CHECK(said.serial > serial);
+        serial = said.serial;
+    }
+    change([](VideoEffects& fx) { fx.subtitleScale = 1; });
+    app.setVolume(100);
+
+    REQUIRE(s.play({kShort}));
+    s.app.togglePlay();
+    s.mark();
+    REQUIRE(s.goTo(12));
+    app.pressAb();
+    app.pressAb();
+    app.skip(10);
+    app.pressAb();
+    app.pressAb();
+    app.cycleSubtitle();
+    CHECK_EQ(words(s.messages), std::wstring(L"A-B repeat from 00:12 | A-B repeat: this section is too short | +10 s (00:22 / 01:00) | "
+                                             L"A-B repeat: 00:12 \u2013 00:22 | A-B repeat: off | No subtitles"));
+    s.mark();
+    app.addSubtitle(Stage::clip("subtitles/utf8.srt"));
+    REQUIRE(s.wait([&] { return !s.messages.empty(); }, 3000));
+    CHECK_EQ(words(s.messages), std::wstring(L"Subtitles: utf8.srt"));
+
+    s.mark();
+    app.openPaths({Stage::clip(kNoise), Stage::clip(kOne)}, Open::PlayNow);
+    REQUIRE(s.wait([&] { return !s.messages.empty(); }));
+    CHECK_EQ(words(s.messages), std::wstring(L"Skipped noise.mkv: it cannot be played"));
+    CHECK_EQ(s.messages.back().ms, 3000);
+    CHECK(s.messages.back().kind == Kind::Warning);
+}
+
+TEST(quick_taps_add_up_in_the_message) {
+    Stage s;
+    REQUIRE(s.playPausedAt({kClip}, 60));
+    s.mark();
+    for (int i = 0; i < 3; ++i) s.app.skip(10);
+    CHECK_EQ(words(s.messages), std::wstring(L"+10 s (01:10 / 02:00) | +20 s (01:20 / 02:00) | +30 s (01:30 / 02:00)"));
+    CHECK(s.messages.back().kind == Kind::Forward);
+    CHECK_EQ(s.messages.back().serial, s.messages.front().serial + 2);
+    CHECK_EQ(s.all, static_cast<uint32_t>(kPosition | kMessage));       // nothing else has to be drawn for a tap
+    CHECK_EQ(s.shown.size(), size_t{3});
+    s.mark();
+    s.app.skip(-10);                                            // the other way it starts from anew
+    s.app.skip(-60);
+    CHECK_EQ(words(s.messages), std::wstring(L"\u221210 s (01:20 / 02:00) | \u221270 s (00:20 / 02:00)"));
+    CHECK(s.messages.back().kind == Kind::Back);
+    s.mark();
+    s.app.skip(-60);
+    CHECK_EQ(words(s.messages), std::wstring(L"Start (00:00 / 02:00)"));
+    CHECK(s.messages.back().kind == Kind::Start);
+    REQUIRE(s.settle());
+    s.run(1300);                                                // longer than a message stays
+    s.mark();
+    s.app.skip(10);
+    CHECK_EQ(words(s.messages), std::wstring(L"+10 s (00:10 / 02:00)"));
+    for (int i = 0; i < 3; ++i) s.app.skip(60);
+    CHECK_EQ(words({s.messages.back()}), std::wstring(L"End (01:59 / 02:00)"));       // the last frame lies before the end
+    CHECK(s.messages.back().kind == Kind::End);
+}
+
+TEST(a_sound_file_has_messages_too) {
+    Stage s;
+    REQUIRE(s.play({"audio/mp3.mp3"}));
+    CHECK(!s.app.player().hasVideo);
+    s.mark();
+    s.app.changeVolume(-5);
+    s.app.skip(1);
+    REQUIRE(s.messages.size() == 2);
+    CHECK_EQ(s.messages[0].text, std::wstring(L"Volume 95 %"));
+    CHECK_EQ(s.messages[1].text, std::wstring(L"+1 s"));
+    s.app.changeVolume(5);
+}
+
+TEST(the_chain_reaches_the_app_without_a_file) {
+    Stage s(Drawing::Composition);
+    CHECK(!s.app.pictureChain());
+    REQUIRE(s.wait([&] { return (s.all & kPictureChain) != 0; }));
+    IDXGISwapChain* const chain = s.app.pictureChain();
+    CHECK(chain != nullptr);
+    CHECK(s.app.stopped());
+    CHECK(s.app.drawing() == Drawing::Composition);
+    const auto is = [&s](LONG width, LONG height) { return s.app.pictureSize().cx == width && s.app.pictureSize().cy == height; };
+    CHECK(is(480, 270));
+    s.mark();
+    s.app.setPictureSize({320, 200});
+    CHECK(s.wait([&] { return (s.all & kPictureChain) != 0 && is(320, 200); }, 3000));
+    s.mark();
+    if (Stage::hasClips()) {
+        CHECK(s.play({kShort}));
+        s.app.stop();
+        CHECK(s.play({"audio/mp3.mp3", kOne}));
+    }
+    CHECK(!(s.all & kPictureChain));                            // files come and go, the chain stays
+    CHECK(s.app.pictureChain() == chain);
+
+    Stage other(Drawing::Window);
+    REQUIRE(other.wait([&] { return other.count("engine-ready") > 0; }));
+    CHECK(!other.app.pictureChain());
+    CHECK(other.app.drawing() == Drawing::Window);
+}
+
 // ---- settings, start and end -------------------------------------------------------------------------------------
 
 TEST(settings_are_kept_and_say_nothing_about_files) {
@@ -1029,6 +1199,10 @@ int main(int argc, char** argv) {
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);     // as hardenProcess() does
     SetEnvironmentVariableA("ATOM_AO", "null");
     setDataRoot((stage::scratch() / "data").wstring());
+    if (argc > 2 && std::string_view(argv[1]) == "--drawing") {
+        Stage::way = std::string_view(argv[2]) == "window" ? Drawing::Window : Drawing::Composition;
+        argc -= 2, argv += 2;
+    }
     const bool withEngine = argc < 2 || std::string_view(argv[1]) != "--no-engine";
     const int result = withEngine ? atom::test::run(argc, argv) : withoutEngine();
     log::open(L"");
