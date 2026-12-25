@@ -75,7 +75,7 @@ std::vector<Layer*> Window::Impl::layersToPaint() {
     for (Layer* layer : layersNow()) {
         const Layer::Impl& l = *layer->impl_;
         const RECT area = areaOf(*layer);
-        if (layer->visible_ && (l.surface.chain() ? !IsRectEmpty(&l.dirty) : !IsRectEmpty(&area))) stale.push_back(layer);
+        if (layer->visible_ && (l.surface.chain() ? !l.dirty.empty() : !IsRectEmpty(&area))) stale.push_back(layer);
     }
     return stale;
 }
@@ -88,7 +88,7 @@ HRESULT Window::Impl::paintLayer(Layer& layer, UINT vsyncs) {
         l.surface.releaseBuffers();
         return S_OK;
     }
-    const RECT part = std::exchange(l.dirty, {});
+    const Region part = std::exchange(l.dirty, {});
     const HRESULT hr = l.surface.draw(area, sizing, scale, part, vsyncs, [&](Painter& p, Rect clip) { paintTree(p, clip, layer); });
     if (FAILED(hr)) {
         l.dirty = part;

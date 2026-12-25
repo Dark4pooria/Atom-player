@@ -1,4 +1,4 @@
-// Keys, menus and files that arrive in the main window.
+// Mouse, keys, menus and files that arrive in the main window.
 #include <algorithm>
 #include <cmath>
 #include <cwctype>
@@ -8,7 +8,7 @@
 #include "app/incoming_files.h"
 #include "app/main_window_impl.h"
 #include "core/log.h"
-#include "ui/menu.h"
+#include "ui/internal.h"
 
 namespace atom {
 namespace {
@@ -17,12 +17,117 @@ using namespace ui;
 
 constexpr double kOneBatchMs = 500;
 
+POINT pointIn(LPARAM l) { return {static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l))}; }
+
 bool down(int vk) { return GetKeyState(vk) < 0; }
 
 // Ctrl and Alt together are AltGr. Dead accents count as well.
 bool writes(WPARAM vk, bool ctrl, bool alt) { return ctrl == alt && MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_CHAR) != 0; }
 
 }  // namespace
+
+// ---- mouse -------------------------------------------------------------------------------------------------------
+
+Point MainWindow::Impl::dips(POINT p) const {
+    ScreenToClient(window.hwnd(), &p);
+    return {p.x / window.scale(), p.y / window.scale()};
+}
+
+CaptionButtons* MainWindow::Impl::captionsOnShow() const { return libraryShown ? library->captions() : title->shown() ? &title->captions() : nullptr; }
+
+bool MainWindow::Impl::onGlass(Point p) const {
+    if (menus->shown() && menus->bounds().contains(p)) return true;
+    return (title->shown() && title->hitTest(p)) || (bar->shown() && bar->bounds().contains(p));
+}
+
+LRESULT MainWindow::Impl::hitTest(POINT screen) const {
+    const Point at = dips(screen);
+    if (frame.fullscreen() || (menus->shown() && menus->bounds().contains(at))) return HTCLIENT;
+    if (const CaptionButtons* captions = captionsOnShow(); captions && captions->buttonAt(at) == CaptionButtons::Button::Maximize) return HTMAXBUTTON;
+    return (libraryShown ? library->isDragArea(at) : title->isDragArea(at)) ? HTCAPTION : HTCLIENT;
+}
+
+void MainWindow::Impl::captionButton(CaptionButtons::Button b) {
+    using Button = CaptionButtons::Button;
+    if (b == Button::Maximize && frame.fullscreen()) return setFullscreen(false);
+    const WPARAM what = b == Button::Close ? SC_CLOSE : b == Button::Minimize ? SC_MINIMIZE : IsZoomed(window.hwnd()) ? SC_RESTORE : SC_MAXIMIZE;
+    PostMessageW(window.hwnd(), WM_SYSCOMMAND, what, 0);
+}
+
+std::optional<LRESULT> MainWindow::Impl::frameMessage(UINT msg, WPARAM w, LPARAM l) {
+    CaptionButtons* captions = msg >= WM_NCMOUSEMOVE && msg <= WM_NCMOUSELEAVE ? captionsOnShow() : nullptr;
+    switch (msg) {
+    case WM_NCHITTEST:
+        return hitTest(pointIn(l));
+    case WM_NCMOUSEMOVE: {
+        TRACKMOUSEEVENT leave{sizeof leave, TME_LEAVE | TME_NONCLIENT, window.hwnd(), 0};
+        TrackMouseEvent(&leave);
+        if (captions) captions->maximizeHover(w == HTMAXBUTTON);
+        life.pointerAt(pointIn(l));
+        break;
+    }
+    case WM_NCMOUSELEAVE:
+        if (captions) captions->maximizeHover(false);
+        life.pointerLeft();
+        break;
+    case WM_NCLBUTTONDOWN: case WM_NCLBUTTONDBLCLK:
+        if (menus->focused()) showMenuBar(false);
+        if (w != HTMAXBUTTON) break;
+        if (captions) captions->maximizePress(true);
+        return 0;
+    case WM_NCLBUTTONUP:
+        if (w != HTMAXBUTTON) break;
+        if (captions) captions->maximizePress(false);
+        return 0;
+    case WM_NCRBUTTONDOWN:                                  // by default Windows would wait for the release and show its own menu
+        if (w != HTCAPTION && w != HTMAXBUTTON) break;
+        return 0;
+    case WM_NCRBUTTONUP:
+        if (w != HTCAPTION) break;
+        systemMenu(pointIn(l));
+        return 0;
+    }
+    return std::nullopt;
+}
+
+std::optional<LRESULT> MainWindow::Impl::mouseMessage(UINT msg, WPARAM, LPARAM l) {
+    const auto screen = [&] {
+        POINT p = pointIn(l);
+        ClientToScreen(window.hwnd(), &p);
+        return p;
+    };
+    switch (msg) {
+    case WM_LBUTTONDBLCLK:                                  // the second half of a double click that has changed the view means nothing
+        if (std::exchange(libraryAtPress, libraryShown) != libraryShown) return 0;
+        [[fallthrough]];
+    case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: {
+        libraryAtPress = libraryShown;
+        const Point at = dips(screen());
+        const bool onMenus = menus->shown() && menus->bounds().contains(at);
+        picked = libraryShown && !onMenus && !footer->bounds().contains(at);
+        if (menus->focused() && !onMenus) showMenuBar(false);
+        break;
+    }
+    case WM_RBUTTONUP:
+        if (!onGlass(dips(screen()))) break;
+        contextMenu(screen());
+        return 0;
+    case WM_MOUSEMOVE:
+        life.pointerAt(screen());
+        break;
+    case WM_MOUSELEAVE:
+        life.pointerLeft();
+        break;
+    case WM_CAPTURECHANGED:                                 // a drag has ended
+        life.check();
+        break;
+    case WM_SETCURSOR:
+        if (LOWORD(l) != HTCLIENT || !pointerHidden()) break;
+        SetCursor(nullptr);
+        return TRUE;
+    }
+    return std::nullopt;
+}
 
 // ---- keys --------------------------------------------------------------------------------------------------------
 
@@ -39,7 +144,7 @@ bool MainWindow::Impl::key(const MSG& msg) {
     const HWND from = GetAncestor(msg.hwnd, GA_ROOT);
     if (vk != VK_LEFT && vk != VK_RIGHT) {                  // these two always skip
         if (vk == VK_ESCAPE)
-            for (Panel* panel : std::initializer_list<Panel*>{&notice, &about, &audioEffects, &videoEffects})
+            for (Panel* panel : panels())
                 if (panel->isShown() && from == panel->hwnd()) return panel->hide(), true;
         if (from == window.hwnd()) {
             if (menuBarKey(vk) || (!alt && libraryKey(vk, ctrl, shift))) return true;
@@ -90,18 +195,33 @@ void MainWindow::Impl::command(Cmd cmd) {
 
 // ---- menus -------------------------------------------------------------------------------------------------------
 
+int MainWindow::Impl::runMenu(const std::function<int()>& menu) {
+    ++menusOpen;
+    life.check();
+    const int choice = menu();
+    --menusOpen;
+    life.check();
+    return choice;
+}
+
 void MainWindow::Impl::contextMenu(POINT screen) {
-    if (frame.fullscreen()) hud.pointerAt(screen);
-    std::vector<MenuItem> items;
-    for (MenuGroup& group : buildMenus(app, frame.fullscreen(), libraryShown))
-        items.push_back({.text = std::move(group.title), .children = std::move(group.items)});
-    if (const int id = trackMenu(window.hwnd(), screen, items).id) command(static_cast<Cmd>(id));
+    const std::vector<MenuItem> items = wholeMenu(app, frame.fullscreen(), libraryShown);
+    if (const int id = runMenu([&] { return trackMenu(window.hwnd(), screen, items).id; })) command(static_cast<Cmd>(id));
+}
+
+void MainWindow::Impl::menuBeside(RECT avoid) {
+    if (IsRectEmpty(&avoid)) return contextMenu({avoid.left, avoid.top});
+    if (const int id = window.popUp(avoid, wholeMenu(app, frame.fullscreen(), libraryShown))) command(static_cast<Cmd>(id));
+}
+
+void MainWindow::Impl::systemMenu(POINT screen) {
+    runMenu([&] { return frame.systemMenu(screen), 0; });
 }
 
 LRESULT MainWindow::Impl::keyMenu(LPARAM letter) {
-    if (letter == ' ') {
-        const RECT at = window.toScreen({0, title->visible() ? title->bounds().bottom() : 0, 0, 0});
-        frame.systemMenu({at.left, at.top});
+    if (letter == ' ') {                                    // below the program's sign
+        const RECT at = window.toScreen(libraryShown ? Rect{theme::margin, theme::margin + theme::toolbar, 0, 0} : Rect{theme::glassInset, theme::glassInset + theme::glassTitle, 0, 0});
+        systemMenu({at.left, at.top});
         return 0;
     }
     if (frame.fullscreen()) return 0;
@@ -151,8 +271,7 @@ void MainWindow::Impl::playFromExplorer(const std::vector<std::wstring>& paths) 
 
 void MainWindow::Impl::dropFiles(POINT screen, const std::vector<std::wstring>& paths) {
     if (!libraryShown || app.stopped()) return playFiles(paths);
-    ScreenToClient(window.hwnd(), &screen);
-    app.openPaths(paths, App::Open::Append, library->dropIndex({screen.x / window.scale(), screen.y / window.scale()}));
+    app.openPaths(paths, App::Open::Append, library->dropIndex(dips(screen)));
 }
 
 }  // namespace atom

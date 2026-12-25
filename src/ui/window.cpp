@@ -73,9 +73,7 @@ RECT Window::Impl::toPx(Rect r) const {
 
 void Window::Impl::invalidate(Rect r, Layer* layer) {
     if (!self.hwnd_ || r.w <= 0 || r.h <= 0) return;
-    RECT& stale = layer ? layer->impl_->dirty : dirty;
-    const RECT px = toPx(r);
-    UnionRect(&stale, &stale, &px);
+    (layer ? layer->impl_->dirty : dirty).add(toPx(r));
     if (layer ? layer->visible_ : baseOn) InvalidateRect(self.hwnd_, nullptr, FALSE);
 }
 
@@ -87,7 +85,7 @@ void Window::Impl::invalidateAll() {
 }
 
 bool Window::Impl::outOfDate() {
-    return (baseOn && !IsRectEmpty(&dirty)) || !layersToPaint().empty();
+    return (baseOn && !dirty.empty()) || !layersToPaint().empty();
 }
 
 bool Window::Impl::exact() {
@@ -117,8 +115,8 @@ void Window::Impl::paintTree(Painter& p, Rect clip, Widget& top) {
 }
 
 HRESULT Window::Impl::paintBase(SIZE client, UINT vsyncs) {
-    if (!baseOn || (surface.chain() && IsRectEmpty(&dirty))) return S_OK;
-    const RECT part = std::exchange(dirty, {});
+    if (!baseOn || (surface.chain() && dirty.empty())) return S_OK;
+    const Region part = std::exchange(dirty, {});
     const HRESULT hr = surface.draw({0, 0, client.cx, client.cy}, sizing, scale, part, vsyncs, [this](Painter& p, Rect clip) {
         if (glassMargin > 0) paintGlass(p, popupBox(), glassMargin, blurred);
         self.onPaint(p, self.size());

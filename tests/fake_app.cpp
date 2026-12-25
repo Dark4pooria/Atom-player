@@ -8,6 +8,7 @@
 #include "app/incoming_files.h"
 #include "core/format.h"
 #include "core/media_types.h"
+#include "fake_app.h"
 
 namespace atom {
 namespace {
@@ -49,6 +50,8 @@ struct App::Impl {
     bool muted = false;
     std::vector<std::pair<int, std::function<void(uint32_t)>>> listeners;
     int lastListener = 0;
+    HWND window = nullptr;
+    UINT news = 0;
     UINT_PTR timer = 0;
     inline static Impl* ticking = nullptr;      // thread timers carry no data
 
@@ -111,22 +114,46 @@ struct App::Impl {
         notify(kMessage);
     }
 
-    void moveTo(double seconds) {
-        const bool section = loop.active();
+    uint32_t place(double seconds) {            // the changes
+        const bool section = loop.active(), wasAtEnd = state.atEnd;
         state.position = std::clamp(seconds, section ? *loop.a() : 0.0, section ? *loop.b() : state.duration);
         state.atEnd = state.position >= state.duration;
-        notify(kPosition | kPlayback);
+        return state.atEnd == wasAtEnd ? kPosition : kPosition | kPlayback;
+    }
+    void moveTo(double seconds) { notify(place(seconds)); }
+
+    void drawPicture() {
+        const bool here = fakeEngine.onSize && fakeEngine.drawing == Drawing::Composition;
+        fakeEngine.chain = here ? fakeEngine.onSize(fakeEngine.asked) : nullptr;
+        fakeEngine.size = fakeEngine.chain ? fakeEngine.asked : SIZE{};
+        if (!fakeEngine.chain) fakeEngine.drawing = Drawing::Window;
     }
 };
 
 App::App() : impl_(std::make_unique<Impl>()) {}
 App::~App() = default;
-void App::start(HWND, HWND, UINT, UINT, const std::wstring&, std::span<const PublicKey>, Drawing, SIZE) { impl_->state.ready = true; impl_->notify(kAll); }
-void App::onPlayerMessage() {}
+void App::start(HWND, HWND notify, UINT playerNews, UINT, const std::wstring&, std::span<const PublicKey>, Drawing drawing, SIZE size) {
+    impl_->window = notify;
+    impl_->news = playerNews;
+    fakeEngine.drawing = fakeEngine.onSize ? drawing : Drawing::Window;
+    fakeEngine.asked = size;
+    impl_->drawPicture();
+    impl_->state.ready = true;
+    impl_->notify(kAll);
+}
+void App::onPlayerMessage() {                           // the picture has its new size, or has gone
+    impl_->drawPicture();
+    impl_->notify(kPictureChain);
+}
 void App::onUpdaterMessage() {}
 void App::onTimer() {}
 std::optional<double> App::nextTimerMs() const { return std::nullopt; }
-void App::shutdown() { impl_->unload(); impl_->notify(0); }
+void App::shutdown() {
+    if (fakeEngine.onEnd) fakeEngine.onEnd();
+    fakeEngine.chain = nullptr;
+    impl_->unload();
+    impl_->notify(0);
+}
 
 int App::subscribe(std::function<void(uint32_t)> listener) {
     impl_->listeners.emplace_back(++impl_->lastListener, std::move(listener));
@@ -180,11 +207,13 @@ void App::skip(double seconds) {
     if (now - impl_->skippedAt > impl_->message.ms || impl_->skipped * seconds < 0) impl_->skipped = 0;
     impl_->skipped += seconds;
     impl_->skippedAt = now;
-    impl_->moveTo(impl_->state.position + seconds);
+    const uint32_t changes = impl_->place(impl_->state.position + seconds);
     using Kind = Message::Kind;
     const Kind kind = impl_->state.position <= 0 ? Kind::Start : impl_->state.atEnd ? Kind::End : impl_->skipped < 0 ? Kind::Back : Kind::Forward;
-    impl_->say(kind, kind == Kind::Start ? L"Start" : kind == Kind::End ? L"End" : std::format(L"{}{:g} s", impl_->skipped < 0 ? L'\u2212' : L'+', std::abs(impl_->skipped)),
-               formatTime(impl_->state.position) + L" / " + formatTime(impl_->state.duration));
+    impl_->message = {.kind = kind,
+                      .text = kind == Kind::Start ? L"Start" : kind == Kind::End ? L"End" : std::format(L"{}{:g} s", impl_->skipped < 0 ? L'\u2212' : L'+', std::abs(impl_->skipped)),
+                      .detail = formatTime(impl_->state.position) + L" / " + formatTime(impl_->state.duration), .serial = impl_->message.serial + 1};
+    impl_->notify(changes | kMessage);                  // in one, as the real one
 }
 void App::seekFraction(double fraction, bool) { if (impl_->state.loaded) impl_->moveTo(fraction * impl_->state.duration); }
 void App::frameStep(bool forward) {
@@ -283,11 +312,15 @@ std::wstring App::title() const {
 }
 const std::wstring& App::notice() const { return impl_->notice; }
 const Message& App::message() const { return impl_->message; }
-Drawing App::drawing() const { return Drawing::Window; }        // there is no picture
-IDXGISwapChain* App::pictureChain() const { return nullptr; }
-SIZE App::pictureSize() const { return {}; }
-void App::setPictureSize(SIZE) {}
-void App::screenChanged() {}
+Drawing App::drawing() const { return fakeEngine.drawing; }
+IDXGISwapChain* App::pictureChain() const { return fakeEngine.chain; }
+SIZE App::pictureSize() const { return fakeEngine.size; }
+void App::setPictureSize(SIZE size) {
+    if (size.cx == fakeEngine.asked.cx && size.cy == fakeEngine.asked.cy) return;
+    fakeEngine.asked = size;
+    if (fakeEngine.chain) PostMessageW(impl_->window, impl_->news, 0, 0);     // the engine needs a moment, too
+}
+void App::screenChanged() { ++fakeEngine.screenChanges; }
 Settings& App::settings() { return impl_->settings; }
 Updater& App::updater() { return impl_->updater; }
 const Settings& App::settings() const { return impl_->settings; }

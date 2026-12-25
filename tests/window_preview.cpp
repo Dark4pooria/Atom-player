@@ -1,67 +1,79 @@
-// The real main window on a pretend App (fake_app.cpp).
-//   window_preview [--state <name>] [--scale <1.5>] [--log <file>]   interactive, until closed
-//   window_preview --shot <file.png> [the same]                      saves a picture and exits
-//   window_preview --test [name]                                     behaviour checks; small windows, full screen for a moment
-// States: empty, list, video, sound, hud, menu, menubar, narrow, inactive, hover, update, about. Pictures and checks never take the focus.
+// The real main window on a pretend App (fake_app.cpp) with a pretend film.
+//   window_preview [--state <name>] [--scale <1.5>] [--size <680x410>] [--log <file>]   interactive, until closed
+//   window_preview --shot <file.png> [the same]                saves a picture and exits
+//   window_preview --pictures <folder>                         every state at 100, 150 and 200 %
+//   window_preview --test [name]                               behaviour checks; small windows, full screen for a moment
+// States: see kStates. solid- before a state: glass without a blur; engine- before it: the engine's own window. Pictures and checks never take the
+// focus.
 #include <windows.h>
 #include <imm.h>
 #include <objbase.h>
+#include <commctrl.h>
 #include <shlobj_core.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <functional>
+#include <map>
+#include <optional>
+#include <set>
 #include <string>
 
 #include "app/command_line.h"
-#include "app/hud.h"
 #include "app/incoming_files.h"
 #include "app/main_window.h"
-#include "app/title_bar.h"
 #include "app/window_frame.h"
-#include "capture.h"
 #include "check.h"
 #include "core/format.h"
 #include "core/hardening.h"
 #include "core/log.h"
+#include "fake_app.h"
 #include "ui/internal.h"
+#include "ui/layer.h"
+#include "ui/panel.h"
 #include "ui/widgets.h"
 #include "window_shot.h"
+#pragma comment(lib, "d3d11.lib")
+#pragma comment(lib, "dxgi.lib")
 
 using namespace atom;
 
 namespace {
 
-const std::vector<std::wstring> kFiles{
-    L"C:\\Videos\\Harbour at dawn.mkv", L"C:\\Videos\\Family dinner, December.mp4", L"C:\\Videos\\Mountain trip, day 1.mp4",
-    L"C:\\Videos\\Mountain trip, day 2.mp4", L"C:\\Videos\\A broken download.avi", L"C:\\Music\\Evening piano.flac",
-    L"C:\\Videos\\Lecture 04 - Light and colour.webm", L"C:\\Music\\Rain on the window.mp3", L"C:\\Videos\\Old VHS tape.mpg",
+namespace scene {
+using namespace ui;
+#include "glass_scene.inl"
+#include "lake.inl"
+}  // namespace scene
+using scene::difference, scene::hex, scene::pump;           // the first two for CHECK_COLOR
+
+// Those of the approved picture, with their lengths.
+struct Known { const wchar_t* path; double seconds; };
+constexpr Known kKnown[] = {
+    {L"C:\\Videos\\Evening at the lake.mkv", 754}, {L"C:\\Videos\\Moonrise.mp4", 1325}, {L"C:\\Videos\\Harbour walk.mov", 187},
+    {L"C:\\Videos\\Night train to the coast.mp4", 412}, {L"C:\\Videos\\Northern lights, take 2.mp4", 96}, {L"C:\\Music\\Birdsong.flac", 221},
+    {L"C:\\Music\\Rain on the roof.mp3", 344}, {L"C:\\Videos\\Summer 2026.mp4", 263},
 };
 constexpr size_t kSound = 5;
+const std::vector<std::wstring> kFiles = [] {
+    std::vector<std::wstring> paths;
+    for (const Known& file : kKnown) paths.push_back(file.path);
+    return paths;
+}();
 
-// Stands in for the engine's picture: evening sky, sun and hills.
+// Stands in for the engine's own window.
 class Picture : public ui::Window {
 public:
     bool createIn(HWND host) {
-        host_ = host;
         return create({.title = L"", .style = WS_CHILD | WS_DISABLED, .owner = host, .bounds = {0, 0, 16, 9}}) && (ShowWindow(hwnd(), SW_SHOWNOACTIVATE), true);
     }
 protected:
     void onPaint(ui::Painter& p, ui::Size s) override {
-        using namespace ui;
-        p.fill({0, 0, s.w, s.h}, rgb(0x000000));
-        const float h = std::min(s.h, s.w * 9 / 16), w = h * 16 / 9;
-        const Rect r{(s.w - w) / 2, (s.h - h) / 2, w, h};
-        p.pushClip(r);
-        p.gradient(r, 0, rgb(0x1B2A49), rgb(0xE08A5B));
-        p.circle({r.x + w * 0.68f, r.y + h * 0.6f}, h * 0.09f, rgb(0xFFE2A8));
-        for (const auto& [x, y, size, color] : {std::tuple{0.2f, 1.25f, 0.62f, 0x4A3B52u}, {0.8f, 1.35f, 0.7f, 0x3A2E45u}, {0.45f, 1.6f, 0.8f, 0x1E1B2Cu}})
-            p.circle({r.x + w * x, r.y + h * y}, h * size, rgb(color));
-        p.popClip();
+        p.gradient({0, 0, s.w, s.h * 0.65f}, 0, ui::rgb(0x35364A), ui::rgb(0xF3AE6C));
+        p.gradient({0, s.h * 0.65f, s.w, s.h * 0.35f}, 0, ui::rgb(0xC08C68), ui::rgb(0x262639));
     }
-private:
-    HWND host_ = nullptr;
 };
 
 HWND hostOf(HWND main) { return FindWindowExW(main, nullptr, L"AtomPlayer.Video", nullptr); }
@@ -94,62 +106,171 @@ bool save(HWND main, const std::wstring& path) {
     return test::savePng(shot, path);
 }
 
+using Ways = MainWindow::Ways;
+
 struct Preview {
     App app;
-    MainWindow window{app};
-    Hud hud{app, window};
+    MainWindow window;
     Picture picture;
+    std::optional<scene::Film> film;
+    std::optional<uint32_t> plain;                          // the film in one colour instead of the lake
 
-    bool open(float scale, bool narrow) {
-        Settings& s = app.settings();                                      // the places around the client area are the resize borders
+    explicit Preview(Ways ways = {}) : window(app, ways) {
+        fakeEngine = {};
+        fakeEngine.onSize = [this](SIZE size) { return drawFilm(size); };
+    }
+    ~Preview() { fakeEngine = {}; }
+
+    IDXGISwapChain* drawFilm(SIZE size) {
+        if (size.cx <= 0 || size.cy <= 0) return nullptr;
+        if (!film) film.emplace(size.cx, size.cy);
+        film->resize(size.cx, size.cy);
+        plain ? film->show(*plain) : film->show(scene::lakeOf(size.cx, size.cy));
+        return film->chain();
+    }
+    bool open(float scale, SIZE dips) {
+        Settings& s = app.settings();                       // the places around the client area are the resize borders
         const int grip = GetSystemMetrics(SM_CXSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
         s.windowX = s.windowY = 60;
-        s.windowW = static_cast<int>(std::lround((narrow ? 500 : 960) * scale)) + 2 * grip;
-        s.windowH = static_cast<int>(std::lround((narrow ? 330 : 620) * scale)) + grip;
-        if (!window.open(L"")) return false;
-        if (!picture.createIn(hostOf(window.hwnd()))) return false;
-        fitPicture();
-        return true;
+        s.windowW = static_cast<int>(std::lround(dips.cx * scale)) + 2 * grip;
+        s.windowH = static_cast<int>(std::lround(dips.cy * scale)) + grip;
+        return window.open(L"") && picture.createIn(hostOf(window.hwnd())) && fitPicture();
     }
-    void fitPicture() {
+    bool fitPicture() {
         RECT r;
         GetClientRect(hostOf(window.hwnd()), &r);
-        SetWindowPos(picture.hwnd(), nullptr, 0, 0, r.right, r.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
+        return SetWindowPos(picture.hwnd(), nullptr, 0, 0, r.right, r.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
     }
-    void mouse(HWND to, UINT msg, float x, float y) const {
-        PostMessageW(to, msg, 0, MAKELPARAM(std::lround(x * window.scale()), std::lround(y * window.scale())));
+    std::optional<ui::Rect> find(std::string_view name) const {
+        std::optional<ui::Rect> found;
+        window.places([&](std::string_view n, ui::Rect r) { if (n == name) found = r; });
+        return found;
     }
-    void hoverButtons() {                                                  // right before the picture: Windows soon sees that no pointer is there
-        SendMessageW(window.hwnd(), WM_MOUSEMOVE, 0, MAKELPARAM(std::lround(16 * window.scale()), std::lround(14 * window.scale())));
-        window.paintNow();
+    ui::Rect place(std::string_view name) const {
+        const std::optional<ui::Rect> found = find(name);
+        if (!found) test::fail(__FILE__, __LINE__, "not on show: " + std::string(name));
+        return found.value_or(ui::Rect{});
     }
-    void enter(const std::wstring& state) {
-        SendMessageW(window.hwnd(), WM_ACTIVATEAPP, state != L"inactive", 0);
-        if (state == L"empty") return;
-        if (state == L"update") {
-            auto& status = const_cast<UpdateStatus&>(app.updater().status());
-            status.stage = UpdateStatus::Stage::Ready;
-            status.newVersion = "2.1.0";
-        }
-        app.openPaths(kFiles, App::Open::PlayNow);
-        app.playIndex(state == L"sound" ? kSound : 2);
-        app.seekFraction(0.37, false);
-        app.pressAb();
-        app.seekFraction(0.62, false);
-        app.pressAb();
-        app.seekFraction(0.48, false);
-        app.setVolume(state == L"narrow" ? 120 : 80);
-        if (state == L"list" || state == L"menubar" || state == L"inactive") window.toggleLibrary();
-        if (state == L"about") window.showAbout();
-        if (state == L"menu") mouse(hostOf(window.hwnd()), WM_RBUTTONUP, 260, 60);
-        if (state == L"menubar") mouse(window.hwnd(), WM_LBUTTONDOWN, 90, 40);
-        if (state == L"hud" && hud.createFor(window.hwnd())) hud.show();
-        test::pump(50);
-        fitPicture();
+    ui::Point middle(std::string_view name) const {
+        const ui::Rect r = place(name);
+        return {r.x + r.w / 2, r.y + r.h / 2};
+    }
+    LPARAM px(ui::Point p) const { return MAKELPARAM(std::lround(p.x * window.scale()), std::lround(p.y * window.scale())); }
+    void hover(ui::Point p) const { SendMessageW(window.hwnd(), WM_MOUSEMOVE, 0, px(p)); }
+    PlayerState& player() { return const_cast<PlayerState&>(app.player()); }
+    void lengths() { for (size_t i = 0; i < std::size(kKnown); ++i) if (i < app.playlist().size()) const_cast<Playlist&>(app.playlist()).setDuration(app.playlist().at(i).id, kKnown[i].seconds); }
+    void playAt(size_t index, double second) {              // stands still there, shown as playing
+        app.playIndex(index);
+        lengths();
+        player().duration = kKnown[index].seconds;
+        player().speed = 0;
+        app.seekFraction(second / kKnown[index].seconds, false);
     }
 };
 
+// ---- states ----------------------------------------------------------------------------------------------------
+
+struct State { const wchar_t* name; SIZE size; };
+constexpr State kStates[] = {
+    {L"list", {680, 500}}, {L"video", {680, 410}}, {L"empty", {680, 500}}, {L"sound", {680, 410}}, {L"sound-list", {680, 500}}, {L"menu", {680, 500}}, {L"menu-video", {680, 410}},
+    {L"menubar", {680, 500}}, {L"menubar-video", {680, 410}}, {L"inactive", {680, 500}}, {L"inactive-video", {680, 410}}, {L"small", {480, 320}}, {L"small-video", {480, 320}},
+    {L"wide", {1200, 760}}, {L"wide-video", {1200, 760}}, {L"panel", {680, 410}}, {L"panel-list", {680, 500}}, {L"about", {680, 500}}, {L"update", {960, 620}}, {L"update-video", {960, 620}},
+    {L"maximized", {960, 620}}, {L"maximized-video", {960, 620}}, {L"full", {960, 620}},
+    {L"solid-list", {680, 500}}, {L"solid-video", {680, 410}}, {L"solid-menubar-video", {680, 410}}, {L"engine-list", {680, 500}}, {L"engine-video", {680, 410}}, {L"engine-panel", {680, 410}},
+    {L"engine-sound", {680, 410}}, {L"engine-full", {960, 620}},
+};
+
+SIZE sizeOf(const std::wstring& state) {
+    for (const State& known : kStates) if (state == known.name) return known.size;
+    return {960, 620};
+}
+
+std::wstring plainName(const std::wstring& state) {
+    for (const std::wstring before : {L"solid-", L"engine-"}) if (state.starts_with(before)) return state.substr(before.size());
+    return state;
+}
+
+void enter(Preview& p, const std::wstring& full) {
+    const std::wstring state = plainName(full);
+    const auto has = [&](const wchar_t* word) { return state.find(word) != std::wstring::npos; };
+    const HWND hwnd = p.window.hwnd();
+    ui::forceGlass(!full.starts_with(L"solid-"));
+    SendMessageW(hwnd, WM_ACTIVATEAPP, !has(L"inactive"), 0);
+    if (has(L"maximized")) ShowWindow(hwnd, SW_SHOWMAXIMIZED);
+    if (state == L"empty") return;
+    if (has(L"update")) {
+        auto& status = const_cast<UpdateStatus&>(p.app.updater().status());
+        status.stage = UpdateStatus::Stage::Ready;
+        status.newVersion = "2.1.0";
+    }
+    const bool video = has(L"video") || state == L"full" || state == L"sound" || state == L"panel";
+    p.app.openPaths(kFiles, App::Open::PlayNow);
+    p.app.setRepeat(RepeatMode::All);
+    p.app.setVolume(video ? 75 : 60);
+    if (has(L"sound")) p.playAt(kSound, 83);
+    else if (!video) p.playAt(1, 602);
+    else {
+        p.playAt(0, 215);
+        p.app.pressAb();
+        p.app.seekFraction(420.0 / 754, false);
+        p.app.pressAb();
+        p.app.seekFraction(285.0 / 754, false);
+        if (state == L"video" || state == L"panel" || state == L"full" || state == L"small-video") p.app.skip(10);
+    }
+    if (!video) p.window.toggleLibrary();
+    if (state == L"full") p.window.toggleFullscreen();
+    if (has(L"about")) p.window.showAbout();
+    if (has(L"panel")) p.window.toggleAudioEffects();
+    if (has(L"menubar")) {
+        PostMessageW(hwnd, WM_SYSKEYDOWN, VK_MENU, KF_ALTDOWN << 16 | 1);
+        PostMessageW(hwnd, WM_SYSKEYUP, VK_MENU, 0xC0000001);
+    } else if (has(L"menu")) {
+        const LPARAM at = p.px(video ? ui::Point{260, 160} : p.middle("menu"));
+        PostMessageW(hwnd, video ? WM_RBUTTONUP : WM_LBUTTONDOWN, video ? 0 : MK_LBUTTON, at);
+        if (!video) PostMessageW(hwnd, WM_LBUTTONUP, 0, at);
+    }
+}
+
+// Menus are modal, so the picture is taken from a timer.
+int takePicture(const std::wstring& state, float scale, SIZE dips, const std::wstring& path) {
+    static std::function<void()> finish;
+    static bool done, saved;
+    ui::forceScale(scale);
+    Preview p({.engineWindow = state.starts_with(L"engine-")});
+    if (!p.open(scale > 0 ? scale : GetDpiForSystem() / 96.0f, dips)) return 1;
+    for (MSG quit; PeekMessageW(&quit, nullptr, WM_QUIT, WM_QUIT, PM_REMOVE);) {}       // of the window before
+    done = saved = false;
+    finish = [&] {
+        p.fitPicture();
+        p.window.paintNow();
+        saved = save(p.window.hwnd(), path);
+        SendMessageW(p.window.hwnd(), WM_CANCELMODE, 0, 0);
+        done = true;
+    };
+    SetTimer(nullptr, 0, 900, [](HWND, UINT, UINT_PTR id, DWORD) {
+        KillTimer(nullptr, id);
+        finish();
+    });
+    enter(p, state);
+    for (MSG msg; !done && GetMessageW(&msg, nullptr, 0, 0) > 0;) {
+        if (p.window.handleKey(msg)) continue;
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    ui::forceGlass(std::nullopt);
+    return saved ? 0 : 1;
+}
+
+int takePictures(const std::filesystem::path& folder) {
+    std::filesystem::create_directories(folder);
+    int bad = 0;
+    for (const float scale : {1.0f, 1.5f, 2.0f})
+        for (const State& state : kStates) bad += takePicture(state.name, scale, state.size, (folder / (std::wstring(state.name) + L"-" + std::to_wstring(std::lround(scale * 100)) + L".png")).wstring());
+    return bad != 0;
+}
+
 #include "window_checks.inl"
+#include "window_view_checks.inl"
 
 // The first window of a process takes the focus unless its starter says otherwise. So this one starts itself once more.
 int againWithoutFocus() {
@@ -178,43 +299,39 @@ bool startedWithoutFocus() {
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     hardenProcess();
-    std::wstring shot, state = L"video";
+    std::wstring shot, pictures, state = L"video";
     float scale = 0;
+    std::optional<SIZE> size;
     const bool testing = __argc > 1 && std::wstring(__wargv[1]) == L"--test";
     for (int i = 1; i + 1 < __argc && !testing; i += 2) {
-        const std::wstring name = __wargv[i];
-        if (name == L"--shot") shot = __wargv[i + 1];
-        else if (name == L"--state") state = __wargv[i + 1];
-        else if (name == L"--scale") scale = std::stof(__wargv[i + 1]);
-        else if (name == L"--log") log::open(__wargv[i + 1]);
+        const std::wstring name = __wargv[i], value = __wargv[i + 1];
+        if (name == L"--shot") shot = value;
+        else if (name == L"--pictures") pictures = value;
+        else if (name == L"--state") state = value;
+        else if (name == L"--scale") scale = std::stof(value);
+        else if (name == L"--size") size = {std::stoi(value), std::stoi(value.substr(value.find(L'x') + 1))};
+        else if (name == L"--log") log::open(value);
     }
-    if ((testing || !shot.empty()) && !startedWithoutFocus()) return againWithoutFocus();
+    if ((testing || !shot.empty() || !pictures.empty()) && !startedWithoutFocus()) return againWithoutFocus();
     if (FAILED(OleInitialize(nullptr))) return 1;
     if (testing) {
         std::string name = "window_preview", filter = __argc > 2 ? toUtf8(__wargv[2]) : "";
         char* arguments[] = {name.data(), filter.data()};
         return test::run(2, arguments);
     }
-    ui::forceScale(scale);
-    Preview preview;
-    if (!preview.open(scale > 0 ? scale : GetDpiForSystem() / 96.0f, state == L"narrow")) return 1;
-
-    if (!shot.empty()) {
-        // Menus are modal, so the picture is taken from a timer.
-        static std::function<void()> finish;
-        finish = [&] {
-            if (state == L"hover") preview.hoverButtons();
-            const bool saved = save(preview.window.hwnd(), shot);
-            SendMessageW(preview.window.hwnd(), WM_CANCELMODE, 0, 0);
-            ExitProcess(saved ? 0 : 1);
-        };
-        SetTimer(nullptr, 0, 900, [](HWND, UINT, UINT_PTR, DWORD) { finish(); });
-    }
-    preview.enter(state);
-    for (MSG msg; GetMessageW(&msg, nullptr, 0, 0) > 0;) {
-        if (preview.window.handleKey(msg)) continue;
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
+    if (!pictures.empty()) return takePictures(pictures);
+    const SIZE dips = size.value_or(sizeOf(state));
+    if (!shot.empty()) return takePicture(state, scale, dips, shot);
+    {
+        ui::forceScale(scale);
+        Preview preview({.engineWindow = state.starts_with(L"engine-")});
+        if (!preview.open(scale > 0 ? scale : GetDpiForSystem() / 96.0f, dips)) return 1;
+        enter(preview, state);
+        for (MSG msg; GetMessageW(&msg, nullptr, 0, 0) > 0;) {
+            if (preview.window.handleKey(msg)) continue;
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
     }
     OleUninitialize();
     return 0;

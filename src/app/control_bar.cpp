@@ -273,8 +273,8 @@ struct ControlBar::Impl {
         shown.fill(true);
         shown[Percent] = boosted;
         widths[Volume] = kWideVolume;
-        if (hud && b.h >= theme::glassBar) arrangeGlass(b);
-        else arrangeFooter(b);                   // also in the lower full-screen bar of 1.0.0, until it goes
+        if (hud) arrangeGlass(b);
+        else arrangeFooter(b);
         for (int p = 0; p < kParts; ++p) part[p]->setVisible(shown[p]);
     }
 

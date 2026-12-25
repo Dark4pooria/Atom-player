@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <format>
 #include <utility>
 
 #include "app/incoming_files.h"
@@ -10,13 +9,13 @@
 #include "app/resource.h"
 #include "core/format.h"
 #include "core/log.h"
+#include "ui/internal.h"
 
 namespace atom {
 namespace {
 
 using namespace ui;
 
-constexpr float kTitleHeight = 28, kMenuHeight = 24, kBarHeight = 36;
 constexpr wchar_t kProgram[] = L"Atom Player";
 constexpr UINT_PTR kAppTimer = 1;
 constexpr DWORD kLastResortMs = 1800;         // the installer waits 2 s for a closed player
@@ -49,52 +48,53 @@ HANDLE endForSure() {
 
 // ---- parts -------------------------------------------------------------------------------------------------------
 
-MainWindow::Impl::Impl(MainWindow& w, App& a)
-    : window(w), app(a), hud(a, w), videoEffects(a, w), audioEffects(a, w) {
+MainWindow::Impl::Impl(MainWindow& w, App& a, Ways chosen)
+    : window(w), app(a), ways(chosen), wantedDrawing(chosen.engineWindow ? Drawing::Window : Drawing::Composition), life(chosen.bare),
+      videoEffects(a, w), audioEffects(a, w) {
     Widget& root = window.root();
     video = root.emplace<VideoView>(app);
     library = root.emplace<LibraryView>(app, window);
-    bar = root.emplace<ControlBar>(app, window, false);
+    footer = root.emplace<ControlBar>(app, window, false);
+    title = root.emplace<GlassTitle>();
+    bar = root.emplace<GlassBar>(app, window);
     menus = root.emplace<MenuBar>();
-    title = root.emplace<TitleBar>();
+    sign = root.emplace<Sign>();
 
-    const auto toggle = [this](const MouseEvent&) { window.toggleFullscreen(); };
-    video->onDoubleClick = toggle;
-    video->onMenu = [this](const MouseEvent& e) {
-        const RECT at = window.toScreen({e.pos.x, e.pos.y, 0, 0});
-        contextMenu({at.left, at.top});
+    video->onDoubleClick = [this] { window.toggleFullscreen(); };
+    video->onMenu = [this](Point at) {
+        const RECT px = window.toScreen({at.x, at.y, 0, 0});
+        contextMenu({px.left, px.top});
     };
     library->onPreviewClick = [this] { showLibrary(false); };
+    library->onMenu = title->onMenu = [this](RECT beside) { menuBeside(beside); };
+    title->onUpdate = [this] { command(Cmd::InstallUpdate); };
+    title->onPlaylist = [this] { command(Cmd::LibraryToggle); };
+    title->onScroll = [this](const MouseEvent& e) { return bar->controls().onWheel(e); };
+    for (CaptionButtons* captions : {library->captions(), &title->captions()}) captions->onButton = [this](CaptionButtons::Button b) { captionButton(b); };
+
     menus->setTitles(buildMenus(app, false, true));
     menus->groups = [this] { return buildMenus(app, false, libraryShown); };
     menus->onCommand = [this](Cmd c) { command(c); };
     menus->onClosed = [this] { showMenuBar(false); };
-    title->onButton = [this](TitleBar::Button b) {
-        const WPARAM what = b == TitleBar::Button::Close ? SC_CLOSE : b == TitleBar::Button::Minimize ? SC_MINIMIZE : IsZoomed(window.hwnd()) ? SC_RESTORE : SC_MAXIMIZE;
-        PostMessageW(window.hwnd(), WM_SYSCOMMAND, what, 0);
-    };
-    title->onUpdate = [this] { command(Cmd::InstallUpdate); };
+    menus->onScroll = [this](const MouseEvent& e) { return video->onWheel(e); };
 
-    host.onMove = [this](POINT p) { if (frame.fullscreen()) hud.pointerAt(p); };
-    host.onClick = [this] {
-        if (!libraryShown) return;
-        previewClicked = GetMessageTime();
-        showLibrary(false);
+    life.stay = [this] { return whatKeepsBars(); };
+    life.onBars = [this](bool come, int ms) { showBars(come, ms); };
+    life.onPointer = [this] { showPointer(); };
+    for (Panel* panel : panels()) panel->onVisibility = [this] {
+        refreshControls(0);                                 // the button that opens them is lit meanwhile
+        life.check();
     };
-    host.onDoubleClick = [this] {                           // the second half of a double click on the preview means nothing
-        if (previewClicked && GetMessageTime() - *previewClicked < static_cast<LONG>(GetDoubleClickTime())) return;
-        window.toggleFullscreen();
-    };
-    host.onMenu = [this](POINT p) { contextMenu(p); };
-    host.cursor = [this] { return frame.fullscreen() && hud.pointerHidden() ? nullptr : LoadCursorW(nullptr, libraryShown ? IDC_HAND : IDC_ARROW); };
-    hud.onPointer = [this] { SetCursor(host.cursor()); };
 
     drop.onOver = [this](POINT p) {
-        if (!libraryShown) return;
-        ScreenToClient(window.hwnd(), &p);
-        library->dragOver(Point{p.x / window.scale(), p.y / window.scale()});
+        if (!std::exchange(filesOver, true)) life.check();
+        if (libraryShown) library->dragOver(dips(p));
     };
-    drop.onLeave = [this] { library->dragOver(std::nullopt); };
+    drop.onLeave = [this] {
+        filesOver = false;
+        library->dragOver(std::nullopt);
+        life.check();
+    };
     drop.onDrop = [this](POINT p, std::vector<std::wstring> paths) { dropFiles(p, std::move(paths)); };
 
     subscription = app.subscribe([this](uint32_t changes) { changed(changes); });
@@ -105,7 +105,8 @@ MainWindow::Impl::~Impl() {
     if (loopEnded) SetEvent(loopEnded);
 }
 
-MainWindow::MainWindow(App& app) : p_(std::make_unique<Impl>(*this, app)) {}
+MainWindow::MainWindow(App& app) : MainWindow(app, Ways{}) {}
+MainWindow::MainWindow(App& app, Ways ways) : p_(std::make_unique<Impl>(*this, app, ways)) {}
 MainWindow::~MainWindow() = default;
 
 void MainWindow::openAtStart(std::vector<std::wstring> paths) {
@@ -117,18 +118,23 @@ bool MainWindow::open(const std::wstring& testFeed) {
     Impl& d = *p_;
     const Settings& settings = d.app.settings();
     const HICON icon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP));
-    if (!create({.title = kProgram, .style = WindowFrame::kStyle, .bounds = WindowFrame::startBounds(settings), .icon = icon})) return false;
+    if (!create({.title = kProgram, .style = WindowFrame::kStyle, .bounds = WindowFrame::startBounds(settings), .transparent = true, .overChildren = true, .icon = icon}))
+        return false;
     SetPropW(hwnd(), kClassTitle, hwnd());
     d.frame.attach(hwnd());
-    if (!d.host.create(hwnd()) || !d.hud.createFor(hwnd())) return false;
+    if (!d.host.create(hwnd())) return false;
+    d.life.attach(hwnd());
     d.changed(kAll);
+    if (!d.libraryShown) d.life.begin();
     paintNow();
     log::write("first-paint");
     ShowWindow(hwnd(), showCommand(settings.maximized));
     log::write("window-shown");
     d.setActive(GetForegroundWindow() == hwnd());
     d.drop.attach(hwnd());
-    d.app.start(d.host.hwnd(), hwnd(), kPlayerNews, kUpdaterNews, testFeed);
+    d.app.start(d.host.hwnd(), hwnd(), kPlayerNews, kUpdaterNews, testFeed, {}, d.wantedDrawing, d.wantedPicture);
+    d.started = true;
+    d.monitor = MonitorFromWindow(hwnd(), MONITOR_DEFAULTTONEAREST);
     if (!d.atStart.empty()) {
         d.playFromExplorer(std::exchange(d.atStart, {}));
         d.showLibrary(d.app.stopped());                     // none of them can be played
@@ -137,13 +143,20 @@ bool MainWindow::open(const std::wstring& testFeed) {
     return true;
 }
 
-// ---- what is on show ---------------------------------------------------------------------------------------------
+// ---- news of the App ---------------------------------------------------------------------------------------------
 
 void MainWindow::Impl::changed(uint32_t changes) {
     if (closing) return;
     armTimer();
-    // Each tap of an arrow key brings a message with its new position. Nobody shows messages yet, and a tap has to stay cheap.
-    if (!(changes & ~(kPosition | kMessage))) return changes & kPosition ? refreshControls(kPosition) : void();
+    if (changes & kMessage) say();
+    // Each tap of an arrow key brings these two, and it has to stay cheap: no layout, no title, no list.
+    if (!(changes & ~(kPosition | kMessage))) {
+        if (!(changes & kPosition)) return;
+        refreshControls(kPosition);
+        if (libraryShown) library->refresh(kPosition);
+        return;
+    }
+    if (changes == kPictureChain) return showPicture();
     const bool wasStopped = std::exchange(stopped, app.stopped());
     const bool fewer = app.playlist().size() < std::exchange(files, app.playlist().size());      // another file follows a removed one
     library->refresh(changes);
@@ -154,14 +167,15 @@ void MainWindow::Impl::changed(uint32_t changes) {
     if (stopped && !wasStopped) showLibrary(true);
     else if (!stopped && (wasStopped || ((changes & kCurrent) && picked && !ownAccord && !fewer))) showLibrary(false);
     refreshControls(changes);
-    placeVideo();
-    if (videoEffects.isShown()) videoEffects.refresh(changes);
-    if (audioEffects.isShown()) audioEffects.refresh(changes);
-}
-
-void MainWindow::Impl::refreshControls(uint32_t changes) {
-    if (frame.fullscreen()) hud.refresh(changes);
-    else bar->refresh(changes, libraryShown, false);
+    showPicture();
+    sizePicture();
+    life.check();
+    for (Panel* panel : panels()) {
+        if (!panel->isShown()) continue;
+        if (panel == &videoEffects) videoEffects.refresh(changes);
+        if (panel == &audioEffects) audioEffects.refresh(changes);
+    }
+    logPlaces();
 }
 
 void MainWindow::Impl::showTitle() {
@@ -177,9 +191,11 @@ void MainWindow::Impl::showUpdate() {
     using Stage = UpdateStatus::Stage;
     const UpdateStatus& status = app.updater().status();
     const std::wstring version = L"Atom Player " + fromUtf8(status.newVersion);
-    if (status.stage == Stage::Ready) title->setUpdate(L"Update ready", L"Restart into " + version);
-    else if (status.stage == Stage::Available) title->setUpdate(L"Update available", L"Download " + version);
-    else title->setUpdate({}, {});
+    std::wstring text, tooltip;
+    if (status.stage == Stage::Ready) text = L"Update ready", tooltip = L"Restart into " + version;
+    if (status.stage == Stage::Available) text = L"Update available", tooltip = L"Download " + version;
+    title->setUpdate(text, tooltip);
+    library->setUpdate(text, tooltip);
 }
 
 void MainWindow::Impl::showNotice() {
@@ -187,81 +203,10 @@ void MainWindow::Impl::showNotice() {
     if (!text.empty() && (notice.hwnd() || notice.createFor(window.hwnd()))) notice.say(text);
 }
 
-void MainWindow::Impl::showLibrary(bool on) {
-    if (on == libraryShown || closing) return;
-    if (on) setFullscreen(false);
-    if (!on) library->stopTyping();
-    libraryShown = on;
-    menuBarShown = false;
-    log::write("view", std::format("library={}", on ? 1 : 0));
-    arrange(window.size());
-    window.invalidate();
-    refreshControls(kAll);
-}
-
-void MainWindow::Impl::showMenuBar(bool on) {
-    menus->focus(on);
-    if (on == menuBarShown || libraryShown) return;
-    menuBarShown = on;
-    arrange(window.size());
-    window.invalidate();
-}
-
-void MainWindow::Impl::setFullscreen(bool on) {
-    if (on == frame.fullscreen()) return;
-    if (on) showLibrary(false);
-    menuBarShown = false;
-    if (!on) hud.end();
-    frame.setFullscreen(on);
-    arrange(window.size());
-    window.invalidate();
-    if (on) hud.begin();
-    refreshControls(kAll);
-    log::write("fullscreen", std::format("on={}", on ? 1 : 0));
-}
-
-void MainWindow::Impl::arrange(Size size) {
-    const bool bars = !frame.fullscreen(), menuBar = bars && (libraryShown || menuBarShown);
-    title->setVisible(bars);
-    menus->setVisible(menuBar);
-    bar->setVisible(bars);
-    library->setVisible(libraryShown);
-    video->setVisible(!libraryShown);
-    float top = 0, bottom = size.h;
-    if (bars) {
-        title->setBounds({0, 0, size.w, kTitleHeight});
-        top = kTitleHeight;
-        bottom = std::max(top, bottom - kBarHeight);
-        bar->setBounds({0, bottom, size.w, kBarHeight});
-    }
-    if (menuBar) {
-        menus->setBounds({0, top, size.w, kMenuHeight});
-        top += kMenuHeight;
-    }
-    const Rect middle{0, top, size.w, std::max(0.0f, bottom - top)};
-    if (libraryShown) library->setBounds(middle);
-    else video->setBounds(middle);
-    placeVideo();
-}
-
-void MainWindow::Impl::placeVideo() {
-    if (!host.hwnd()) return;
-    const bool picture = app.player().hasVideo;             // also while the next file opens: its last frame stays until then
-    const Rect r = !picture ? Rect{} : libraryShown ? library->previewSlot() : video->bounds();
-    if (r.w <= 0 || r.h <= 0) return host.place(std::nullopt);
-    const auto px = [this](float v) { return static_cast<LONG>(std::lround(v * window.scale())); };
-    host.place(RECT{px(r.x), px(r.y), px(r.right()), px(r.bottom())});
-}
-
-void MainWindow::Impl::setActive(bool active) {
-    title->setActive(active);
-    library->setWindowActive(active);
-}
-
-void MainWindow::onLayout(Size size) { p_->arrange(size); }
-void MainWindow::onPaint(Painter& p, Size size) {
-    p.fill({0, 0, size.w, size.h}, rgb(0x000000));
-    if (p_->bar->visible()) p.fill(p_->bar->bounds(), theme::sheetBottom);
+void MainWindow::onLayout(Size size) {
+    Impl& d = *p_;
+    d.arrange(size);
+    if (!std::exchange(d.sizeWaits, true)) PostMessageW(hwnd(), kSizePicture, 0, 0);          // after this layout has reached the screen
 }
 
 // ---- what commands ask for ---------------------------------------------------------------------------------------
@@ -277,9 +222,9 @@ void MainWindow::focusSearch() {
 
 void MainWindow::escape() {
     Impl& d = *p_;
-    if (d.menuBarShown || d.menus->focused()) return d.showMenuBar(false);
+    if (d.menus->shown()) return d.showMenuBar(false);
     if (d.frame.fullscreen()) return d.setFullscreen(false);
-    for (Panel* panel : std::initializer_list<Panel*>{&d.notice, &d.about, &d.audioEffects, &d.videoEffects})
+    for (Panel* panel : d.panels())
         if (panel->isShown()) return panel->hide();
 }
 
@@ -297,6 +242,12 @@ void MainWindow::showAbout() {
     if (d.about.hwnd() || d.about.createFor(hwnd(), [&d](Cmd c) { d.command(c); })) d.about.show();
 }
 
+bool MainWindow::effectsOpen() const { return p_->videoEffects.isShown() || p_->audioEffects.isShown(); }
+
+int MainWindow::popUp(RECT avoid, const std::vector<MenuItem>& items) {
+    return p_->runMenu([&] { return trackMenuBeside(hwnd(), avoid, items, nullptr, 0).id; });
+}
+
 void MainWindow::quit() { PostMessageW(hwnd(), WM_CLOSE, 0, 0); }
 
 // ---- messages ----------------------------------------------------------------------------------------------------
@@ -304,7 +255,8 @@ void MainWindow::quit() { PostMessageW(hwnd(), WM_CLOSE, 0, 0); }
 std::optional<LRESULT> MainWindow::onMessage(UINT msg, WPARAM w, LPARAM l) {
     Impl& d = *p_;
     if (const auto result = d.frame.handle(msg, w, l)) return result;
-    if (const auto result = d.titleMessage(msg, w, l)) return result;
+    if (const auto result = d.frameMessage(msg, w, l)) return result;
+    if (const auto result = d.mouseMessage(msg, w, l)) return result;
     switch (msg) {
     case kPlayerNews:
     case kUpdaterNews: {
@@ -316,6 +268,7 @@ std::optional<LRESULT> MainWindow::onMessage(UINT msg, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_TIMER:
+        if (w == BarsLife::kTimer) return d.life.onTimer(), 0;
         if (w != kAppTimer) break;
         KillTimer(hwnd(), kAppTimer);
         d.timerAt.reset();
@@ -336,23 +289,10 @@ std::optional<LRESULT> MainWindow::onMessage(UINT msg, WPARAM w, LPARAM l) {
         d.playFiles(paths);
         return 0;
     }
-    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_RBUTTONDOWN: {
-        const Point at{static_cast<short>(LOWORD(l)) / scale(), static_cast<short>(HIWORD(l)) / scale()};
-        d.picked = d.libraryShown && d.library->bounds().contains(at);
-        if (d.menus->focused() && !d.menus->bounds().contains(at)) d.showMenuBar(false);
-        break;
-    }
-    case WM_MOUSEMOVE:
-        if (d.frame.fullscreen()) {
-            POINT at{static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l))};
-            ClientToScreen(hwnd(), &at);
-            d.hud.pointerAt(at);
-        }
-        break;
-    case WM_SETCURSOR:
-        if (!d.frame.fullscreen() || !d.hud.pointerHidden()) break;
-        SetCursor(nullptr);
-        return TRUE;
+    case kSizePicture:
+        d.sizeWaits = false;
+        d.sizePicture();
+        return 0;
     case WM_CHAR:
         d.library->onChar(static_cast<wchar_t>(w));          // only the search field takes letters
         return 0;
@@ -364,12 +304,14 @@ std::optional<LRESULT> MainWindow::onMessage(UINT msg, WPARAM w, LPARAM l) {
         break;
     case WM_SIZE: case WM_MOVE:
         d.frame.moved();
+        d.checkMonitor();
         break;
     case WM_ACTIVATEAPP:
         d.setActive(w != 0);
         d.altAlone = false;
         break;
     case WM_DISPLAYCHANGE: case WM_DPICHANGED:
+        if (msg == WM_DISPLAYCHANGE) d.app.screenChanged();
         if (d.frame.fullscreen()) PostMessageW(hwnd(), kCoverMonitor, 0, 0);
         break;
     case kCoverMonitor:
@@ -387,44 +329,12 @@ std::optional<LRESULT> MainWindow::onMessage(UINT msg, WPARAM w, LPARAM l) {
     return std::nullopt;
 }
 
-std::optional<LRESULT> MainWindow::Impl::titleMessage(UINT msg, WPARAM w, LPARAM l) {
-    switch (msg) {
-    case WM_NCHITTEST: {
-        POINT px{static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l))};
-        ScreenToClient(window.hwnd(), &px);
-        const Point at{px.x / window.scale(), px.y / window.scale()};
-        return title->isZoomButton(at) ? HTMAXBUTTON : title->isDragArea(at) ? HTCAPTION : HTCLIENT;
-    }
-    case WM_NCMOUSEMOVE: {
-        if (w != HTMAXBUTTON) {
-            title->zoomHover(false);
-            break;
-        }
-        TRACKMOUSEEVENT leave{sizeof leave, TME_LEAVE | TME_NONCLIENT, window.hwnd(), 0};
-        TrackMouseEvent(&leave);
-        title->zoomHover(true);
-        break;
-    }
-    case WM_NCMOUSELEAVE:
-        title->zoomHover(false);
-        break;
-    case WM_NCLBUTTONDOWN: case WM_NCLBUTTONDBLCLK:
-        if (w != HTMAXBUTTON) break;
-        title->zoomPress(true);
-        return 0;
-    case WM_NCLBUTTONUP:
-        if (w != HTMAXBUTTON) break;
-        title->zoomPress(false);
-        return 0;
-    case WM_NCRBUTTONDOWN:                                  // by default Windows would wait for the release and show its own menu
-        if (w != HTCAPTION && w != HTMAXBUTTON) break;
-        return 0;
-    case WM_NCRBUTTONUP:
-        if (w != HTCAPTION) break;
-        frame.systemMenu({static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l))});
-        return 0;
-    }
-    return std::nullopt;
+void MainWindow::Impl::checkMonitor() {
+    if (!started || IsIconic(window.hwnd())) return;
+    const HMONITOR now = MonitorFromWindow(window.hwnd(), MONITOR_DEFAULTTONEAREST);
+    if (now == monitor) return;
+    monitor = now;
+    app.screenChanged();
 }
 
 void MainWindow::Impl::armTimer() {
@@ -441,8 +351,10 @@ LRESULT MainWindow::Impl::close() {
     frame.store(app.settings());
     RemovePropW(hwnd, kClassTitle);
     SendMessageW(hwnd, WM_CANCELMODE, 0, 0);                // closes an open menu
-    for (Window* other : std::initializer_list<Window*>{&hud, &videoEffects, &audioEffects, &about, &notice}) other->destroy();
+    for (Panel* panel : panels()) panel->destroy();
     ShowWindow(hwnd, SW_HIDE);
+    life.end();
+    window.setPicture(nullptr, {});                         // the engine takes its swap chain with it
     drop.detach();
     loopEnded = endForSure();
     app.shutdown();

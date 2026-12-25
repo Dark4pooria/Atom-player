@@ -49,10 +49,5 @@ inline constexpr Color glyph = rgb(0xF1F2F6), glyphDisabled = rgb(0xF1F2F6, 0.35
 
 inline constexpr float margin = 6, gap = 6, sidebarWide = 164, sidebarSmall = 44, sheetRadius = 11, toolbar = 44, titleBlock = 53;
 inline constexpr float row = 38, rowInset = 6, rowRadius = 9, footer = 52, glassInset = 10, glassTitle = 40, glassBar = 80, controlRadius = 8;
-
-// ---- names of 1.0.0 with the nearest new value, until the last view has moved on ----------------------------------
-inline constexpr Color titleHighlight = hairline, titleTop = sheetTop, titleBottom = sheet;
-inline constexpr Color close = closeHover, minimize = loop, zoom = accentBar, lightInactive = segmentOn;
-// ---- end of the names of 1.0.0 --------------------------------------------------------------------------------------
 }  // namespace theme
 }  // namespace ui

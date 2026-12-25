@@ -8,7 +8,9 @@ namespace {
 
 using namespace ui;
 
-constexpr float kVolumeStep = 5, kNote = 112, kGap = 22, kLine = 28;
+constexpr float kVolumeStep = 5, kTile = 112, kGap = 22, kLine = 28, kSide = 24;
+constexpr float kTileRadius = 8 / 26.0f, kNote = 16 / 26.0f;            // of the tile, as in the playlist
+constexpr Color kNoPicture = rgb(0x000000);
 
 }  // namespace
 
@@ -24,19 +26,23 @@ void VideoView::refresh() {
 }
 
 void VideoView::paint(Painter& p) {
-    if (!sound_) return p.fill(bounds_, rgb(0x000000));
-    p.gradient(bounds_, 0, rgb(0x1F1F1F), rgb(0x101010));
-    const float note = std::floor(std::min(kNote, bounds_.h * 0.4f)), top = std::floor(bounds_.y + (bounds_.h - note - kGap - kLine) / 2);
-    p.icon(Icon::Music, {bounds_.x + std::floor((bounds_.w - note) / 2), top, note, note}, rgb(0x5C5C5C));
-    p.text(title_, {bounds_.x + 24, top + note + kGap, bounds_.w - 48, kLine}, TextStyle::Large, theme::textSecondary, Align::Center);
+    if (!sound_) return p.fill(bounds_, kNoPicture);
+    p.fill(bounds_, theme::window);
+    drawGlows(p, {bounds_.w, bounds_.h});
+    const float side = std::floor(std::min(kTile, bounds_.h * 0.3f)), top = std::floor(bounds_.y + (bounds_.h - side - kGap - kLine) / 2);
+    const Rect tile{bounds_.x + std::floor((bounds_.w - side) / 2), top, side, side};
+    p.fillRounded(tile, std::round(side * kTileRadius), theme::tileMusic);
+    const float note = std::round(side * kNote);
+    p.icon(Icon::Music, tile.centered(note, note), theme::music);
+    p.text(title_, {bounds_.x + kSide, tile.bottom() + kGap, bounds_.w - 2 * kSide, kLine}, TextStyle::Large, theme::text, Align::Center);
 }
 
 bool VideoView::onMouseDown(const MouseEvent& e) {
-    if (e.left && e.clicks == 2 && onDoubleClick) onDoubleClick(e);
+    if (e.left && e.clicks == 2 && onDoubleClick) onDoubleClick();
     return true;
 }
 
-void VideoView::onMouseUp(const MouseEvent& e) { if (e.right && onMenu) onMenu(e); }
+void VideoView::onMouseUp(const MouseEvent& e) { if (e.right && onMenu) onMenu(e.pos); }
 
 bool VideoView::onWheel(const MouseEvent& e) {
     const float change = wheelRest_ + e.wheel * kVolumeStep;

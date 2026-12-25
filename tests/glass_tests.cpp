@@ -13,6 +13,7 @@
 #include "check.h"
 #include "ui/internal.h"
 #include "ui/layer.h"
+#include "ui/region.h"
 #include "ui/widgets.h"
 #include <dwmapi.h>
 #include <wincodec.h>

@@ -9,7 +9,8 @@
 #include "core/hardening.h"
 #include "core/log.h"
 #include "core/memory_cap.h"
-#include "ui/gfx.h"
+#include "core/test_switches.h"
+#include "ui/glass.h"
 
 using namespace atom;
 
@@ -26,11 +27,12 @@ int runMessages(MainWindow& window) {
 }
 
 int runPlayer(CommandLine start) {
+    if (testSwitch("solid")) ui::forceGlass(false);
     if (FAILED(OleInitialize(nullptr))) return 1;
     int code = 1;
     {
         App app;
-        MainWindow window(app);
+        MainWindow window(app, {.bare = testSwitch("bare"), .engineWindow = testSwitch("engine-window")});
         window.openAtStart(std::move(start.paths));
         if (window.open(start.updateFeed)) code = runMessages(window);
     }

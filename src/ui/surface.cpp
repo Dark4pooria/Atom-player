@@ -1,5 +1,6 @@
 #include "ui/surface.h"
 #include <algorithm>
+#include <utility>
 
 namespace ui {
 namespace {
@@ -55,39 +56,42 @@ HRESULT Surface::prepare(SIZE wanted, bool roomy) {
     return S_OK;
 }
 
-HRESULT Surface::draw(RECT place, bool roomy, float scale, RECT dirty, UINT vsyncs, const std::function<void(Painter&, Rect)>& paint) {
+HRESULT Surface::draw(RECT place, bool roomy, float scale, Region dirty, UINT vsyncs, const std::function<void(Painter&, Rect)>& paint) {
     HRESULT hr = prepare({place.right - place.left, place.bottom - place.top}, roomy);
     if (FAILED(hr)) return hr;
     const RECT whole{0, 0, size_.cx, size_.cy};
-    OffsetRect(&dirty, -place.left, -place.top);
-    if (fresh_) dirty = previous_ = whole;
-    RECT area;
-    UnionRect(&area, &dirty, &previous_);
-    if (!IntersectRect(&area, &area, &whole)) return S_OK;
-    IntersectRect(&dirty, &dirty, &whole);
+    dirty.moveAndClip(-place.left, -place.top, whole);
+    if (fresh_) dirty = previous_ = {{whole}};
+    Region stale = previous_;
+    stale.add(dirty);
+    if (stale.empty()) return S_OK;
 
     Devices& d = *devices();
     ID2D1DeviceContext* context = d.context.Get();
     const float left = place.left / scale, top = place.top / scale;
-    const Rect clip{left + area.left / scale, top + area.top / scale, (area.right - area.left) / scale, (area.bottom - area.top) / scale};
     context->SetTarget(bitmap_.Get());
     context->SetDpi(96 * scale, 96 * scale);
     context->SetTransform(D2D1::Matrix3x2F::Translation(-left, -top));        // whole pixels, so everything stays sharp
     context->BeginDraw();
-    context->PushAxisAlignedClip({clip.x, clip.y, clip.right(), clip.bottom()}, D2D1_ANTIALIAS_MODE_ALIASED);
-    context->Clear(D2D1::ColorF(0, transparent_ ? 0.0f : 1.0f));
-    Canvas canvas(d, scale, clip);
-    paint(canvas, clip);
-    context->PopAxisAlignedClip();
+    for (const RECT& part : stale.parts) {
+        if (IsRectEmpty(&part)) continue;
+        const Rect clip{left + part.left / scale, top + part.top / scale, (part.right - part.left) / scale, (part.bottom - part.top) / scale};
+        context->PushAxisAlignedClip({clip.x, clip.y, clip.right(), clip.bottom()}, D2D1_ANTIALIAS_MODE_ALIASED);
+        context->Clear(D2D1::ColorF(0, transparent_ ? 0.0f : 1.0f));
+        Canvas canvas(d, scale, clip);
+        paint(canvas, clip);
+        context->PopAxisAlignedClip();
+    }
     hr = context->EndDraw();
     context->SetTransform(D2D1::Matrix3x2F::Identity());
     context->SetTarget(nullptr);
     if (FAILED(hr)) return hr;
 
     DXGI_PRESENT_PARAMETERS parameters{};
-    if (!fresh_ && !IsRectEmpty(&dirty)) {
-        parameters.DirtyRectsCount = 1;
-        parameters.pDirtyRects = &dirty;
+    if (!fresh_ && !dirty.empty()) {
+        if (IsRectEmpty(&dirty.parts[0])) std::swap(dirty.parts[0], dirty.parts[1]);
+        parameters.DirtyRectsCount = IsRectEmpty(&dirty.parts[1]) ? 1 : 2;
+        parameters.pDirtyRects = dirty.parts;
     }
     hr = chain_->Present1(vsyncs, 0, &parameters);
     if (FAILED(hr)) return hr;

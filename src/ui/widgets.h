@@ -125,6 +125,7 @@ public:
     // what the pointer does to it.
     void maximizeHover(bool);
     void maximizePress(bool down);                // up while still hovered: a click
+    std::wstring tooltipAt(Point) const override;
     void paint(Painter&) override;
     bool onMouseDown(const MouseEvent&) override; void onMouseMove(const MouseEvent&) override; void onMouseUp(const MouseEvent&) override;
     void onMouseLeave() override; void onCaptureLost() override;

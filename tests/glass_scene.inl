@@ -124,6 +124,10 @@ public:
                                          DXGI_SCALING_STRETCH, DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_ALPHA_MODE_IGNORE, 0};
         factory->CreateSwapChainForComposition(device_.Get(), &desc, nullptr, &chain_);
     }
+    void resize(int w, int h) {                   // as the engine does: the same chain, new buffers
+        if (!chain_ || (w == w_ && h == h_)) return;
+        if (SUCCEEDED(chain_->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0))) w_ = w, h_ = h;
+    }
     void show(const Pixels& color) {
         if (!chain_) return;
         std::vector<uint32_t> pixels(static_cast<size_t>(w_) * h_);

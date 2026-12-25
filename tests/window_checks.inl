@@ -1,14 +1,20 @@
 // Behaviour of the main window, driven by real window messages.
 
+// How the window draws in the checks: they all run a second time with the engine in its own window.
+Ways ways;
+
 struct Fixture : Preview {
-    Fixture() { REQUIRE(open(GetDpiForSystem() / 96.0f, false)); }
+    explicit Fixture(SIZE dips = {960, 620}, Ways as = ways) : Preview(as) {
+        plain = 0x3070B0;
+        REQUIRE(open(GetDpiForSystem() / 96.0f, dips));
+        SendMessageW(hwnd(), WM_ACTIVATEAPP, TRUE, 0);
+    }
     HWND hwnd() const { return window.hwnd(); }
     HWND host() const { return hostOf(hwnd()); }
+    bool shows(std::string_view name) const { return find(name).has_value(); }
     bool inVideoView() const {                              // there the picture is as wide as the window
-        RECT all, video;
-        GetClientRect(hwnd(), &all);
-        GetClientRect(host(), &video);
-        return IsWindowVisible(host()) && video.right == all.right;
+        const std::optional<ui::Rect> shown = find("picture");
+        return !shows("list") && shown && shown->w == window.size().w;
     }
     void play() {
         app.openPaths(kFiles, App::Open::PlayNow);
@@ -24,19 +30,35 @@ struct Fixture : Preview {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        test::pump(0);
+        pump(0);
     }
-    LPARAM px(float x, float y) const { return MAKELPARAM(std::lround(x * window.scale()), std::lround(y * window.scale())); }
-    void click(float x, float y) {
-        SendMessageW(hwnd(), WM_MOUSEMOVE, 0, px(x, y));
-        SendMessageW(hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, px(x, y));
-        SendMessageW(hwnd(), WM_LBUTTONUP, 0, px(x, y));
+    void press(ui::Point p) {
+        hover(p);
+        SendMessageW(hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, px(p));
     }
-    void doubleClickRow(int row) {
-        const float y = 28 + 24 + 24 + 20 + 24 * (row + 0.5f);
-        click(500, y);
-        SendMessageW(hwnd(), WM_LBUTTONDBLCLK, MK_LBUTTON, px(500, y));
-        SendMessageW(hwnd(), WM_LBUTTONUP, 0, px(500, y));
+    void release(ui::Point p) { SendMessageW(hwnd(), WM_LBUTTONUP, 0, px(p)); }
+    void click(ui::Point p) {
+        press(p);
+        release(p);
+    }
+    void doubleClick(ui::Point p) {
+        click(p);
+        SendMessageW(hwnd(), WM_LBUTTONDBLCLK, MK_LBUTTON, px(p));
+        release(p);
+    }
+    ui::Point row(int index) const {
+        const ui::Rect first = place("row0");
+        return {first.x + first.w * 0.4f, first.y + ui::theme::row * (index + 0.5f)};
+    }
+    LRESULT hit(ui::Point p) const {
+        POINT at{std::lround(p.x * window.scale()), std::lround(p.y * window.scale())};
+        ClientToScreen(hwnd(), &at);
+        return SendMessageW(hwnd(), WM_NCHITTEST, 0, MAKELPARAM(at.x, at.y));
+    }
+    void wheel(ui::Point p, int notches) {
+        POINT at{std::lround(p.x * window.scale()), std::lround(p.y * window.scale())};
+        ClientToScreen(hwnd(), &at);
+        SendMessageW(hwnd(), WM_MOUSEWHEEL, MAKEWPARAM(0, notches * WHEEL_DELTA), MAKELPARAM(at.x, at.y));
     }
     std::wstring searchText() {
         struct Open : ui::Widget { static const auto& children(const ui::Widget& w) { return w.*&Open::children_; } };
@@ -59,15 +81,6 @@ struct Fixture : Preview {
         memcpy(head + 1, list.data(), list.size() * 2);
         GlobalUnlock(files);
         SendMessageW(hwnd(), WM_DROPFILES, reinterpret_cast<WPARAM>(files), 0);      // the window frees it
-    }
-    template <class T> T* find() {                          // the first widget of this kind
-        struct Open : ui::Widget { static const auto& children(const ui::Widget& w) { return w.*&Open::children_; } };
-        const auto search = [](const auto& self, ui::Widget& w) -> T* {
-            if (auto* found = dynamic_cast<T*>(&w)) return found;
-            for (const auto& child : Open::children(w)) if (T* found = self(self, *child)) return found;
-            return nullptr;
-        };
-        return search(search, window.root());
     }
     LRESULT copyData(ULONG_PTR kind, const std::wstring& block, size_t bytes) const {
         COPYDATASTRUCT data{kind, static_cast<DWORD>(bytes), const_cast<wchar_t*>(block.data())};
@@ -132,11 +145,14 @@ TEST(left_and_right_always_skip) {
     f.key(VK_MENU, nullptr, true);
     skips();                                                // menu bar
     f.window.toggleAudioEffects();
-    skips(FindWindowW(nullptr, L"Audio effects") ? FindWindowW(nullptr, L"Audio effects") : f.hwnd());
-    SendMessageW(f.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, f.px(850, 602));      // the volume slider is held
+    const HWND panel = FindWindowW(nullptr, L"Audio Effects");
+    REQUIRE(panel != nullptr);
+    skips(panel);
+    f.key(VK_ESCAPE);                                       // of the menu row
+    f.press(f.middle("volume"));                            // the slider is held
     at = f.app.displayPosition();
     skips();
-    SendMessageW(f.hwnd(), WM_LBUTTONUP, 0, f.px(850, 602));
+    f.release(f.middle("volume"));
 }
 
 TEST(letters_belong_to_the_focused_search_field) {
@@ -201,43 +217,39 @@ TEST(input_methods_only_while_searching) {
 
 TEST(the_view_follows_what_the_user_does) {
     Fixture f;
-    CHECK(!IsWindowVisible(f.host()));
+    CHECK(f.shows("open") && !f.shows("picture"));
     f.play();
     CHECK(f.inVideoView());
     f.key('L');
     CHECK(!f.inVideoView());
-    CHECK(IsWindowVisible(f.host()) != FALSE);              // small, in the sidebar
+    CHECK(f.shows("picture"));                              // small, in the sidebar
     f.key('N');
     CHECK(!f.inVideoView());                                // the next file does not disturb
-    f.doubleClickRow(3);
+    f.doubleClick(f.row(3));
     CHECK_EQ(f.app.playlist().current(), size_t{3});
     CHECK(f.inVideoView());
     f.key('L');
-    SendMessageW(f.host(), WM_LBUTTONUP, 0, MAKELPARAM(20, 20));
+    f.click(f.middle("picture"));
     CHECK(f.inVideoView());
     f.key('S');
-    CHECK(!IsWindowVisible(f.host()));
+    CHECK(f.shows("list"));
+    CHECK(!f.shows("picture"));
 }
 
 // Also with automatic updates: after two failed attempts the program waits for a click.
 TEST(an_update_that_waits_for_the_user_has_a_button) {
     Fixture f;
-    struct Open : ui::Widget { static const auto& children(const ui::Widget& w) { return w.*&Open::children_; } };
-    const auto find = [](const auto& self, const ui::Widget& w) -> const TitleBar* {
-        if (const auto* bar = dynamic_cast<const TitleBar*>(&w)) return bar;
-        for (const auto& child : Open::children(w)) if (const auto* bar = self(self, *child)) return bar;
-        return nullptr;
-    };
-    const TitleBar* bar = find(find, f.window.root());
-    REQUIRE(bar && !Open::children(*bar).empty());
-    const ui::Widget& button = *Open::children(*bar)[0];
-    CHECK(!button.visible());
+    f.play();
     using Stage = UpdateStatus::Stage;
-    for (const Stage stage : {Stage::Available, Stage::Downloading, Stage::Ready, Stage::Idle}) {
-        const_cast<UpdateStatus&>(f.app.updater().status()) = {.stage = stage, .newVersion = "2.1.0"};
-        for (const bool automatic : {true, false}) {
-            f.app.setAutoUpdate(automatic);
-            CHECK_EQ(button.visible(), stage == Stage::Available || stage == Stage::Ready);
+    for (const bool list : {false, true}) {
+        if (list) f.key('L');
+        CHECK(!f.shows("update"));
+        for (const Stage stage : {Stage::Available, Stage::Downloading, Stage::Ready, Stage::Idle}) {
+            const_cast<UpdateStatus&>(f.app.updater().status()) = {.stage = stage, .newVersion = "2.1.0"};
+            for (const bool automatic : {true, false}) {
+                f.app.setAutoUpdate(automatic);
+                CHECK_EQ(f.shows("update"), stage == Stage::Available || stage == Stage::Ready);
+            }
         }
     }
 }
@@ -246,7 +258,7 @@ TEST(a_removed_file_does_not_open_the_video_view) {
     Fixture f;
     f.play();
     f.key('L');
-    f.click(500, 28 + 24 + 24 + 20 + 12);
+    f.click(f.row(0));
     f.key(VK_DELETE);
     CHECK_EQ(f.app.playlist().size(), kFiles.size() - 1);
     CHECK(!f.app.stopped());
@@ -264,7 +276,7 @@ TEST(full_screen_covers_the_monitor_and_comes_back) {
         GetWindowRect(f.hwnd(), &before);
         f.key('F');
         GetWindowRect(f.hwnd(), &now);
-        GetWindowRect(f.host(), &video);
+        video = f.window.toScreen(f.place("picture"));
         f.key(VK_ESCAPE);
         CHECK(EqualRect(&now, &monitor.rcMonitor) != FALSE);
         CHECK(EqualRect(&video, &monitor.rcMonitor) != FALSE);
@@ -308,18 +320,23 @@ TEST(a_maximised_window_fills_the_work_area) {
 
 TEST(the_frame_behaves_like_a_window) {
     Fixture f;
-    const auto hit = [&](float x, float y) {
-        POINT p{std::lround(x * f.window.scale()), std::lround(y * f.window.scale())};
-        ClientToScreen(f.hwnd(), &p);
-        return SendMessageW(f.hwnd(), WM_NCHITTEST, 0, MAKELPARAM(p.x, p.y));
+    const auto edges = [&] {
+        CHECK_EQ(f.hit({300, 1}), LRESULT{HTTOP});
+        CHECK_EQ(f.hit({1, 1}), LRESULT{HTTOPLEFT});
+        CHECK_EQ(f.hit({-4, 300}), LRESULT{HTLEFT});
+        CHECK_EQ(f.hit({300, 300}), LRESULT{HTCLIENT});
+        CHECK_EQ(f.hit(f.middle("close")), LRESULT{HTCLIENT});
+        CHECK_EQ(f.hit(f.middle("minimize")), LRESULT{HTCLIENT});
+        CHECK_EQ(f.hit(f.middle("maximize")), LRESULT{HTMAXBUTTON});
+        CHECK_EQ(f.hit(f.middle("menu")), LRESULT{HTCLIENT});
     };
-    CHECK_EQ(hit(300, 14), LRESULT{HTCAPTION});
-    CHECK_EQ(hit(300, 1), LRESULT{HTTOP});
-    CHECK_EQ(hit(1, 1), LRESULT{HTTOPLEFT});
-    CHECK_EQ(hit(-4, 300), LRESULT{HTLEFT});
-    CHECK_EQ(hit(16, 14), LRESULT{HTCLIENT});               // red
-    CHECK_EQ(hit(56, 14), LRESULT{HTMAXBUTTON});            // green
-    CHECK_EQ(hit(300, 300), LRESULT{HTCLIENT});
+    edges();
+    const ui::Rect open = f.place("open"), search = f.place("search"), folder = f.place("menu");
+    CHECK_EQ(f.hit({(folder.right() + search.x) / 2, open.y + open.h / 2}), LRESULT{HTCAPTION});     // between the tools
+    CHECK_EQ(f.hit({60, 28}), LRESULT{HTCAPTION});          // the head of the sidebar
+    f.play();
+    edges();
+    CHECK_EQ(f.hit(f.middle("title")), LRESULT{HTCAPTION});
     SetWindowPos(f.hwnd(), nullptr, 0, 0, 10, 10, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     RECT client;
     GetClientRect(f.hwnd(), &client);
@@ -357,7 +374,7 @@ TEST(files_from_a_second_start_play) {
     const std::wstring block = packPaths({L"C:\\Videos\\New one.mp4", L"C:\\Videos\\New two.mp4"});
     Sleep(1);
     CHECK_EQ(f.copyData(MainWindow::kOpenFilesCopyData, block, block.size() * 2), LRESULT{TRUE});
-    test::pump(0);
+    pump(0);
     CHECK_EQ(f.app.playlist().size(), before + 2);
     CHECK_EQ(f.app.playlist().current(), before);
 }
@@ -367,7 +384,7 @@ TEST(a_dropped_file_plays_even_right_after_a_start) {
     f.play();
     const std::wstring block = packPaths({L"C:\\Videos\\First.mp4"});
     f.copyData(MainWindow::kOpenFilesCopyData, block, block.size() * 2);
-    test::pump(0);
+    pump(0);
     const size_t before = f.app.playlist().size();
     f.drop({L"C:\\Videos\\Dropped.mp4"});
     CHECK_EQ(f.app.playlist().size(), before + 1);
@@ -392,16 +409,15 @@ TEST(a_file_without_times_has_no_timeline_to_click) {
     f.app.togglePlay();
     REQUIRE(!f.app.player().seekable);
     REQUIRE(f.app.player().duration > 0);                   // known, and still nothing to click
-    const ui::Timeline* timeline = f.find<ui::Timeline>();
-    REQUIRE(timeline && timeline->visible());
-    const ui::Rect bar = timeline->bounds();
+    REQUIRE(f.shows("track"));
+    const ui::Rect bar = f.place("track");
     const double at = f.app.displayPosition();
-    f.click(bar.x + bar.w * 0.7f, bar.y + bar.h / 2);
+    f.click({bar.x + bar.w * 0.7f, bar.y + bar.h / 2});
     CHECK_NEAR(f.app.displayPosition(), at, 1e-9);
     f.app.playIndex(1);                                     // with times the same click moves
     f.app.togglePlay();
     REQUIRE(f.app.player().seekable);
-    f.click(bar.x + bar.w * 0.7f, bar.y + bar.h / 2);
+    f.click({bar.x + bar.w * 0.7f, bar.y + bar.h / 2});
     CHECK(f.app.displayPosition() > at + 60);
 }
 
@@ -418,25 +434,26 @@ TEST(strange_data_from_other_programs_changes_nothing) {
     CHECK_EQ(f.copyData(kind, longPath, longPath.size() * 2), LRESULT{FALSE});
     const std::wstring address = std::wstring(L"http://example.com/a.mp4") + L'\0';
     CHECK_EQ(f.copyData(kind, address, address.size() * 2), LRESULT{FALSE});
-    test::pump(0);
+    pump(0);
     CHECK_EQ(f.app.playlist().size(), before);
 }
 
 TEST(the_mouse_on_the_video_and_media_keys_work) {
     Fixture f;
     f.play();
-    const LPARAM at = MAKELPARAM(100, 100);
-    SendMessageW(f.host(), WM_LBUTTONDOWN, MK_LBUTTON, at);
-    SendMessageW(f.host(), WM_LBUTTONUP, 0, at);
+    const ui::Point film{300, 200};
+    const LONG_PTR style = GetWindowLongPtrW(f.hwnd(), GWL_STYLE);
+    f.click(film);
     CHECK(f.app.player().paused && f.inVideoView());        // a click does nothing
     const int volume = f.app.audio().volume;
-    SendMessageW(f.host(), WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA), at);
+    f.wheel(film, 1);
     CHECK_EQ(f.app.audio().volume, volume + 5);
-    SendMessageW(f.host(), WM_LBUTTONDBLCLK, MK_LBUTTON, at);
-    test::pump(0);
-    CHECK(GetWindowLongPtrW(f.hwnd(), GWL_STYLE) != WindowFrame::kStyle);
-    SendMessageW(f.host(), WM_LBUTTONDBLCLK, MK_LBUTTON, at);
-    test::pump(0);
+    f.doubleClick(film);
+    pump(0);
+    CHECK(GetWindowLongPtrW(f.hwnd(), GWL_STYLE) != style);
+    f.doubleClick(film);
+    pump(0);
+    CHECK_EQ(GetWindowLongPtrW(f.hwnd(), GWL_STYLE), style);
     const size_t current = f.app.playlist().current();
     SendMessageW(f.hwnd(), WM_APPCOMMAND, 0, MAKELPARAM(0, APPCOMMAND_MEDIA_PLAY_PAUSE));
     CHECK(!f.app.player().paused);
@@ -446,23 +463,30 @@ TEST(the_mouse_on_the_video_and_media_keys_work) {
     CHECK(f.app.stopped());
 }
 
+// It floats: the film stays where it is.
 TEST(alt_shows_the_menu_bar_over_the_video) {
     Fixture f;
     f.play();
-    RECT without, with;
-    GetWindowRect(f.host(), &without);
+    CHECK(!f.shows("menu0"));
     f.key(VK_MENU, nullptr, true);
-    GetWindowRect(f.host(), &with);
-    CHECK_EQ(with.top - without.top, std::lround(24 * f.window.scale()));
+    REQUIRE(f.shows("menu0") && f.shows("menu6"));
+    CHECK(f.place("menu0").y >= f.place("close").bottom());
+    CHECK(f.inVideoView());
     f.key(VK_ESCAPE);
-    GetWindowRect(f.host(), &with);
-    CHECK(EqualRect(&with, &without) != FALSE);
+    CHECK(!f.shows("menu0"));
+    CHECK(f.inVideoView());
+    f.key('L');
+    f.key(VK_MENU, nullptr, true);
+    CHECK(f.shows("menu0") && f.shows("list"));             // the same over the list
+    f.key('L');
+    CHECK(!f.shows("menu0"));
 }
 
 TEST(closing_ends_the_program_even_under_an_open_menu) {
     Fixture f;
     f.play();
-    f.mouse(f.host(), WM_RBUTTONUP, 100, 100);
+    PostMessageW(f.hwnd(), WM_RBUTTONDOWN, MK_RBUTTON, f.px({300, 200}));
+    PostMessageW(f.hwnd(), WM_RBUTTONUP, 0, f.px({300, 200}));
     static HWND main;
     main = f.hwnd();
     const UINT_PTR timer = SetTimer(nullptr, 0, 200, [](HWND, UINT, UINT_PTR id, DWORD) {

@@ -47,6 +47,15 @@ void CaptionButtons::maximizePress(bool down) {
     if (click && onButton) onButton(Button::Maximize);
 }
 
+std::wstring CaptionButtons::tooltipAt(Point p) const {
+    switch (buttonAt(p)) {
+    case Button::Minimize: return L"Minimize";
+    case Button::Maximize: return maximized_ ? L"Restore" : L"Maximize";
+    case Button::Close: return L"Close";
+    default: return {};
+    }
+}
+
 void CaptionButtons::paint(Painter& p) {
     constexpr float kIcon = 16;
     for (const Button button : buttons_) {

@@ -4,6 +4,7 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <cmath>
 
 #include "ui/menu.h"
 
@@ -12,7 +13,11 @@ namespace {
 
 constexpr DWORD kFrameStyles = WS_CAPTION | WS_THICKFRAME;
 constexpr int kTopGrip = 5, kFarthest = 1 << 20;
-constexpr COLORREF kBorder = RGB(0x3C, 0x3C, 0x3C);
+
+COLORREF over(ui::Color ground, ui::Color c) {
+    const auto mix = [&](float below, float above) { return static_cast<int>(std::lround(255 * (below + (above - below) * c.a))); };
+    return RGB(mix(ground.r, c.r), mix(ground.g, c.g), mix(ground.b, c.b));
+}
 
 int scaled(int dips, UINT dpi) { return MulDiv(dips, dpi, USER_DEFAULT_SCREEN_DPI); }
 
@@ -76,7 +81,8 @@ void WindowFrame::attach(HWND hwnd) {
     const DWM_WINDOW_CORNER_PREFERENCE corners = DWMWCP_ROUND;
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof dark);
     DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof corners);
-    DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &kBorder, sizeof kBorder);
+    const COLORREF edge = over(ui::theme::window, ui::theme::windowEdge);
+    DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &edge, sizeof edge);
     SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     moved();
 }

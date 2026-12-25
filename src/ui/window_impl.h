@@ -6,7 +6,7 @@ namespace ui {
 
 struct Layer::Impl {
     Surface surface;
-    RECT dirty{};                                 // px of the window; grows while the layer is hidden, too
+    Region dirty;                                 // px of the window; grows while the layer is hidden, too
     RECT box{}, area{};                           // px of the window: the glass and all pixels, as they were painted
     int fadeInMs = 0;
     bool inTree = false;
@@ -79,7 +79,7 @@ struct Window::Impl {
     bool activates = true, shown = false, sizing = false, rendering = false, layoutPending = true, tracking = false, buttonDown = false;
     bool overChildren = false, baseOn = true, blurred = false, layersStale = false;
     std::optional<bool> ground;                   // nothing: where something could shine through
-    RECT dirty{};
+    Region dirty;
     std::vector<Layer*> layers;
     Widget *hot = nullptr, *captured = nullptr;
     std::wstring tip; bool bubble = false;
@@ -87,7 +87,7 @@ struct Window::Impl {
     std::vector<std::unique_ptr<Widget>> graveyard; int depth = 0;   // removed widgets may still be on the call stack
 };
 
-inline constexpr RECT kEverything{0, 0, 1 << 15, 1 << 15};
+inline constexpr Region kEverything{{{0, 0, 1 << 15, 1 << 15}}};
 inline constexpr UINT_PTR kLeaveTimer = 0x7101;   // a layer has faded out
 const std::vector<Window*>& allWindows();
 
