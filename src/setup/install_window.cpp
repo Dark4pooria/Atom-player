@@ -29,7 +29,8 @@ std::optional<std::wstring> pickFolder(HWND owner, std::wstring start) {
     return chosen;
 }
 
-constexpr float kField = 28, kFieldGap = 8, kNoteGap = 6, kNote = 16, kChoicesGap = 10, kChoice = 22, kBetweenChoices = 28;
+constexpr float kField = 28, kFieldGap = 8, kNoteGap = 6, kNote = 16, kChoicesGap = 10, kChoice = 22;
+constexpr float kIndent = 9;                               // the icon in the field; what stands below it begins there too
 
 }  // namespace
 
@@ -64,12 +65,13 @@ void InstallWindow::placeOptions(Rect area) {
     const float button = change_->preferredWidth();
     folder_->setBounds({area.x, area.y, area.w - button - kFieldGap, kField});
     change_->setBounds({area.right() - button, area.y, button, kField});
-    note_->setBounds({area.x + 9, area.y + kField + kNoteGap, area.w - 9, kNote});       // below the icon in the field
-    float x = area.x + (area.w - checkboxWidth(*desktop_) - checkboxWidth(*startMenu_) - checkboxWidth(*openWith_) - 2 * kBetweenChoices) / 2;
+    note_->setBounds({area.x + kIndent, area.y + kField + kNoteGap, area.w - kIndent, kNote});
+    float x = area.x + kIndent - 1, spare = area.w - 2 * (kIndent - 1);        // a checkbox paints its square 1 from the left
+    for (const Checkbox* box : {desktop_, startMenu_, openWith_}) spare -= checkboxWidth(*box);
     for (Checkbox* box : {desktop_, startMenu_, openWith_}) {
         const float w = checkboxWidth(*box);
         box->setBounds({std::round(x), area.bottom() - kChoice, w, kChoice});
-        x += w + kBetweenChoices;
+        x += w + spare / 2;
     }
 }
 
@@ -84,7 +86,7 @@ void InstallWindow::places(const PlaceSink& tell) const {
 std::vector<Words> InstallWindow::texts() const {
     std::vector<Words> all = SetupWindow::texts();
     if (!folder_->visible()) return all;
-    all.insert(all.end(), {folder_->words(), note_->words(), checkboxWords(*desktop_), checkboxWords(*startMenu_), checkboxWords(*openWith_)});
+    all.insert(all.end(), {folder_->words(), buttonWords(*change_), note_->words(), checkboxWords(*desktop_), checkboxWords(*startMenu_), checkboxWords(*openWith_)});
     return all;
 }
 

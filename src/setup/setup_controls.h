@@ -9,12 +9,13 @@ namespace atom::setup {
 // Leaves out the middle of a path that is too long: C:\...\Programs\Atom Player. If that is not enough, also the end of a long last name.
 std::wstring shortPath(const std::wstring& path, float width);
 
-// The room for a wrapped text: as high as it gets at this width, and no wider than that height needs, so that the last line does not
-// hold a single word. Rather a line too many than one too few.
+// The room for a wrapped text: as high as it gets at this width, and no wider than its number of lines needs, so that the last line does
+// not hold a single word.
 ui::Size wrappedSize(std::wstring_view text, float width);
 
 // A text on show and the room it has. What is painted comes from here, so a test can measure whether it fits.
 struct Words { std::wstring text; ui::TextStyle style; ui::Rect box; bool wrap = false; };
+Words buttonWords(const ui::PushButton&);
 
 // The box, 22 beside it, and the text.
 float checkboxWidth(const ui::Checkbox&);

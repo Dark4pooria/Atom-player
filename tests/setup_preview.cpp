@@ -182,6 +182,21 @@ std::wstring longestReason() {
     return L"Windows did not let Atom Player protect the folder " + kLongFolder + L". " + reason;
 }
 
+// The end of a reason comes from Windows, in the user's language: "Another process is using this file."
+const std::pair<const char*, const wchar_t*> kSentences[] = {
+    {"Russian", L"\u0411\u0430\u0437\u0430 \u0434\u0430\u043d\u043d\u044b\u0445 \u0437\u0430\u043d\u044f\u0442\u0430 \u0434\u0440\u0443\u0433\u0438\u043c \u043f\u0440\u043e\u0446\u0435\u0441\u0441\u043e\u043c."},
+    {"Japanese", L"\u30d7\u30ed\u30bb\u30b9\u306f\u30d5\u30a1\u30a4\u30eb\u306b\u30a2\u30af\u30bb\u30b9\u3067\u304d\u307e\u305b\u3093\u3002\u5225\u306e\u30d7\u30ed\u30bb\u30b9\u304c\u4f7f\u7528\u4e2d\u3067\u3059\u3002"},
+    {"Chinese", L"\u53e6\u4e00\u4e2a\u7a0b\u5e8f\u6b63\u5728\u4f7f\u7528\u6b64\u6587\u4ef6\uff0c\u8fdb\u7a0b\u65e0\u6cd5\u8bbf\u95ee\u3002"},
+    {"Korean", L"\ub2e4\ub978 \ud504\ub85c\uc138\uc2a4\uac00 \ud30c\uc77c\uc744 \uc0ac\uc6a9 \uc911\uc774\uae30 \ub54c\ubb38\uc5d0 \uc561\uc138\uc2a4 \ud560 \uc218 \uc5c6\uc2b5\ub2c8\ub2e4."},
+    {"Thai", L"\u0e01\u0e23\u0e30\u0e1a\u0e27\u0e19\u0e01\u0e32\u0e23\u0e44\u0e21\u0e48\u0e2a\u0e32\u0e21\u0e32\u0e23\u0e16\u0e40\u0e02\u0e49\u0e32\u0e16\u0e36\u0e07\u0e41\u0e1f\u0e49\u0e21\u0e44\u0e14\u0e49"},
+    {"Arabic", L"\u0644\u0627 \u064a\u0645\u0643\u0646 \u0644\u0644\u0639\u0645\u0644\u064a\u0629 \u0627\u0644\u0648\u0635\u0648\u0644 \u0625\u0644\u0649 \u0627\u0644\u0645\u0644\u0641."},
+    {"Hindi", L"\u092a\u094d\u0930\u0915\u094d\u0930\u093f\u092f\u093e \u0907\u0938 \u092b\u093c\u093e\u0907\u0932 \u0924\u0915 \u0928\u0939\u0940\u0902 \u092a\u0939\u0941\u0901\u091a \u0938\u0915\u0924\u0940."},
+};
+
+std::wstring reasonWith(const wchar_t* sentence) {
+    return L"Windows did not let Atom Player protect the folder C:\\Users\\Sam\\AppData\\Local\\Programs\\Atom Player. " + std::wstring(sentence);
+}
+
 // Every text has the room it needs, lies in the card or in its button, and touches nothing.
 void checkTexts(const Visitor& v) {
     const auto places = v.places();
@@ -237,6 +252,9 @@ TEST(long_paths_are_shortened_in_the_middle) {
     const std::wstring shorter = shortPath(kLongFolder, 200);                        // a name that is too long by itself
     CHECK(shorter.starts_with(L"C:\\\u2026\\WWW") && shorter.ends_with(L"W\u2026"));
     CHECK(ui::measureText(shorter, ui::TextStyle::Body) > 150);
+    std::wstring clapperboards = L"C:\\a";                                           // each takes two units, and the end never falls between them
+    for (int i = 0; i < 40; ++i) clapperboards += L"\U0001F3AC";
+    for (float width = 170; width < 190; ++width) CHECK(IS_LOW_SURROGATE(*(shortPath(clapperboards, width).end() - 2)));
     CHECK_EQ(shortPath(L"", 1), std::wstring());
 }
 
@@ -276,6 +294,33 @@ TEST(the_card_holds_every_text) {
         checkTexts(Visitor(window));
     }
     ui::forceScale(0);
+}
+
+TEST(messages_of_windows_in_other_languages_fit) {
+    const Sandbox box;
+    AnyInstall window({}, samplePayload());
+    AnyRemoval removal(box.app().wstring());
+    const Visitor v(window), r(removal);
+    for (const auto& [language, sentence] : kSentences) {
+        const int before = test::failures;
+        for (const std::wstring& reason : {std::wstring(sentence), reasonWith(sentence), reasonWith(sentence) + L" " + sentence}) {
+            window.onFailed(reason);
+            checkTexts(v);
+            removal.onFailed(reason);
+            checkTexts(r);
+        }
+        if (test::failures != before) std::printf("  in %s\n", language);
+    }
+}
+
+TEST(the_options_share_their_edges) {
+    const Sandbox box;
+    InstallWindow window({}, samplePayload());
+    const Visitor v(window);
+    const float left = v.place("folder").x, right = v.place("change").right(), square = 1;       // that much beside the square of a checkbox
+    CHECK_NEAR(v.place("desktop").x + square, v.place("note").x, 0.5);
+    CHECK_NEAR(v.place("desktop").x - left, right - v.place("openwith").right(), 1);
+    CHECK_NEAR(v.place("startmenu").x - v.place("desktop").right(), v.place("openwith").x - v.place("startmenu").right(), 1);
 }
 
 TEST(the_card_holds_the_progress) {
@@ -706,6 +751,8 @@ void takePictures(const Album& album) {
         const Visitor v(window);
         window.onFailed(longestReason());
         album.add(v, L"failed-longest");
+        window.onFailed(reasonWith(kSentences[1].second));
+        album.add(v, L"failed-japanese");
     }
     const Sandbox box;
     {

@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include "setup/resource.h"
+#include "ui/internal.h"
 
 namespace atom::setup {
 
@@ -15,40 +16,27 @@ std::wstring shortPath(const std::wstring& path, float width) {
         shorter = path.substr(0, kDrive) + L"\u2026" + path.substr(at);
     const size_t name = shorter.rfind(L'\\') + 1;
     for (size_t length = shorter.size() - name; length > kLeastName && tooLong(shorter); --length)
-        shorter = shorter.substr(0, name + length - 1) + L"\u2026";
+        if (const size_t kept = name + length - 1; !IS_HIGH_SURROGATE(shorter[kept - 1])) shorter = shorter.substr(0, kept) + L"\u2026";
     return shorter;
 }
 
 Size wrappedSize(std::wstring_view text, float width) {
-    constexpr float kLine = 16.2f, kStep = 8;              // TextStyle::Body
-    std::vector<std::vector<float>> paragraphs;            // the widths of the words
-    while (!text.empty()) {
-        std::wstring_view paragraph = text.substr(0, text.find(L'\n'));
-        text.remove_prefix(std::min(paragraph.size() + 1, text.size()));
-        for (paragraphs.emplace_back(); !paragraph.empty();) {
-            const std::wstring_view word = paragraph.substr(0, paragraph.find(L' '));
-            paragraph.remove_prefix(std::min(word.size() + 1, paragraph.size()));
-            paragraphs.back().push_back(measureText(word, TextStyle::Body));
-        }
+    constexpr float kStep = 8;
+    // Measured as it is painted: Windows' own messages come in the user's language, and lines of other scripts are higher than those of Inter.
+    const auto layout = textLayout(text, TextStyle::Body, true, {width, 0}, Align::Center);
+    DWRITE_TEXT_METRICS best{};
+    if (text.empty() || !layout || FAILED(layout->GetMetrics(&best))) return {width, 0};
+    for (float narrower = width - kStep; best.lineCount > 1 && narrower > 0; narrower -= kStep) {
+        DWRITE_TEXT_METRICS m{};
+        if (FAILED(layout->SetMaxWidth(narrower)) || FAILED(layout->GetMetrics(&m)) || m.lineCount > best.lineCount || m.width > narrower) break;
+        best = m;
+        width = narrower;
     }
-    const float space = measureText(L" ", TextStyle::Body);
-    const auto linesAt = [&](float room) {
-        int lines = 0;
-        for (const auto& words : paragraphs) {
-            float used = 0;
-            ++lines;
-            for (const float word : words) {
-                const bool fits = used == 0 || used + space + word <= room;
-                if (!fits) ++lines;
-                for (used = fits && used > 0 ? used + space + word : word; used > room; used -= room) ++lines;       // a name without spaces
-            }
-        }
-        return lines;
-    };
-    const int lines = linesAt(width);
-    float narrow = width;
-    while (lines > 1 && narrow > 2 * kStep && linesAt(narrow - 2 * kStep) == lines) narrow -= kStep;       // one step to spare
-    return {narrow, std::ceil(lines * kLine)};
+    return {width, std::ceil(best.height)};
+}
+
+Words buttonWords(const PushButton& button) {
+    return {button.text, button.isDefault ? TextStyle::BodyStrong : TextStyle::Medium, button.bounds().inset(6, 0)};
 }
 
 float checkboxWidth(const Checkbox& box) { return std::ceil(measureText(box.text, TextStyle::Body)) + 24; }

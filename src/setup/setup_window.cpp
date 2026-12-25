@@ -191,7 +191,7 @@ std::vector<Words> SetupWindow::texts() const {
     for (const Label* label : {headline_, message_, status_})
         if (label->visible()) all.push_back({label->text, label->style, label->bounds(), label->wrap});
     for (const PushButton* button : {primary_, secondary_})
-        if (button->visible()) all.push_back({button->text, button->isDefault ? TextStyle::BodyStrong : TextStyle::Medium, button->bounds().inset(6, 0)});
+        if (button->visible()) all.push_back(buttonWords(*button));
     return all;
 }
 
