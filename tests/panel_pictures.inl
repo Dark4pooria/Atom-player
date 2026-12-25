@@ -30,9 +30,11 @@ std::optional<test::Shot> photograph(RECT r) {
         const HDC screen = GetDC(nullptr), dc = CreateCompatibleDC(screen);
         const HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
         const HGDIOBJ before = SelectObject(dc, bitmap);
-        DwmFlush();
-        BitBlt(dc, 0, 0, shot.width(), shot.height(), screen, r.left, r.top, SRCCOPY);
-        GdiFlush();
+        for (int look = 0; look < 2; ++look) {        // the first one may miss the blur of a menu's list that the screen does show
+            DwmFlush();
+            BitBlt(dc, 0, 0, shot.width(), shot.height(), screen, r.left, r.top, SRCCOPY);
+            GdiFlush();
+        }
         const auto* from = static_cast<const uint32_t*>(bits);
         shot.pixels.assign(from, from + static_cast<size_t>(shot.width()) * shot.height());
         SelectObject(dc, before);
