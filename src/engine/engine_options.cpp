@@ -1,7 +1,6 @@
 #include "engine/engine_options.h"
 
 #include <algorithm>
-#include <cmath>
 
 namespace atom {
 
@@ -99,16 +98,10 @@ constexpr EngineOption kOptions[] = {
     {"demuxer-max-bytes", "100MiB"},
     {"demuxer-max-back-bytes", "32MiB"},
 
-    // Messages on the picture: top left, light text on a translucent dark box. Their size comes from messageStyle().
-    {"osd-level", "1"},
+    // No text of the engine on the picture: messages are the window's own. Subtitles stay the engine's work.
+    {"osd-level", "0"},
     {"osd-bar", "no"},
     {"osd-on-seek", "no"},
-    {"osd-font", "Segoe UI"},
-    {"osd-scale-by-window", "no"},                      // it would make them too small to read in a small window
-    {"osd-color", "#FFF2F2F2"},
-    {"osd-border-style", "background-box"},
-    {"osd-back-color", "#B3181818"},
-    {"osd-outline-size", "0"},
     {"sub-font", "Segoe UI"},
 };
 
@@ -125,16 +118,18 @@ constexpr std::string_view kRefusedFormats[] = {
 std::span<const EngineOption> requiredOptions() { return kRequired; }
 std::span<const EngineOption> engineOptions() { return kOptions; }
 
-double messageSize(int pictureHeight, double monitorScale) {
-    const double height = pictureHeight, readable = 24 * monitorScale;     // 18 for the letters, a little more than in the menus
-    return std::max(height / 24, std::clamp(height / 6, readable / 2, readable));       // less only in the preview beside the list
+std::vector<EngineChoice> drawingOptions(Drawing way, HWND host, SIZE size) {
+    if (way == Drawing::Window) return {{"wid", std::to_string(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(host)))}};
+    return {
+        {"d3d11-output-mode", "composition"},
+        {"d3d11-composition-size", pictureSizeOption(size)},
+        {"gpu-context", "d3d11"},           // "win" as well would open a loose window where this fails
+        {"force-window", "immediate"},      // the output is there before anything can be asked that could make the engine give it up
+        {"target-peak", "80"},              // what an SDR screen shows. In its own window the engine finds that out by itself
+    };
 }
 
-std::vector<std::pair<const char*, std::string>> messageStyle(double size) {
-    const auto part = [size](double of) { return std::to_string(std::max(1L, std::lround(size * of))); };
-    return {{"osd-font-size", part(1)}, {"osd-shadow-offset", part(0.3)},   // the margin of the box around the text
-            {"osd-margin-x", part(0.93)}, {"osd-margin-y", part(0.87)}};
-}
+std::string pictureSizeOption(SIZE size) { return std::to_string(std::max(1L, size.cx)) + "x" + std::to_string(std::max(1L, size.cy)); }
 
 std::string strictFormats(std::string_view formats) {
     std::string allowed;

@@ -83,6 +83,39 @@ TEST(menus_show_the_state) {
     CHECK(host.called.empty());
 }
 
+// The same items in all menus: those of the buttons are parts of the menu bar.
+TEST(the_buttons_open_parts_of_the_same_menus) {
+    Stage s;
+    const auto line = [](const ui::MenuItem& item) { return item.text + L"\t" + item.shortcut + (item.enabled ? L"" : L" grey") + (item.checked ? L" ticked" : L"") + (item.separator ? L"---" : L""); };
+    const auto lines = [&line](const std::vector<ui::MenuItem>& items) {
+        std::wstring all;
+        for (const ui::MenuItem& item : items) all += line(item) + L"\n";
+        return all;
+    };
+    CHECK_EQ(lines(subtitleMenu(s.app)), std::wstring(L"Off\t grey ticked\n\t---\nAdd subtitle file\u2026\tCtrl+U grey\n"));
+    CHECK_EQ(lines(effectsMenu()), std::wstring(L"Video effects\u2026\tCtrl+E\nAudio effects\u2026\tCtrl+Shift+E\n"));
+    REQUIRE(s.play({"subtitles/many tracks.mkv"}));
+    s.app.selectTrack(TrackType::Subtitle, 2);
+    s.run(200);
+
+    const std::vector<MenuGroup> bar = buildMenus(s.app, true, false);
+    const std::vector<ui::MenuItem> whole = wholeMenu(s.app, true, false);
+    REQUIRE(whole.size() == 7 && bar.size() == 7);
+    for (size_t i = 0; i < bar.size(); ++i) {
+        CHECK_EQ(whole[i].text, bar[i].title);
+        CHECK(whole[i].enabled && !whole[i].id);
+        CHECK_EQ(lines(whole[i].children), lines(bar[i].items));
+    }
+    const std::vector<ui::MenuItem> menu = subtitleMenu(s.app);
+    const auto tracks = std::ranges::find(bar[4].items, std::wstring(L"Subtitle track"), &ui::MenuItem::text);
+    REQUIRE(tracks != bar[4].items.end() && tracks->children.size() >= 3 && menu.size() == tracks->children.size() + 2);
+    CHECK_EQ(lines({menu.begin(), menu.end() - 2}), lines(tracks->children));
+    CHECK(menu[2].checked);
+    CHECK_EQ(line(menu.back()), line(bar[4].items.front()));
+    for (const std::vector<ui::MenuItem>& items : {menu, effectsMenu()})
+        for (const ui::MenuItem& item : items) if (item.id) CHECK_EQ(line(item), line(itemOf(s.app, static_cast<Cmd>(item.id))));
+}
+
 TEST(commands_that_belong_to_the_window_go_there) {
     Stage s;
     Host host;

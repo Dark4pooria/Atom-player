@@ -230,6 +230,9 @@ TEST(the_engine_knows_every_option) {
     };
     std::ranges::for_each(requiredOptions(), check);
     std::ranges::for_each(engineOptions(), check);
+    const std::vector<EngineChoice> choices = drawingOptions(way, nullptr, {1920, 1080});
+    CHECK_EQ(choices.size(), way == Drawing::Window ? size_t{1} : size_t{5});
+    for (const EngineChoice& option : choices) check({option.name, option.value.c_str()});
     api.set_option_string(mpv, "vo", "null");
     REQUIRE(api.initialize(mpv) >= 0);
     char* formats = api.get_property_string(mpv, "demuxer-lavf-list");
@@ -325,7 +328,7 @@ TEST(closes_while_the_engine_hangs) {
     hangingFilm();
     wchar_t exe[1024];
     GetModuleFileNameW(nullptr, exe, 1024);
-    std::wstring line = L"\"" + std::wstring(exe) + L"\" --close-hanging";
+    std::wstring line = L"\"" + std::wstring(exe) + L"\" --drawing " + (way == Drawing::Window ? L"window" : L"composition") + L" --close-hanging";
     STARTUPINFOW startup{sizeof startup};
     PROCESS_INFORMATION process{};
     REQUIRE(CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process));

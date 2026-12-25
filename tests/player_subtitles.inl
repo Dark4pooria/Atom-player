@@ -392,12 +392,17 @@ TEST(subtitles_beside_the_film) {
     s.player().selectTrack(TrackType::Subtitle, 0);
     REQUIRE(s.wait([&] { return s.state().paused && externalSubtitles(s.state(), true).empty(); }, 3000));
     s.run(200);
+    CHECK_EQ(s.count(PlayerEvent::Message), 0);             // nothing about b.8.srt, which nobody chose
     const std::vector<uint32_t> plain = s.capture().pixels;
-    for (const wchar_t* bad : {L"large.srt", L"broken.srt", L"missing.srt"}) {
-        s.player().addSubtitle(elsewhere / bad);
-        CHECK(s.wait([&] { return s.capture().pixels != plain; }, 2000));
-        CHECK(s.wait([&] { return s.capture().pixels == plain; }, 5000));
+    for (const auto& [bad, why] : {std::pair(L"large.srt", L"This subtitle file is too large to be shown"), {L"broken.srt", L"This subtitle file cannot be read"},
+                                   {L"missing.srt", L"This subtitle file cannot be read"}, {L"http://127.0.0.1/a.srt", L"Only files on this PC or in shared folders can be opened"}}) {
+        s.clear();
+        s.player().addSubtitle(std::wstring_view(bad).starts_with(L"http") ? std::wstring(bad) : (elsewhere / bad).wstring());
+        REQUIRE(s.waitFor(PlayerEvent::Message, 2000));
+        CHECK_EQ(s.last(PlayerEvent::Message)->text, why);
     }
+    s.run(200);
+    CHECK(s.capture().pixels == plain);                     // no text of the engine
     CHECK(externalSubtitles(s.state()) == inOrder);
     for (const fs::path& path : {elsewhere / "good.srt", in / "b.9.srt"}) s.player().addSubtitle(path);
     CHECK(shown(L"b.9.srt"));                               // the last one chosen, and it is not in the list twice

@@ -39,7 +39,7 @@ bool App::Impl::refusesJumps() {
     if (state().seekable) return false;
     if (!std::exchange(saidUnskippable, true)) {
         log::write("cannot-skip");
-        say(kNoJumps, kNoJumpsMs);
+        say(Message::Kind::Warning, kNoJumps, kNoJumpsMs);
     }
     return true;
 }
@@ -71,11 +71,12 @@ void App::Impl::skip(double delta) {
 
     if (now - burst.atMs > kSayMs || burst.sum * delta < 0) burst.sum = 0;
     burst = {burst.sum + delta, now};
-    std::wstring text = result.hitStart ? L"Start" : result.hitEnd ? L"End" : withSign(std::lround(burst.sum)) + L" s";
-    text += L"   " + formatTime(target);
-    if (state().duration >= 0) text += L" / " + formatTime(state().duration);
-    say(text);
-    notify(kPosition);
+    using Kind = Message::Kind;
+    const Kind kind = result.hitStart ? Kind::Start : result.hitEnd ? Kind::End : burst.sum < 0 ? Kind::Back : Kind::Forward;
+    std::wstring detail = formatTime(target);
+    if (state().duration >= 0) detail += L" / " + formatTime(state().duration);
+    setMessage(kind, kind == Kind::Start ? L"Start" : kind == Kind::End ? L"End" : withSign(std::lround(burst.sum)) + L" s", std::move(detail));
+    notify(kPosition | kMessage);               // together: the window has a short way for this
 }
 
 void App::seekFraction(double fraction, bool dragging) {
@@ -129,7 +130,7 @@ void App::setSpeed(double speed) {
     if (d.file == Impl::File::None) return;
     d.speed = std::clamp(speed, kMinSpeed, kMaxSpeed);
     d.player->setSpeed(d.speed);
-    d.say(std::format(L"Speed {:g}\u00D7", d.speed));
+    d.say(Message::Kind::Speed, std::format(L"Speed {:g}\u00D7", d.speed));
 }
 
 // ---- A-B section -------------------------------------------------------------------------------------------------
@@ -137,11 +138,11 @@ void App::setSpeed(double speed) {
 void App::pressAb() {
     Impl& d = *impl_;
     if (d.file != Impl::File::Open) return;
-    if (!d.state().seekable) return d.say(kNoJumps, kNoJumpsMs);        // at B it would have to jump
-    if (!d.loop.press(d.seeker.displayPosition())) return d.say(L"A-B repeat: this section is too short");
+    if (!d.state().seekable) return d.say(Message::Kind::Warning, kNoJumps, kNoJumpsMs);        // at B it would have to jump
+    if (!d.loop.press(d.seeker.displayPosition())) return d.say(Message::Kind::Loop, L"A-B repeat: this section is too short");
     d.applyLoop();
     const std::wstring a = formatTime(d.loop.a().value_or(0));
-    d.say(d.loop.active() ? L"A-B repeat: " + a + L" \u2013 " + formatTime(*d.loop.b()) : d.loop.a() ? L"A-B repeat from " + a : L"A-B repeat: off");
+    d.say(Message::Kind::Loop, d.loop.active() ? L"A-B repeat: " + a + L" \u2013 " + formatTime(*d.loop.b()) : d.loop.a() ? L"A-B repeat from " + a : L"A-B repeat: off");
     if (d.loop.active()) d.enterLoop(false);
 }
 
@@ -150,7 +151,7 @@ void App::clearAb() {
     if (d.loop.stage() == AbLoop::Stage::Off) return;
     d.loop.clear();
     d.applyLoop();
-    d.say(L"A-B repeat: off");
+    d.say(Message::Kind::Loop, L"A-B repeat: off");
 }
 
 void App::dragMarker(bool isA, double fraction) {

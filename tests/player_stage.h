@@ -1,7 +1,10 @@
 // What the player tests need around a Player: a small window that never takes the focus, a message loop, a record of the
-// events, clips made by FFmpeg and pictures of the window.
+// events, clips made by FFmpeg and pictures of the window. In Composition the window shows the engine's swap chain itself.
 #pragma once
 #include <windows.h>
+#include <dcomp.h>
+#include <dxgi1_3.h>
+#include <wrl/client.h>
 
 #include <algorithm>
 #include <chrono>
@@ -14,11 +17,15 @@
 #include "core/format.h"
 #include "engine/player.h"
 
+#undef small        // the headers of COM make it a type
+
 #pragma comment(lib, "gdi32.lib")
+#pragma comment(lib, "dcomp.lib")
 
 namespace stage {
 
 namespace fs = std::filesystem;
+using atom::Drawing;
 using atom::Player;
 using atom::PlayerEvent;
 using atom::PlayerState;
@@ -26,6 +33,7 @@ using Clock = std::chrono::steady_clock;
 
 constexpr UINT kNotify = WM_APP + 1;
 constexpr int kWidth = 480, kHeight = 270;
+inline Drawing way = Drawing::Window;       // asked of every Player from now on: main() runs all tests once for each
 
 inline double msSince(Clock::time_point start) { return std::chrono::duration<double, std::milli>(Clock::now() - start).count(); }
 
@@ -83,7 +91,7 @@ class Stage {
 public:
     struct Happened { PlayerEvent type; std::wstring text; double ms; double position; };
 
-    explicit Stage(int width = kWidth, int height = kHeight, const std::wstring& logFile = {}) {
+    explicit Stage(int width = kWidth, int height = kHeight, const std::wstring& logFile = {}, const std::function<void(Player&)>& before = {}) {
         static const ATOM windowClass = [] {
             WNDCLASSW c{};
             c.lpfnWndProc = procedure;
@@ -98,12 +106,15 @@ public:
         host = CreateWindowExW(0, MAKEINTATOM(windowClass), L"", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, 0, 0, width, height, window, nullptr, GetModuleHandleW(nullptr), nullptr);
         SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
         ShowWindow(window, SW_SHOWNOACTIVATE);
-        begin = Clock::now();
+        if (way == Drawing::Composition) setTheStage();
         owned = std::make_unique<Player>();
+        if (before) before(player());
+        begin = Clock::now();
         player().start(host, window, kNotify, [this](PlayerEvent type, const std::wstring& text) {
             events.push_back({type, text, msSince(begin), player().state().position});
+            if (type == PlayerEvent::PictureChanged) showPicture(player().picture());
             if (onEvent) onEvent(type);
-        }, logFile);
+        }, logFile, way);
         startMs = msSince(begin);
     }
 
@@ -183,6 +194,7 @@ public:
 
     double shutDown() {                         // returns how long ~Player() took
         SetWindowLongPtrW(window, GWLP_USERDATA, 0);        // a late notification finds nobody
+        showPicture(nullptr);
         const auto start = Clock::now();
         owned.reset();
         const double ms = msSince(start);
@@ -192,8 +204,24 @@ public:
     }
     ~Stage() { if (window) shutDown(); }
 
+    void showPicture(IDXGISwapChain* chain) {
+        if (!visual) return;
+        visual->SetContent(chain);
+        composition->Commit();
+    }
+
 private:
     std::unique_ptr<Player> owned;
+    Microsoft::WRL::ComPtr<IDCompositionDevice> composition;
+    Microsoft::WRL::ComPtr<IDCompositionTarget> target;
+    Microsoft::WRL::ComPtr<IDCompositionVisual> visual;     // above the host, which is empty then
+
+    void setTheStage() {
+        if (FAILED(DCompositionCreateDevice(nullptr, IID_PPV_ARGS(&composition))) || FAILED(composition->CreateTargetForHwnd(window, TRUE, &target)) ||
+            FAILED(composition->CreateVisual(&visual))) return;
+        target->SetRoot(visual.Get());
+        composition->Commit();
+    }
 
     static LRESULT CALLBACK procedure(HWND w, UINT message, WPARAM wParam, LPARAM lParam) {
         if (auto* self = reinterpret_cast<Stage*>(GetWindowLongPtrW(GetAncestor(w, GA_ROOT), GWLP_USERDATA))) {

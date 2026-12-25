@@ -49,7 +49,7 @@ void App::setVolume(int percent) {
 
 void App::changeVolume(int delta) {
     setVolume(impl_->settings.audio.volume + delta);
-    impl_->say(std::format(L"Volume {} %", impl_->settings.audio.volume));
+    impl_->say(Message::Kind::Volume, std::format(L"Volume {} %", impl_->settings.audio.volume));
 }
 
 void App::setAudio(const AudioSettings& wanted) {
@@ -70,7 +70,8 @@ void App::toggleMute() {
     d.muted = !d.muted;
     d.player->setMuted(d.muted);
     d.logVolume();
-    d.say(d.muted ? L"Sound off" : std::format(L"Volume {} %", d.settings.audio.volume));
+    if (d.muted) d.say(Message::Kind::Muted, L"Sound off");
+    else d.say(Message::Kind::Volume, std::format(L"Volume {} %", d.settings.audio.volume));
     d.notify(kVolume);
 }
 
@@ -84,35 +85,35 @@ void App::setEffects(const VideoEffects& wanted) {
     if (d.file == Impl::File::None) d.effects = {.picture = wanted.picture, .subtitleScale = wanted.subtitleScale};
     if (now.picture != old.picture) {
         d.player->setPicture(now.picture);
-        d.say(now.picture == PictureSettings{} ? L"Picture: original" : pictureText(old.picture, now.picture));
+        d.say(Message::Kind::Picture, now.picture == PictureSettings{} ? L"Picture: original" : pictureText(old.picture, now.picture));
     }
     if (now.rotation != old.rotation) {
         d.player->setRotation(now.rotation);
         log::write("rotate", std::format("degrees={}", now.rotation));
-        d.say(std::format(L"Rotation {}\u00B0", now.rotation));
+        d.say(Message::Kind::Picture, std::format(L"Rotation {}\u00B0", now.rotation));
     }
     if (now.mirrorH != old.mirrorH || now.mirrorV != old.mirrorV) {
         d.player->setMirror(now.mirrorH, now.mirrorV);
         log::write("mirror", std::format("h={} v={}", now.mirrorH ? 1 : 0, now.mirrorV ? 1 : 0));
-        d.say(mirrorText(now));
+        d.say(Message::Kind::Picture, mirrorText(now));
     }
     if (now.crop != old.crop) {
         d.player->setCrop(now.crop);
         log::write("crop", std::format("left={:g} top={:g} right={:g} bottom={:g}", now.crop.left, now.crop.top, now.crop.right, now.crop.bottom));
-        d.say(now.crop == CropSettings{} ? L"Not cropped" : cropText(old.crop, now.crop));
+        d.say(Message::Kind::Picture, now.crop == CropSettings{} ? L"Not cropped" : cropText(old.crop, now.crop));
     }
     if (now.aspect != old.aspect) {
         d.player->setAspect(now.aspect);
-        d.say(L"Aspect ratio: " + (now.aspect.empty() ? L"original" : fromUtf8(now.aspect)));
+        d.say(Message::Kind::Picture, L"Aspect ratio: " + (now.aspect.empty() ? L"original" : fromUtf8(now.aspect)));
     }
     if (now.subtitleDelay != old.subtitleDelay) {
         d.player->setSubtitleDelay(now.subtitleDelay);
         log::write("subtitle", "delay=" + seconds(now.subtitleDelay));
-        d.say(L"Subtitle timing " + withSign(std::lround(now.subtitleDelay * 1000)) + L" ms");
+        d.say(Message::Kind::Track, L"Subtitle timing " + withSign(std::lround(now.subtitleDelay * 1000)) + L" ms");
     }
     if (now.subtitleScale != old.subtitleScale) {
         d.player->setSubtitleScale(now.subtitleScale);
-        d.say(std::format(L"Subtitle size {} %", std::lround(now.subtitleScale * 100)));
+        d.say(Message::Kind::Track, std::format(L"Subtitle size {} %", std::lround(now.subtitleScale * 100)));
     }
     d.notify(kEffects);
 }
@@ -155,7 +156,7 @@ void App::selectTrack(TrackType type, int id) {
         d.subtitle = id;
         log::write("subtitle", std::format("id={}", id));
     }
-    d.say((type == TrackType::Subtitle ? L"Subtitles: " : type == TrackType::Audio ? L"Audio: " : L"Video: ") + (id ? track->label : L"off"));
+    d.say(Message::Kind::Track, (type == TrackType::Subtitle ? L"Subtitles: " : type == TrackType::Audio ? L"Audio: " : L"Video: ") + (id ? track->label : L"off"));
 }
 
 void App::cycleSubtitle() {
@@ -167,7 +168,7 @@ void App::cycleSubtitle() {
         ids.push_back(t.id);
         if (t.selected) selected = t.id;
     }
-    if (ids.empty()) return d.say(L"No subtitles");
+    if (ids.empty()) return d.say(Message::Kind::Track, L"No subtitles");
     ids.push_back(0);
     const auto current = std::ranges::find(ids, d.subtitle.value_or(selected));
     selectTrack(TrackType::Subtitle, current == ids.end() || current + 1 == ids.end() ? ids.front() : *(current + 1));
