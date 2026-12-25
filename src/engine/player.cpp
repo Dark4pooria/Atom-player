@@ -213,10 +213,12 @@ struct Player::Impl {
     std::map<std::string, std::string> asked;           // every property that was set, but for the tracks
     std::string sound = "auto", video = "auto";         // the tracks chosen for this file
     std::vector<std::wstring> chosenSubtitles;          // the files added to it by the user
+    size_t chosenDue = 0;                               // so many of them the engine does not have yet; each will select itself
     std::optional<double> startAt;                      // where the engine opens it, instead of a jump: that goes wrong right after a choice of tracks
     bool reopening = false;                             // until it is where it was before: the handler has been told of the file already
     struct SubtitleAgain { int id; size_t of; };
     std::optional<SubtitleAgain> subtitleAgain;         // to be selected as soon as there are as many as before
+    bool tracksDue = false;                             // state.tracks are still those of the engine before
 
     // The picture as set by the user, and what the engine has been told.
     int userRotation = 0, fileRotation = 0;
@@ -416,6 +418,9 @@ void Player::Impl::addSubtitle(const std::wstring& path) {
     if (!file) return say(kPathRefused);
     subtitleChosen = true;
     subtitlesOff = false;
+    subtitleAgain.reset();
+    if (std::ranges::find(chosenSubtitles, *file) == chosenSubtitles.end()) chosenSubtitles.push_back(*file);
+    ++chosenDue;
     subtitles.choose(*file);
 }
 
@@ -425,10 +430,11 @@ void Player::Impl::nextSubtitle() {
         const std::optional<SubtitleQueue::File> file = subtitles.next();
         if (!file) return;
         if (file->check != SubtitleCheck::Fine) {
+            --chosenDue;                    // of those found by themselves only the good ones come this far
+            std::erase(chosenSubtitles, file->path);
             say(file->check == SubtitleCheck::TooLarge ? kSubtitleTooLarge : kSubtitleUnreadable);
             continue;
         }
-        if (file->chosen && std::ranges::find(chosenSubtitles, file->path) == chosenSubtitles.end()) chosenSubtitles.push_back(file->path);
         const bool select = file->preferred && !subtitleChosen && !subtitlesOff;
         const char* how = file->chosen && !subtitlesOff ? "cached" : select ? "select" : "auto";    // "cached" selects it if it is in the list already
         send({"sub-add", toUtf8(file->path), how}, makeId(Tag::Subtitle, loadSerial << 1 | static_cast<uint64_t>(file->chosen)));
@@ -469,6 +475,8 @@ void Player::Impl::pump() {
     }
     if (lost) takeWayOut(std::exchange(lost, nullptr));
     nextSubtitle();
+    if (subtitleAgain && !tracksDue && chosenDue == 0 && subtitleTracks() >= subtitleAgain->of)
+        setTrack("sid", std::to_string(std::exchange(subtitleAgain, std::nullopt)->id));
     // A loop jumps back by itself, without a seek() that could bring the filters up to date first.
     if ((loopFile || loopSection) && Clock::now() - filtersChanged > kAudioRest) syncFilters();
     keepAwake(!url.empty() && !state.paused && !state.atEnd);
@@ -551,7 +559,9 @@ void Player::Impl::onReply(const mpv_event& event) {
     case Tag::Subtitle:
         addingSubtitle = false;
         if (std::exchange(holding, false)) sendWaiting();
-        if (event.error < 0 && value == (loadSerial << 1 | 1)) say(kSubtitleUnreadable);
+        if (value != (loadSerial << 1 | 1)) break;
+        --chosenDue;
+        if (event.error < 0) say(kSubtitleUnreadable);
         break;
     case Tag::Seek:
         if (value == seekSerial) jump = event.error < 0 ? Jump::Begun : Jump::Accepted;
@@ -762,8 +772,7 @@ void Player::Impl::onTracks(const mpv_node& list) {
         }
         state.tracks.push_back({info.number, info.type, trackLabel(info), selected, flag(node, "external")});
     }
-    if (subtitleAgain && subtitleTracks() >= subtitleAgain->of)
-        setTrack("sid", std::to_string(std::exchange(subtitleAgain, std::nullopt)->id));
+    tracksDue = false;
     chooseLead();
     updatePictureState();
     applyGeometry();
@@ -822,6 +831,8 @@ void Player::Impl::forgetFile() {
     subtitleAgain.reset();
     sound = video = "auto";
     chosenSubtitles.clear();
+    chosenDue = 0;
+    tracksDue = false;
     format.clear();
     setLead(0);
     jump = Jump::Begun;
@@ -965,7 +976,7 @@ void Player::Impl::openAgain() {
     if (!state.seekable) startAt.reset();
     if (heading || seekWhenOpened) leaveEnd();
     if (const auto shownNow = std::ranges::find_if(state.tracks, [](const Track& t) { return t.type == TrackType::Subtitle && t.selected; });
-        state.loaded && !subtitleAgain && shownNow != state.tracks.end())
+        state.loaded && !subtitleAgain && chosenDue == 0 && shownNow != state.tracks.end())
         subtitleAgain = {shownNow->id, subtitleTracks()};
     opened = loadedDue = firstPictureDue = false;
     snapshotsDue = 0;
@@ -980,6 +991,8 @@ void Player::Impl::openAgain() {
     subtitles.reset();
     subtitles.find(fromUtf8(url));
     for (const std::wstring& path : chosenSubtitles) subtitles.choose(path);
+    chosenDue = chosenSubtitles.size();
+    tracksDue = true;
 }
 
 // A jump away from the end. While another engine takes over, its own word about the end is not heard.

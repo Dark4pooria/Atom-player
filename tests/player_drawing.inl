@@ -377,6 +377,22 @@ TEST(a_lost_output_keeps_the_last_wishes) {
         CHECK_EQ(s.count(PlayerEvent::EndReached), 0);
     }
 
+    {                                                       // a film that repeats does so from its start, not from the place of the loss
+        Stage s;
+        REQUIRE(s.open(shortFilm()));
+        s.player().setLoopFile(true);
+        REQUIRE(s.wait([&] { return s.state().position > 1; }, 3000));
+        REQUIRE(lose(s));
+        REQUIRE(s.waitFor(PlayerEvent::PlaybackRestart));
+        const double from = s.state().position;
+        double lowest = from;
+        s.wait([&] { return (lowest = std::min(lowest, s.state().position)) < .5; }, 5000);
+        std::printf("  repeats: went on at %.2f s, then from %.2f s\n", from, lowest);
+        CHECK(from > .9);
+        CHECK(lowest < .5);
+        CHECK(!s.state().atEnd);
+    }
+
     const fs::path in = emptyFolder(L"wishes");
     const std::wstring path = (in / "film.mkv").wstring();
     fs::copy_file(clip(L"two sounds.mkv", L"-i \"" + corners() + L"\" -f lavfi -i sine=440:d=60 -f lavfi -i sine=880:d=60 -map 0:v -map 1:a -map 2:a -c:v copy -c:a aac"), path);
@@ -395,6 +411,38 @@ TEST(a_lost_output_keeps_the_last_wishes) {
         CHECK(s.wait([&] { return externalSubtitles(s.state()).size() == all; }, 3000));
         s.run(300);
         CHECK(externalSubtitles(s.state(), true).empty());
+    }
+    {                                                       // a file that was found anyway, chosen by hand, and then another track
+        Stage s;
+        REQUIRE(s.open(path));
+        REQUIRE(s.wait([&] { return externalSubtitles(s.state()).size() == 2; }, 3000));
+        s.player().addSubtitle(in / "film.b.srt");
+        REQUIRE(s.wait([&] { return externalSubtitles(s.state(), true) == Names{L"film.b.srt"}; }, 3000));
+        s.player().selectTrack(TrackType::Subtitle, 1);
+        REQUIRE(s.wait([&] { return externalSubtitles(s.state(), true) == Names{L"film.a.srt"}; }, 3000));
+        REQUIRE(lose(s));
+        s.onEvent = [](PlayerEvent) { Sleep(40); };         // a busy window gets several answers at once
+        REQUIRE(s.waitFor(PlayerEvent::PlaybackRestart));
+        CHECK(s.wait([&] { return externalSubtitles(s.state(), true) == Names{L"film.a.srt"}; }, 3000));
+        s.run(500);
+        CHECK(externalSubtitles(s.state(), true) == Names{L"film.a.srt"});
+        CHECK_EQ(externalSubtitles(s.state()).size(), size_t{2});
+    }
+    for (const bool before : {false, true}) {               // a file of the user's own, chosen in the last moment
+        Stage s;
+        REQUIRE(s.open(path));
+        REQUIRE(s.wait([&] { return externalSubtitles(s.state()).size() == 2; }, 3000));
+        s.player().selectTrack(TrackType::Subtitle, 1);
+        REQUIRE(s.wait([&] { return externalSubtitles(s.state(), true) == Names{L"film.a.srt"}; }, 3000));
+        const auto mine = [&] { s.player().addSubtitle(in / "mine.srt"); };
+        REQUIRE(lose(s, before ? mine : std::function<void()>()));
+        if (!before) mine();
+        REQUIRE(s.waitFor(PlayerEvent::PlaybackRestart));
+        CHECK(s.wait([&] { return externalSubtitles(s.state(), true) == Names{L"mine.srt"}; }, 3000));
+        s.run(300);
+        CHECK(externalSubtitles(s.state(), true) == Names{L"mine.srt"});
+        CHECK_EQ(externalSubtitles(s.state()).size(), size_t{3});
+        CHECK_EQ(s.count(PlayerEvent::Message), 0);
     }
     {                                                       // other tracks, chosen while there is no engine to tell
         Stage s;
