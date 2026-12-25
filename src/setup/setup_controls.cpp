@@ -19,23 +19,36 @@ std::wstring shortPath(const std::wstring& path, float width) {
     return shorter;
 }
 
-float wrappedHeight(std::wstring_view text, float width) {
-    constexpr float kLine = 16.2f;                         // of TextStyle::Body
-    int lines = 0;
+Size wrappedSize(std::wstring_view text, float width) {
+    constexpr float kLine = 16.2f, kStep = 8;              // TextStyle::Body
+    std::vector<std::vector<float>> paragraphs;            // the widths of the words
     while (!text.empty()) {
         std::wstring_view paragraph = text.substr(0, text.find(L'\n'));
         text.remove_prefix(std::min(paragraph.size() + 1, text.size()));
-        float used = 0;
-        for (++lines; !paragraph.empty();) {
+        for (paragraphs.emplace_back(); !paragraph.empty();) {
             const std::wstring_view word = paragraph.substr(0, paragraph.find(L' '));
             paragraph.remove_prefix(std::min(word.size() + 1, paragraph.size()));
-            const float space = used > 0 ? measureText(L" ", TextStyle::Body) : 0, w = measureText(word, TextStyle::Body);
-            const bool fits = used + space + w <= width;
-            if (!fits && used > 0) ++lines;
-            for (used = fits ? used + space + w : w; used > width; used -= width) ++lines;             // a name without spaces
+            paragraphs.back().push_back(measureText(word, TextStyle::Body));
         }
     }
-    return std::ceil(lines * kLine);
+    const float space = measureText(L" ", TextStyle::Body);
+    const auto linesAt = [&](float room) {
+        int lines = 0;
+        for (const auto& words : paragraphs) {
+            float used = 0;
+            ++lines;
+            for (const float word : words) {
+                const bool fits = used == 0 || used + space + word <= room;
+                if (!fits) ++lines;
+                for (used = fits && used > 0 ? used + space + word : word; used > room; used -= room) ++lines;       // a name without spaces
+            }
+        }
+        return lines;
+    };
+    const int lines = linesAt(width);
+    float narrow = width;
+    while (lines > 1 && narrow > 2 * kStep && linesAt(narrow - 2 * kStep) == lines) narrow -= kStep;       // one step to spare
+    return {narrow, std::ceil(lines * kLine)};
 }
 
 float checkboxWidth(const Checkbox& box) { return std::ceil(measureText(box.text, TextStyle::Body)) + 24; }

@@ -4,8 +4,8 @@
 function Get-TestPlan([bool]$python, [bool]$ffmpeg, [bool]$clips) {
     $tests = [ordered]@{}
     $leftOut = @()
-    foreach ($name in 'core_tests', 'setup_tests', 'app_tests') { $tests[$name] = @() }
-    foreach ($name in 'setup_preview', 'ui_gallery', 'window_preview', 'app_preview') { $tests[$name] = @('--test') }
+    foreach ($name in 'core_tests', 'setup_tests', 'app_tests', 'glass_tests') { $tests[$name] = @() }
+    foreach ($name in 'setup_preview', 'ui_gallery', 'window_preview', 'app_preview', 'bars_preview') { $tests[$name] = @('--test') }
     if ($python) { $tests.updater_tests = @() } else { $leftOut += 'updater_tests (finding and checking updates): Python is missing' }
     if ($ffmpeg) { $tests.player_tests = @() } else { $leftOut += 'player_tests (playing, skipping): FFmpeg is missing in tools\ffmpeg' }
     if (-not $clips) { $leftOut += 'most of app_tests (the whole player, arrow keys): no clips. Set ATOM_MEDIA, or add FFmpeg and Python to make them' }

@@ -84,10 +84,10 @@ Check 'no release if GitHub does not show the commit' (ErrorOf { Publish-Source 
 $all = Get-TestPlan $true $true $true
 Check 'with everything there, nothing is left out' $all.LeftOut.Count 0
 Check 'every test program runs' (($all.Tests.Keys | Sort-Object) -join ' ') `
-    'app_preview app_tests core_tests player_tests setup_preview setup_tests ui_gallery updater_tests window_preview'
+    'app_preview app_tests bars_preview core_tests glass_tests player_tests setup_preview setup_tests ui_gallery updater_tests window_preview'
 $bare = Get-TestPlan $false $false $false
 Check 'without Python, FFmpeg and clips three are named' (($bare.LeftOut | ForEach-Object { $_ -replace '^(most of )?(\w+).*$', '$2' }) -join ' ') 'updater_tests player_tests app_tests'
-Check 'and the rest still runs' (($bare.Tests.Keys | Sort-Object) -join ' ') 'app_preview app_tests core_tests setup_preview setup_tests ui_gallery window_preview'
+Check 'and the rest still runs' (($bare.Tests.Keys | Sort-Object) -join ' ') 'app_preview app_tests bars_preview core_tests glass_tests setup_preview setup_tests ui_gallery window_preview'
 
 # publish.ps1 is only read here: it would ask for the key. What it calls, in its order:
 $calls = [Management.Automation.Language.Parser]::ParseFile("$scripts\publish.ps1", [ref]$null, [ref]$null).FindAll({ $args[0] -is [Management.Automation.Language.CommandAst] }, $true) |

@@ -17,7 +17,7 @@ constexpr float kStrip = theme::glassTitle, kMargin = 20, kPadding = 20;      //
 constexpr float kButtonHeight = 28, kButtonGap = 8, kAboveButtons = 14;
 constexpr float kIcon = 72, kBelowIcon = 6, kHeadline = 30, kBelowHeadline = 2, kLeast = 8;
 constexpr float kAboveProgress = 14, kProgress = 6, kAboveStatus = 8, kStatus = 18;
-constexpr float kTile = 26, kBesideTile = 9;
+constexpr float kTile = 26, kBesideTile = 8;
 
 COLORREF over(Color ground, Color c) {
     const auto mix = [&](float below, float above) { return static_cast<int>(std::lround(255 * (below + (above - below) * c.a))); };
@@ -135,8 +135,8 @@ void SetupWindow::onLayout(Size size) {
         room -= optionsHeight() + kPadding;
         placeOptions({inside.x, card_.y + room, inside.w, optionsHeight()});
     }
-    const float message = wrappedHeight(message_->text, inside.w);
-    const float texts = kHeadline + (message ? kBelowHeadline + message : 0) +
+    const Size message = wrappedSize(message_->text, inside.w);
+    const float texts = kHeadline + (message.h > 0 ? kBelowHeadline + message.h : 0) +
                         (page_ == Page::Progress ? kAboveProgress + kProgress + kAboveStatus + kStatus : 0);
     const bool withIcon = kIcon + kBelowIcon + texts + 2 * kLeast <= room;                 // a very long reason gets its place
     float y = card_.y + std::round(std::max(0.0f, room - texts - (withIcon ? kIcon + kBelowIcon : 0)) / 2);
@@ -147,7 +147,7 @@ void SetupWindow::onLayout(Size size) {
     }
     headline_->setBounds({inside.x, y, inside.w, kHeadline});
     y += kHeadline;
-    message_->setBounds({inside.x, y + kBelowHeadline, inside.w, message});
+    message_->setBounds({(size.w - message.w) / 2, y + kBelowHeadline, message.w, message.h});
     progress_->setBounds({inside.x + 60, y + kAboveProgress, inside.w - 120, kProgress});
     status_->setBounds({inside.x, progress_->bounds().bottom() + kAboveStatus, inside.w, kStatus});
 
@@ -167,7 +167,7 @@ void SetupWindow::onPaint(Painter& p, Size size) {
     const Rect tile{kMargin, (kStrip - kTile) / 2, kTile, kTile};
     drawAppTile(p, tile);
     const float left = tile.right() + kBesideTile;
-    p.text(title_, {left, 0, size.w - left, kStrip}, TextStyle::Title, active_ ? theme::sidebarText : theme::textQuiet);
+    p.text(title_, {left, 0, size.w - left, kStrip}, TextStyle::Name, active_ ? theme::sidebarText : theme::textQuiet);
     p.gradient(card_, theme::sheetRadius, theme::sidebarTop, theme::sidebarBottom);
     p.strokeRounded(card_, theme::sheetRadius, theme::sidebarEdge);
 }

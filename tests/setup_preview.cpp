@@ -255,13 +255,15 @@ TEST(the_card_holds_every_text) {
             window.onSucceeded({});
             checkTexts(v);
         }
-        AnyRemoval window(box.app().wstring());
-        const Visitor v(window);
-        checkTexts(v);
-        window.onFailed(longestReason());
-        checkTexts(v);
-        window.onSucceeded(longestReason());
-        checkTexts(v);
+        for (const std::wstring& folder : {box.app().wstring(), kLongFolder}) {
+            AnyRemoval window(folder);
+            const Visitor v(window);
+            checkTexts(v);
+            window.onFailed(longestReason());              // the first time with the whole path in it
+            checkTexts(v);
+            window.onSucceeded({});
+            checkTexts(v);
+        }
     }
     installFirst();
     box.pretendVersion(L"999.888.777");
@@ -658,6 +660,8 @@ void takePictures(const Album& album) {
         v.key(VK_TAB);
         v.key(VK_TAB);
         album.add(v, L"start-keyboard");
+        v.key(VK_TAB);
+        album.add(v, L"start-choice");
         v.point("close");
         album.addAtOnce(v, L"start-pointer");
         SendMessageW(window.hwnd(), WM_NCACTIVATE, FALSE, 0);
@@ -734,11 +738,15 @@ void takePictures(const Album& album) {
         InstallWindow window({}, payload);
         album.add(Visitor(window), L"newer");
     }
-    AnyRemoval window(box.app().wstring());
+    {
+        AnyRemoval window(kLongFolder);
+        const Visitor v(window);
+        window.onFailed(longestReason());
+        album.add(v, L"remove-failed");
+    }
+    RemoveWindow window(box.app().wstring());
     const Visitor v(window);
     album.add(v, L"remove");
-    window.onFailed(longestReason());
-    album.add(v, L"remove-failed");
     v.key(VK_RETURN);
     if (v.reaches(L"Atom Player was removed.")) album.add(v, L"removed");
 }
