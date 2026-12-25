@@ -1,6 +1,7 @@
 #include "setup/setup_window.h"
 #include <commctrl.h>
 #include <dwmapi.h>
+#include <algorithm>
 #include <cmath>
 #include "setup/files.h"
 #include "setup/resource.h"
@@ -12,10 +13,16 @@ using namespace ui;
 namespace {
 
 constexpr UINT kWorkerMessage = WM_APP + 1;
-constexpr float kMargin = 40, kFooter = 44, kButtonHeight = 24, kButtonGap = 10, kButtonMargin = 14;
-constexpr float kIcon = 112, kHeadline = 30, kMessage = 58, kProgress = 8, kRingGap = 4;
+constexpr float kStrip = theme::glassTitle, kMargin = 20, kPadding = 20;      // the card: from the window, and inside
+constexpr float kButtonHeight = 28, kButtonGap = 8, kAboveButtons = 14;
+constexpr float kIcon = 72, kBelowIcon = 6, kHeadline = 30, kBelowHeadline = 2, kLeast = 8;
+constexpr float kAboveProgress = 14, kProgress = 6, kAboveStatus = 8, kStatus = 18;
+constexpr float kTile = 26, kBesideTile = 8;
 
-constexpr Color kBodyTop = rgb(0x2E2E2E), kBodyBottom = rgb(0x1C1C1C);
+COLORREF over(Color ground, Color c) {
+    const auto mix = [&](float below, float above) { return static_cast<int>(std::lround(255 * (below + (above - below) * c.a))); };
+    return RGB(mix(ground.r, c.r), mix(ground.g, c.g), mix(ground.b, c.b));
+}
 
 HICON programIcon(int pixels) {
     HICON icon = nullptr;
@@ -60,7 +67,7 @@ void SetupWindow::run() {
 void SetupWindow::dressFrame() {
     const BOOL dark = TRUE;
     const DWM_WINDOW_CORNER_PREFERENCE corners = DWMWCP_ROUND;      // Windows 10 knows neither this nor the colour and keeps square corners
-    const COLORREF edge = RGB(0x4A, 0x4A, 0x4A);
+    const COLORREF edge = over(theme::window, theme::sidebarEdge);
     DwmSetWindowAttribute(hwnd(), DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof dark);
     DwmSetWindowAttribute(hwnd(), DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof corners);
     DwmSetWindowAttribute(hwnd(), DWMWA_BORDER_COLOR, &edge, sizeof edge);
@@ -70,11 +77,13 @@ void SetupWindow::dressFrame() {
 }
 
 void SetupWindow::build() {
-    titleButtons_ = root().emplace<TitleButtons>();
-    titleButtons_->onClose = [this] { close(); };
-    titleButtons_->onMinimize = [this] { ShowWindow(hwnd(), SW_MINIMIZE); };
+    captions_ = root().emplace<CaptionButtons>(false);     // this window has one size
+    captions_->onButton = [this](CaptionButtons::Button button) {
+        if (button == CaptionButtons::Button::Close) close();
+        else ShowWindow(hwnd(), SW_MINIMIZE);
+    };
     icon_ = root().emplace<AppIcon>();
-    headline_ = root().emplace<Label>(L"", TextStyle::Display, theme::glyphOn, Align::Center);
+    headline_ = root().emplace<Label>(L"", TextStyle::Display, theme::text, Align::Center);
     message_ = root().emplace<Label>(L"", TextStyle::Body, theme::textSecondary, Align::Center);
     message_->wrap = true;
     progress_ = root().emplace<SmoothProgress>();
@@ -115,39 +124,75 @@ void SetupWindow::enablePrimary(bool enabled) { primary_->setEnabled(enabled); }
 
 void SetupWindow::onLayout(Size size) {
     if (!ring_) return;
-    const float width = size.w - 2 * kMargin, footer = size.h - kFooter;
-    titleButtons_->setBounds({0, 0, TitleButtons::kWidth, theme::titleBarHeight});
+    const float captions = captions_->preferredWidth(), buttons = size.h - kMargin - kButtonHeight;
+    captions_->setBounds({size.w - theme::margin - captions, 0, captions + theme::margin, theme::margin + CaptionButtons::kHeight});
+    card_ = {kMargin, kStrip, size.w - 2 * kMargin, buttons - kAboveButtons - kStrip};
 
-    // Without options there is room to spare: the rest moves to the middle.
-    const float used = kIcon + kHeadline + kMessage + (page_ == Page::Progress ? 26.0f : 0.0f);
-    const float top = page_ == Page::Options ? theme::titleBarHeight + 10 : theme::titleBarHeight + (footer - theme::titleBarHeight - used) / 2;
-    icon_->setBounds(Rect{(size.w - kIcon) / 2, top, kIcon, kIcon}.inset(-AppIcon::kShadow, -AppIcon::kShadow));
-    headline_->setBounds({kMargin, top + kIcon + 4, width, kHeadline});
-    message_->setBounds({kMargin, headline_->bounds().bottom() + 2, width, kMessage});
-    const float below = message_->bounds().bottom();
-    progress_->setBounds({kMargin + 60, below - 14, width - 120, kProgress});
-    status_->setBounds({kMargin, below + 2, width, 18});
-    placeOptions({kMargin, below, width, footer - below});
+    // The options stand at the lower end of the card, the rest in the middle of what is left.
+    const Rect inside = card_.inset(kPadding, 0);
+    float room = card_.h;
+    if (page_ == Page::Options) {
+        room -= optionsHeight() + kPadding;
+        placeOptions({inside.x, card_.y + room, inside.w, optionsHeight()});
+    }
+    const Size message = wrappedSize(message_->text, inside.w);
+    const float texts = kHeadline + (message.h > 0 ? kBelowHeadline + message.h : 0) +
+                        (page_ == Page::Progress ? kAboveProgress + kProgress + kAboveStatus + kStatus : 0);
+    const bool withIcon = kIcon + kBelowIcon + texts + 2 * kLeast <= room;                 // a very long reason gets its place
+    float y = card_.y + std::round(std::max(0.0f, room - texts - (withIcon ? kIcon + kBelowIcon : 0)) / 2);
+    icon_->setVisible(withIcon);
+    if (withIcon) {
+        icon_->setBounds(Rect{(size.w - kIcon) / 2, y, kIcon, kIcon}.inset(-AppIcon::kShadow, -AppIcon::kShadow));
+        y += kIcon + kBelowIcon;
+    }
+    headline_->setBounds({inside.x, y, inside.w, kHeadline});
+    y += kHeadline;
+    message_->setBounds({(size.w - message.w) / 2, y + kBelowHeadline, message.w, message.h});
+    progress_->setBounds({inside.x + 60, y + kAboveProgress, inside.w - 120, kProgress});
+    status_->setBounds({inside.x, progress_->bounds().bottom() + kAboveStatus, inside.w, kStatus});
 
-    float right = size.w - kButtonMargin;
+    float right = size.w - kMargin;
     for (PushButton* button : {primary_, secondary_}) {
         if (!button->visible()) continue;
         const float w = button->preferredWidth();
-        button->setBounds({right - w, footer + (kFooter - kButtonHeight) / 2, w, kButtonHeight});
+        button->setBounds({right - w, buttons, w, kButtonHeight});
         right -= w + kButtonGap;
     }
-    if (focused_) ring_->setBounds(focused_->bounds().inset(-kRingGap, -kRingGap));
+    if (focused_) ring_->setBounds(focused_->bounds().inset(-FocusRing::kReach, -FocusRing::kReach));
 }
 
 void SetupWindow::onPaint(Painter& p, Size size) {
-    const float footer = size.h - kFooter, hairline = 1 / p.scale();
-    p.gradient({0, theme::titleBarHeight, size.w, footer - theme::titleBarHeight}, 0, kBodyTop, kBodyBottom);
-    p.gradient({0, 0, size.w, theme::titleBarHeight}, 0, theme::titleTop, theme::titleBottom);
-    p.line({0, hairline / 2}, {size.w, hairline / 2}, theme::titleHighlight);
-    p.text(title_, {0, 0, size.w, theme::titleBarHeight}, TextStyle::Title, active_ ? theme::text : theme::textSecondary, Align::Center);
-    p.gradient({0, footer, size.w, kFooter}, 0, theme::barTop, theme::barBottom);
-    p.line({0, footer - hairline / 2}, {size.w, footer - hairline / 2}, theme::divider);
-    p.line({0, footer + hairline / 2}, {size.w, footer + hairline / 2}, theme::barHighlight);
+    p.fill({0, 0, size.w, size.h}, theme::window);
+    drawGlows(p, size);
+    const Rect tile{kMargin, (kStrip - kTile) / 2, kTile, kTile};
+    drawAppTile(p, tile);
+    const float left = tile.right() + kBesideTile;
+    p.text(title_, {left, 0, size.w - left, kStrip}, TextStyle::Name, active_ ? theme::sidebarText : theme::textQuiet);
+    p.gradient(card_, theme::sheetRadius, theme::sidebarTop, theme::sidebarBottom);
+    p.strokeRounded(card_, theme::sheetRadius, theme::sidebarEdge);
+}
+
+void SetupWindow::places(const PlaceSink& tell) const {
+    using Caption = CaptionButtons::Button;
+    tell("minimize", captions_->buttonBounds(Caption::Minimize));
+    tell("close", captions_->buttonBounds(Caption::Close));
+    tell("card", card_);
+    const std::pair<std::string_view, const Widget*> all[] = {{"icon", icon_}, {"headline", headline_}, {"message", message_}, {"progress", progress_},
+                                                              {"status", status_}, {"primary", primary_}, {"secondary", secondary_}};
+    for (const auto& [name, widget] : all) {
+        if (!widget->visible()) continue;
+        const float shadow = widget == icon_ ? AppIcon::kShadow : 0;
+        tell(name, widget->bounds().inset(shadow, shadow));
+    }
+}
+
+std::vector<Words> SetupWindow::texts() const {
+    std::vector<Words> all;
+    for (const Label* label : {headline_, message_, status_})
+        if (label->visible()) all.push_back({label->text, label->style, label->bounds(), label->wrap});
+    for (const PushButton* button : {primary_, secondary_})
+        if (button->visible()) all.push_back(buttonWords(*button));
+    return all;
 }
 
 // ---- working ---------------------------------------------------------------------------------------------------
@@ -203,7 +248,7 @@ void SetupWindow::addStop(Widget* widget, std::function<void()> press) { stops_.
 
 void SetupWindow::focus(Widget* widget, bool ring) {
     focused_ = widget;
-    ring_->setBounds(widget->bounds().inset(-kRingGap, -kRingGap));
+    ring_->setBounds(widget->bounds().inset(-FocusRing::kReach, -FocusRing::kReach));
     ring_->setVisible(ring);
 }
 
@@ -258,11 +303,12 @@ std::optional<LRESULT> SetupWindow::onMessage(UINT message, WPARAM w, LPARAM l) 
     case WM_NCHITTEST: {
         POINT at{static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l))};
         ScreenToClient(hwnd(), &at);
-        return at.y < theme::titleBarHeight * scale() && at.x >= TitleButtons::kWidth * scale() ? HTCAPTION : HTCLIENT;
+        const Point p{at.x / scale(), at.y / scale()};
+        return p.y < kStrip && captions_ && !captions_->bounds().contains(p) ? HTCAPTION : HTCLIENT;
     }
     case WM_NCACTIVATE:
         active_ = w != FALSE;
-        if (titleButtons_) titleButtons_->setActive(active_);
+        if (captions_) captions_->setActive(active_);
         invalidate();
         return DefWindowProcW(hwnd(), message, w, -1);     // -1: Windows must not draw a title bar of its own
     case WM_LBUTTONDOWN:

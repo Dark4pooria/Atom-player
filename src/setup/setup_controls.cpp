@@ -1,79 +1,50 @@
 #include "setup/setup_controls.h"
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include "setup/resource.h"
+#include "ui/internal.h"                                   // textLayout: the public measureText knows no lines
 
 namespace atom::setup {
 
 using namespace ui;
 
 std::wstring shortPath(const std::wstring& path, float width) {
-    constexpr size_t kDrive = 3;                           // "C:\\"
+    constexpr size_t kDrive = 3, kLeastName = 20;          // "C:\\"
+    const auto tooLong = [&](const std::wstring& text) { return measureText(text, TextStyle::Body) > width; };
     std::wstring shorter = path;
-    for (size_t at = kDrive; measureText(shorter, TextStyle::Body) > width && (at = path.find(L'\\', at)) != path.npos; ++at)
+    for (size_t at = kDrive; tooLong(shorter) && (at = path.find(L'\\', at)) != path.npos; ++at)
         shorter = path.substr(0, kDrive) + L"\u2026" + path.substr(at);
+    const size_t name = shorter.rfind(L'\\') + 1;
+    for (size_t length = shorter.size() - name; length > kLeastName && tooLong(shorter); --length)
+        if (const size_t kept = name + length - 1; !IS_HIGH_SURROGATE(shorter[kept - 1])) shorter = shorter.substr(0, kept) + L"\u2026";
     return shorter;
 }
 
-// ---- TitleButtons ----------------------------------------------------------------------------------------------
-
-namespace {
-
-constexpr float kFirstLight = 16, kLightStep = 20, kLightRadius = 6;
-
-Color darker(Color c) { return {c.r * 0.72f, c.g * 0.72f, c.b * 0.72f, c.a}; }
-
-}  // namespace
-
-void TitleButtons::setActive(bool active) {
-    if (active == active_) return;
-    active_ = active;
-    invalidate();
-}
-
-int TitleButtons::buttonAt(Point p) const {
-    const int i = static_cast<int>(std::floor((p.x - kFirstLight + kLightStep / 2) / kLightStep));
-    return bounds_.contains(p) && (i == 0 || i == 1) ? i : -1;
-}
-
-void TitleButtons::paint(Painter& p) {
-    constexpr std::array lights{theme::close, theme::minimize, theme::lightInactive};
-    constexpr std::array glyphs{Icon::Close, Icon::Minus};
-    const bool lit = active_ || hovered();
-    for (int i = 0; i < static_cast<int>(lights.size()); ++i) {
-        const Point c{bounds_.x + kFirstLight + kLightStep * i, bounds_.y + bounds_.h / 2};
-        const Color light = lit ? lights[i] : theme::lightInactive;
-        p.circle(c, kLightRadius, down_ == i && hot_ == i ? darker(light) : light);
-        if (hovered() && i < static_cast<int>(glyphs.size())) p.icon(glyphs[i], {c.x - 4, c.y - 4, 8, 8}, {0, 0, 0, 0.6f});
+Size wrappedSize(std::wstring_view text, float width) {
+    constexpr float kStep = 8;
+    // Measured as it is painted: Windows' own messages come in the user's language, and lines of other scripts are higher than those of Inter.
+    const auto layout = textLayout(text, TextStyle::Body, true, {width, 0}, Align::Center);
+    DWRITE_TEXT_METRICS best{};
+    if (text.empty() || !layout || FAILED(layout->GetMetrics(&best))) return {width, 0};
+    for (float narrower = width - kStep; best.lineCount > 1 && narrower > 0; narrower -= kStep) {
+        DWRITE_TEXT_METRICS m{};
+        if (FAILED(layout->SetMaxWidth(narrower)) || FAILED(layout->GetMetrics(&m)) || m.lineCount > best.lineCount || m.width > narrower) break;
+        best = m;
+        width = narrower;
     }
+    return {width, std::ceil(best.height)};
 }
 
-bool TitleButtons::onMouseDown(const MouseEvent& e) {
-    if (!e.left) return false;
-    down_ = hot_ = buttonAt(e.pos);
-    invalidate();
-    return true;
+Words buttonWords(const PushButton& button) {
+    return {button.text, button.isDefault ? TextStyle::BodyStrong : TextStyle::Medium, button.bounds().inset(6, 0)};
 }
 
-void TitleButtons::onMouseMove(const MouseEvent& e) {
-    const int over = buttonAt(e.pos);
-    if (over == hot_) return;
-    hot_ = over;
-    if (down_ >= 0) invalidate();
-}
+float checkboxWidth(const Checkbox& box) { return std::ceil(measureText(box.text, TextStyle::Body)) + 24; }
 
-void TitleButtons::onMouseUp(const MouseEvent& e) {
-    if (!e.left) return;
-    const int pressed = std::exchange(down_, -1);
-    invalidate();
-    if (pressed < 0 || pressed != buttonAt(e.pos)) return;
-    const auto& action = pressed == 0 ? onClose : onMinimize;
-    if (action) action();
+Words checkboxWords(const Checkbox& box) {
+    const Rect all = box.bounds();
+    return {box.text, TextStyle::Body, {all.x + 22, all.y, all.w - 22, all.h}};
 }
-
-void TitleButtons::onMouseLeave() { hot_ = -1; invalidate(); }
-void TitleButtons::onCaptureLost() { down_ = -1; invalidate(); }
 
 // ---- AppIcon ---------------------------------------------------------------------------------------------------
 
@@ -148,15 +119,20 @@ void FolderField::setPath(std::wstring path) {
     invalidate();
 }
 
-std::wstring FolderField::shown() const { return shortPath(path_, bounds_.w - 36); }
+Words FolderField::words() const {
+    constexpr float kText = 30, kRight = 10;               // as in the search field: icon of 14, 9 from the left
+    const Rect box{bounds_.x + kText, bounds_.y, bounds_.w - kText - kRight, bounds_.h};
+    return {shortPath(path_, box.w), TextStyle::Body, box};
+}
 
-std::wstring FolderField::tooltipAt(Point) const { return shown() == path_ ? std::wstring() : path_; }
+std::wstring FolderField::tooltipAt(Point) const { return words().text == path_ ? std::wstring() : path_; }
 
 void FolderField::paint(Painter& p) {
-    p.fillRounded(bounds_, theme::radius, theme::field);
-    p.strokeRounded(bounds_, theme::radius, theme::fieldEdge);
-    p.icon(Icon::Folder, {bounds_.x + 8, bounds_.y + (bounds_.h - 14) / 2, 14, 14}, theme::glyph);
-    p.text(shown(), {bounds_.x + 28, bounds_.y, bounds_.w - 36, bounds_.h}, TextStyle::Body, theme::text);
+    const Words folder = words();
+    p.fillRounded(bounds_, theme::rowRadius, theme::field);
+    p.strokeRounded(bounds_, theme::rowRadius, theme::fieldEdge);
+    p.icon(Icon::Folder, {bounds_.x + 9, bounds_.y + (bounds_.h - 14) / 2, 14, 14}, theme::fieldHint);
+    p.text(folder.text, folder.box, folder.style, theme::text);
 }
 
 // ---- Note, FocusRing -------------------------------------------------------------------------------------------
@@ -167,12 +143,17 @@ void Note::set(std::wstring text, bool problem) {
     invalidate();
 }
 
-void Note::paint(Painter& p) {
-    if (problem_) p.icon(Icon::Warning, {bounds_.x, bounds_.y + (bounds_.h - 12) / 2, 12, 12}, theme::minimize);
+Words Note::words() const {
     const float indent = problem_ ? 17.0f : 0.0f;
-    p.text(text_, {bounds_.x + indent, bounds_.y, bounds_.w - indent, bounds_.h}, TextStyle::Small, problem_ ? theme::text : theme::textSecondary);
+    return {text_, TextStyle::Small, {bounds_.x + indent, bounds_.y, bounds_.w - indent, bounds_.h}};
 }
 
-void FocusRing::paint(Painter& p) { p.strokeRounded(bounds_, theme::radius + 4, theme::focusRing); }
+void Note::paint(Painter& p) {
+    const Words note = words();
+    if (problem_) p.icon(Icon::Warning, {bounds_.x, bounds_.y + (bounds_.h - 12) / 2, 12, 12}, theme::danger);
+    p.text(note.text, note.box, note.style, problem_ ? theme::text : theme::textSecondary);
+}
+
+void FocusRing::paint(Painter& p) { p.strokeRounded(bounds_, theme::controlRadius + kReach, theme::focusRing, 2); }
 
 }  // namespace atom::setup

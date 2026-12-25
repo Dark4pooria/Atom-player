@@ -29,7 +29,8 @@ std::optional<std::wstring> pickFolder(HWND owner, std::wstring start) {
     return chosen;
 }
 
-float checkboxWidth(const Checkbox& box) { return std::ceil(measureText(box.text, TextStyle::Body)) + 24; }
+constexpr float kField = 28, kFieldGap = 8, kNoteGap = 6, kNote = 16, kChoicesGap = 10, kChoice = 22;
+constexpr float kIndent = 9;                               // the icon in the field; what stands below it begins there too
 
 }  // namespace
 
@@ -58,18 +59,35 @@ void InstallWindow::addOptions() {
     openWith_ = addChoice(L"Show in Open with", options_.openWith);
 }
 
+float InstallWindow::optionsHeight() const { return kField + kNoteGap + kNote + kChoicesGap + kChoice; }
+
 void InstallWindow::placeOptions(Rect area) {
-    constexpr float kGap = 10, kChoiceGap = 28;
     const float button = change_->preferredWidth();
-    folder_->setBounds({area.x, area.y, area.w - button - kGap, 24});
-    change_->setBounds({area.right() - button, area.y, button, 24});
-    note_->setBounds({area.x + 1, area.y + 28, area.w, 18});
-    float x = area.x + (area.w - checkboxWidth(*desktop_) - checkboxWidth(*startMenu_) - checkboxWidth(*openWith_) - 2 * kChoiceGap) / 2;
+    folder_->setBounds({area.x, area.y, area.w - button - kFieldGap, kField});
+    change_->setBounds({area.right() - button, area.y, button, kField});
+    note_->setBounds({area.x + kIndent, area.y + kField + kNoteGap, area.w - kIndent, kNote});
+    float x = area.x + kIndent - 1, spare = area.w - 2 * (kIndent - 1);        // a checkbox paints its square 1 from the left
+    for (const Checkbox* box : {desktop_, startMenu_, openWith_}) spare -= checkboxWidth(*box);
     for (Checkbox* box : {desktop_, startMenu_, openWith_}) {
         const float w = checkboxWidth(*box);
-        box->setBounds({std::round(x), area.y + 58, w, 22});
-        x += w + kChoiceGap;
+        box->setBounds({std::round(x), area.bottom() - kChoice, w, kChoice});
+        x += w + spare / 2;
     }
+}
+
+void InstallWindow::places(const PlaceSink& tell) const {
+    SetupWindow::places(tell);
+    const std::pair<std::string_view, const Widget*> all[] = {{"folder", folder_}, {"change", change_}, {"note", note_}, {"desktop", desktop_},
+                                                              {"startmenu", startMenu_}, {"openwith", openWith_}};
+    for (const auto& [name, widget] : all)
+        if (widget->visible()) tell(name, widget->bounds());
+}
+
+std::vector<Words> InstallWindow::texts() const {
+    std::vector<Words> all = SetupWindow::texts();
+    if (!folder_->visible()) return all;
+    all.insert(all.end(), {folder_->words(), buttonWords(*change_), note_->words(), checkboxWords(*desktop_), checkboxWords(*startMenu_), checkboxWords(*openWith_)});
+    return all;
 }
 
 void InstallWindow::showOptions(bool visible) {
