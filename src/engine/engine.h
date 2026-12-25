@@ -58,6 +58,7 @@ private:
 };
 
 std::wstring engineCacheFolder();
-std::string forcedSoundOutput();                // tests run with ATOM_AO=null
+// For tests, a closed list: ATOM_AO=null is silent, ATOM_AO=pcm writes audiodump.wav into the current folder. Empty: the sound card.
+std::string forcedSoundOutput();
 
 }  // namespace atom

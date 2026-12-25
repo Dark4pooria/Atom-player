@@ -2,6 +2,7 @@
 
 #include <charconv>
 #include <cstdint>
+#include <string_view>
 #include <utility>
 
 #include "core/format.h"
@@ -29,10 +30,13 @@ std::string reasonForWindow(HWND host) {
 
 std::wstring engineCacheFolder() { return localDataFolder() + L"\\cache"; }
 
+// A variable can stand in the environment of the whole account. "pcm" writes to disk what an opened file sounds like, so it also takes
+// a start with --log, as every other trace of opened files does.
 std::string forcedSoundOutput() {
-    char value[16];
+    char value[8];
     const DWORD length = GetEnvironmentVariableA("ATOM_AO", value, sizeof value);
-    return length < sizeof value ? std::string(value, length) : std::string();
+    const std::string_view word(value, length < sizeof value ? length : 0);
+    return word == "null" || (word == "pcm" && log::enabled()) ? std::string(word) : std::string();
 }
 
 void Bell::ring() {

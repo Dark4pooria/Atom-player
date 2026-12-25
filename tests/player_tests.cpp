@@ -11,8 +11,10 @@
 #include <set>
 
 #include "check.h"
+#include "core/log.h"
 #include "core/media_types.h"
 #include "core/settings.h"
+#include "engine/engine.h"
 #include "engine/engine_file.h"
 #include "engine/engine_options.h"
 #include "engine/media_path.h"
@@ -109,6 +111,27 @@ TEST(track_labels) {
     CHECK_EQ(displayText("a\r\nb\tc"), L"a b c");
     CHECK_EQ(displayText("gpj.\xE2\x80\xAE" "exe"), L"gpj.exe");        // "right-to-left override"
     CHECK(displayText(std::string(5000, 'x')).size() <= 201);
+}
+
+// The variable may stand in the environment of the whole account. A player that was simply started then keeps its sound and writes no file.
+TEST(the_sound_cannot_be_sent_elsewhere_from_outside) {
+    const auto forced = [](const char* value) {
+        SetEnvironmentVariableA("ATOM_AO", value);
+        return forcedSoundOutput();
+    };
+    const auto others = [&] {
+        for (const char* value : {"wasapi", "null,pcm", "pcm,null", "Null", " null", "nul", ""}) CHECK_EQ(forced(value), "");
+        CHECK_EQ(forced(std::string(5000, 'x').c_str()), "");
+        CHECK_EQ(forced(nullptr), "");
+        CHECK_EQ(forced("null"), "null");
+    };
+    CHECK(!log::enabled());
+    CHECK_EQ(forced("pcm"), "");
+    others();
+    log::open((folder() / "log.txt").wstring());    // --log: whoever starts it like this wants to know what it does
+    CHECK_EQ(forced("pcm"), "pcm");
+    others();
+    log::open(L"");
 }
 
 // ----------------------------------------------------------------------------------------------------- playback
@@ -727,10 +750,12 @@ Recording record(const std::wstring& path, const std::function<void(Stage&)>& us
     fs::create_directories(work);
     SetCurrentDirectoryW(work.c_str());
     SetEnvironmentVariableA("ATOM_AO", "pcm");
+    log::open((work / "log.txt").wstring());        // without it the player would refuse
     {
         Stage s;
         if (s.open(path)) use(s);
     }
+    log::open(L"");
     SetEnvironmentVariableA("ATOM_AO", "null");
     SetCurrentDirectoryW(folder().c_str());
     std::ifstream file(work / "audiodump.wav", std::ios::binary);
