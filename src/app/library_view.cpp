@@ -1,12 +1,13 @@
 #include "app/library_view.h"
 
 #include <algorithm>
-#include <cmath>
 
+#include "app/library_layout.h"
 #include "app/library_notices.h"
 #include "app/library_rows.h"
 #include "app/library_sidebar.h"
 #include "app/path_bar.h"
+#include "app/toolbar.h"
 #include "app/user_folders.h"
 #include "core/format.h"
 #include "core/media_types.h"
@@ -16,32 +17,10 @@ namespace {
 
 using namespace ui;
 
-constexpr float kColumnsHeight = 20, kSearchHeight = 19, kSearchWidth = 160, kScrollEdge = 26;
+constexpr float kEdge = 1, kScrollEdge = 26, kRepeatTop = 15, kRepeatRight = 15, kRepeatWord = 52, kRepeatGap = 8;
 constexpr int kSlowReadMs = 300;
 
 std::wstring join(const std::wstring& folder, const std::wstring& name) { return folder.ends_with(L'\\') ? folder + name : folder + L'\\' + name; }
-
-class List : public ListView {
-public:
-    std::function<void()> onPress;
-    std::function<std::wstring(size_t row)> describe;                 // tooltip
-    bool onMouseDown(const MouseEvent& e) override {
-        onPress();
-        return ListView::onMouseDown(e);
-    }
-    std::wstring tooltipAt(Point p) const override {
-        const std::optional<size_t> row = rowAt(p);
-        return row ? describe(*row) : L"";
-    }
-private:
-    std::optional<size_t> rowAt(Point p) const {                      // the boundary half a row further up or down is the row's own
-        constexpr float half = theme::rowHeight / 2;
-        std::optional<size_t> row = dropIndexAt({p.x, p.y - half});
-        if (!row)
-            if (const auto next = dropIndexAt({p.x, p.y + half}); next && *next) row = *next - 1;
-        return row && *row < model->count() ? row : std::nullopt;
-    }
-};
 
 }  // namespace
 
@@ -49,28 +28,40 @@ struct LibraryView::Impl {
     Impl(LibraryView& v, App& a, CommandHost& h) : view(v), app(a), host(h), playlist(a.playlist()), reader([this](FolderListing l) { show(std::move(l)); }) {
         sidebar = view.emplace<LibrarySidebar>();
         sidebar->onSelect = [this](Section s) { open(s); };
-        sidebar->onPreviewClick = [this] { if (view.onPreviewClick) view.onPreviewClick(); };
+        sidebar->onCardClick = [this] { if (view.onPreviewClick) view.onPreviewClick(); };
+        sidebar->onCardMenu = [this](Point p) { if (view.onMenu) view.onMenu(view.window()->toScreen({p.x, p.y, 0, 0})); };
+        sidebar->onCardWheel = [this](int percent) { app.changeVolume(percent); };
+        toolbar = view.emplace<Toolbar>(app, host);
+        toolbar->onMenu = [this](RECT beside) { if (view.onMenu) view.onMenu(beside); };
+        search = toolbar->search();
         path = view.emplace<PathBar>();
         path->onOpen = [this](size_t depth) { goUpTo(depth); };
-        search = view.emplace<SearchField>();
         search->onChange = [this](const std::wstring&) { filterChanged(); };
+        repeatWord = view.emplace<Label>(L"Repeat", TextStyle::Small, theme::textQuiet, Align::Right);
+        repeat = view.emplace<Segments>(std::vector<std::wstring>{L"Off", L"One", L"All"});       // in the order of RepeatMode
+        repeat->setTooltip(L"Nothing, this file or the whole playlist again (R)");
+        repeat->onSelect = [this](int mode) { app.setRepeat(static_cast<RepeatMode>(mode)); };
         dropArea = view.emplace<DropArea>([this] { runCommand(Cmd::OpenFiles, app, host); });
         notice = view.emplace<LibraryNotice>();
-        list = view.emplace<List>();
+        list = view.emplace<LibraryList>();
         list->model = &playlist;
         list->onPress = [this] { search->setFocused(false); };
-        list->describe = [this](size_t row) { return describe(row); };
+        list->describe = [this](size_t row) { return rows().tooltip(row, list->rowBounds(row)); };
         list->onActivate = [this](size_t row) { activate(row); };
         list->onDelete = [this](std::vector<size_t> rows) { remove(std::move(rows)); };
         list->onReorder = [this](std::vector<size_t> rows, size_t before) { app.moveItems(std::move(rows), before); };
         list->onContextMenu = [this](std::vector<size_t> rows, POINT at) { contextMenu(std::move(rows), at); };
+        path->setPath({sectionName(section)});
         reloadPlaylist();
     }
 
     LibraryView& view;
     App& app;
     CommandHost& host;
-    LibrarySidebar* sidebar; PathBar* path; SearchField* search; DropArea* dropArea; LibraryNotice* notice; List* list;
+    LibrarySidebar* sidebar; Toolbar* toolbar; PathBar* path; Label* repeatWord; Segments* repeat;
+    SearchField* search; DropArea* dropArea; LibraryNotice* notice; LibraryList* list;
+    LibraryLayout parts;                                              // where they lie, from the view's corner
+    bool maximized = false;
 
     PlaylistRows playlist;
     std::vector<uint32_t> playlistIds;                                // of the rows on show, to keep the selection on its files
@@ -85,16 +76,13 @@ struct LibraryView::Impl {
     bool reading = false, slow = false;                               // the list keeps its rows until the answer comes or takes too long
     bool framed = false;                                              // dragged files go to the end of the playlist
     bool searchWasFocused = false;
+    LibrarySidebar::Running kind = LibrarySidebar::Running::Nothing;
 
     // The list follows the section with a short delay, so its own actions go by its rows.
     bool showsPlaylist() const { return list->model == &playlist; }
     LibraryRows& rows() { return showsPlaylist() ? static_cast<LibraryRows&>(playlist) : folder; }
 
-    Rect mainArea() const {
-        const Rect b = view.bounds();
-        const float top = b.y + theme::headerHeight;
-        return {b.x + theme::sidebarWidth, top, b.w - theme::sidebarWidth, b.bottom() - top};
-    }
+    Rect placed(Rect r) const { return {view.bounds_.x + r.x, view.bounds_.y + r.y, r.w, r.h}; }
 
     // ---- sections and folders ----
 
@@ -155,6 +143,7 @@ struct LibraryView::Impl {
         list->model = &folder;
         list->setSelection({});
         list->modelChanged();
+        path->setDetail(folder.summary());
         if (!refreshed) list->scrollTo(0);
         const auto& entries = folder.listing.entries;
         const auto back = std::ranges::find(entries, cameFrom, &FolderEntry::name);
@@ -182,19 +171,35 @@ struct LibraryView::Impl {
             list->modelChanged();
             list->setSelection(std::move(again));
         }
+        if (section == Section::Playlist) path->setDetail(playlist.summary());
         arrange();
     }
 
     void playbackChanged() {
-        const PlayerState& player = app.player();
-        sidebar->setPreview(player.hasVideo);            // also while the next file opens: its last frame stays until then
+        sidebar->setRunning(running(), app.title());
         const size_t current = app.playlist().current();
         const Mark now{current, current == Playlist::npos ? -1 : app.playlist().at(current).duration};
         if (now == mark) return;
         const bool moved = std::exchange(mark, now).current != current;
+        if (section == Section::Playlist) path->setDetail(playlist.summary());
         if (!showsPlaylist()) return;
         list->invalidate();
         if (moved) revealCurrent();
+    }
+
+    // Also while the next file opens: the last picture stays until then, and so does its kind.
+    LibrarySidebar::Running running() {
+        using Running = LibrarySidebar::Running;
+        const PlayerState& player = app.player();
+        const bool opening = !player.loaded && !app.stopped();
+        return kind = player.hasVideo ? Running::Video : player.loaded || (opening && kind == Running::Sound) ? Running::Sound : Running::Nothing;
+    }
+
+    void positionChanged() {                                          // repaints its place in the running row, and only when it looks different
+        if (!playlist.setPosition(app.player().loaded ? app.displayPosition() : 0, view.window()->scale()) || !showsPlaylist() || !list->visible()) return;
+        const std::optional<size_t> row = playlist.rowOf(app.playlist().current());
+        const Rect body = row ? list->rowBounds(*row) : Rect{}, area = list->bounds();
+        if (body.bottom() > area.y && body.y < area.bottom()) list->invalidate(PlaylistRows::progressBounds(body));
     }
 
     void revealCurrent() {
@@ -234,13 +239,6 @@ struct LibraryView::Impl {
         reloadPlaylist();
         if (!playlist.count()) return;
         list->setSelection({std::min(next, playlist.count() - 1)});
-    }
-
-    std::wstring describe(size_t row) {
-        const LibraryRows& shown = rows();
-        if (std::wstring problem = shown.problem(shown.source(row)); !problem.empty()) return problem;
-        const std::wstring name = displayName(shown.name(shown.source(row)));
-        return measureText(name, TextStyle::Body) > nameColumn(list->bounds()).w ? name : L"";
     }
 
     void contextMenu(std::vector<size_t> chosen, POINT at) {
@@ -309,12 +307,10 @@ struct LibraryView::Impl {
         const bool empty = showsPlaylist() && !playlist.all() && !slow;
         const auto text = empty ? std::nullopt : noticeText();
         if (text) notice->set(*text);
-        const bool hadList = list->visible();
         dropArea->setVisible(empty);
         notice->setVisible(text.has_value());
         list->setVisible(!empty && !text);
         list->reorderable = showsPlaylist() && !playlist.filtered();
-        if (hadList || list->visible()) view.invalidate();            // the column headings belong to the view
     }
 
     // ---- files dragged over the window ----
@@ -335,9 +331,7 @@ struct LibraryView::Impl {
     }
 };
 
-LibraryView::LibraryView(App& app, CommandHost& host) : impl_(std::make_unique<Impl>(*this, app, host)) {
-    impl_->path->setPath({sectionName(Section::Playlist)});
-}
+LibraryView::LibraryView(App& app, CommandHost& host) : impl_(std::make_unique<Impl>(*this, app, host)) {}
 LibraryView::~LibraryView() = default;
 
 void LibraryView::refresh(uint32_t changes) {
@@ -347,6 +341,9 @@ void LibraryView::refresh(uint32_t changes) {
         if (d.showsPlaylist()) d.reloadPlaylist();
     }
     if (changes & (kPlaylist | kCurrent | kPlayback)) d.playbackChanged();
+    if (changes & (kPosition | kCurrent | kPlayback)) d.positionChanged();
+    if (changes & kRepeat) d.repeat->select(static_cast<int>(d.app.playlist().repeat()));
+    d.toolbar->refresh(changes);
 }
 
 void LibraryView::focusSearch() { impl_->search->setFocused(true); }
@@ -383,6 +380,39 @@ bool LibraryView::onKey(WPARAM vk, bool ctrl, bool shift) {
 
 Rect LibraryView::previewSlot() const { return visible() ? impl_->sidebar->previewSlot() : Rect{}; }
 
+Rect LibraryView::footerSlot() const {
+    const Rect footer = impl_->placed(impl_->parts.footer);
+    return {footer.x + kEdge, footer.y - kEdge, footer.w - 2 * kEdge, footer.h};           // its first line is that of the sheet
+}
+
+CaptionButtons* LibraryView::captions() const { return impl_->toolbar->captions(); }
+bool LibraryView::isDragArea(Point p) const {
+    const Rect line = impl_->toolbar->bounds(), above{line.x, bounds_.y, bounds_.right() - line.x, line.bottom() - bounds_.y};
+    return impl_->sidebar->isHead(p) || (above.contains(p) && impl_->toolbar->isEmpty(p));
+}
+void LibraryView::setUpdate(std::wstring text, std::wstring tooltip) { impl_->toolbar->setUpdate(std::move(text), std::move(tooltip)); }
+
+void LibraryView::setMaximized(bool maximized) {
+    if (maximized == impl_->maximized) return;
+    impl_->maximized = maximized;
+    captions()->setMaximized(maximized);
+    layout();
+}
+
+void LibraryView::places(const PlaceSink& sink) const {
+    const Impl& d = *impl_;
+    if (!visible()) return;
+    d.sidebar->places(sink);
+    d.toolbar->places(sink);
+    sink("title", d.path->titleBounds());
+    if (const Rect back = d.path->backBounds(); back.w > 0) sink("pathback", back);
+    constexpr const char* modes[] = {"repeat0", "repeat1", "repeat2"};
+    for (int i = 0; i < 3; ++i) sink(modes[i], d.repeat->segmentBounds(i));
+    if (!d.list->visible()) return;
+    sink("list", d.list->bounds());
+    if (const Rect row = d.list->rowBounds(0); row.y >= d.list->bounds().y) sink("row0", row);
+}
+
 void LibraryView::dragOver(std::optional<Point> p) {
     Impl& d = *impl_;
     const std::optional<size_t> line = p ? d.insertAt(*p) : std::nullopt;
@@ -400,38 +430,52 @@ void LibraryView::setWindowActive(bool active) {
     d.list->windowActive = active;
     d.list->invalidate();
     d.sidebar->setWindowActive(active);
+    captions()->setActive(active);
     if (!active) d.searchWasFocused = d.search->focused();
     d.search->setFocused(active && d.searchWasFocused);
 }
 
 void LibraryView::layout() {
     Impl& d = *impl_;
-    const Rect main = d.mainArea(), header{main.x, bounds_.y, main.w, theme::headerHeight};
-    d.sidebar->setBounds({bounds_.x, bounds_.y, theme::sidebarWidth, bounds_.h});
-    const float search = std::clamp(std::floor(header.w * 0.45f), 60.0f, kSearchWidth);
-    d.search->setBounds({header.right() - search - 8, header.y + 2, search, kSearchHeight});
-    d.path->setBounds({header.x, header.y, header.w - search - 16, header.h - 1});
-    d.dropArea->setBounds(main);
-    d.notice->setBounds(main);
-    d.list->setBounds({main.x, main.y + kColumnsHeight, main.w, std::max(0.0f, main.h - kColumnsHeight)});
+    d.parts = libraryLayout({bounds_.w, bounds_.h}, d.maximized);
+    const LibraryLayout& l = d.parts;
+    d.sidebar->setBounds(d.placed({0, 0, l.sheet.x, bounds_.h}));
+    d.toolbar->setBounds(d.placed(l.toolbar));
+    d.toolbar->setCaptions(d.placed(l.captions));
+
+    const Rect title = d.placed(l.titleBlock);
+    const float modes = d.repeat->preferredWidth(), left = title.right() - kRepeatRight - modes;
+    d.repeat->setBounds({left, title.y + kRepeatTop, modes, Segments::kHeight});
+    d.repeatWord->setBounds({left - kRepeatGap - kRepeatWord, title.y + kRepeatTop, kRepeatWord, Segments::kHeight});
+    d.path->setBounds({title.x + kEdge, title.y + kEdge, d.repeatWord->bounds().x - title.x - kEdge, title.h - kEdge});
+
+    const Rect list = d.placed(l.list), within{list.x + kEdge, list.y, list.w - 2 * kEdge, std::max(0.0f, list.h - kEdge)};
+    for (Widget* w : std::initializer_list<Widget*>{d.dropArea, d.notice, d.list}) w->setBounds(within);
 }
 
 void LibraryView::paint(Painter& p) {
     const Impl& d = *impl_;
-    const Rect main = d.mainArea(), header{main.x, bounds_.y, main.w, theme::headerHeight};
-    p.gradient(header, 0, rgb(0x3A3A3A), rgb(0x2A2A2A));
-    p.line({header.x, header.bottom() - 0.5f}, {header.right(), header.bottom() - 0.5f}, theme::divider);
-    if (!d.list->visible()) return;
-    const Rect columns{main.x, main.y, main.w, kColumnsHeight};
-    p.fill(columns, rgb(0x262626));
-    p.line({columns.x, columns.bottom() - 0.5f}, {columns.right(), columns.bottom() - 0.5f}, rgb(0x141414));
-    p.text(L"Name", nameColumn(columns), TextStyle::Small, theme::textSecondary);
-    p.text(d.showsPlaylist() ? L"Duration" : L"Size", detailColumn(columns), TextStyle::Small, theme::textSecondary, Align::Right);
+    const Rect sheet = d.placed(d.parts.sheet), inner = sheet.inset(kEdge, kEdge), toolbar = d.placed(d.parts.toolbar), footer = d.placed(d.parts.footer);
+    constexpr float radius = theme::sheetRadius, tail = radius + 3;       // of a gradient, below the clip: only the outer corners are round
+    p.pushClip(bounds_);
+    p.fill(bounds_, theme::window);
+    drawGlows(p, window()->size());
+    p.popClip();
+    p.fillRounded(sheet, radius, theme::sheet);
+    p.pushClip({inner.x, inner.y, inner.w, theme::toolbar});
+    p.gradient({inner.x, inner.y, inner.w, theme::toolbar + tail}, radius - kEdge, theme::sheetTop, theme::sheet);
+    p.popClip();
+    p.pushClip({inner.x, footer.y - kEdge, inner.w, theme::footer});
+    p.gradient({inner.x, footer.y - kEdge - tail, inner.w, theme::footer + tail}, radius - kEdge, theme::sheet, theme::sheetBottom);
+    p.popClip();
+    p.line({inner.x, toolbar.bottom() + 0.5f}, {inner.right(), toolbar.bottom() + 0.5f}, theme::hairline);
+    p.line({inner.x, footer.y - 0.5f}, {inner.right(), footer.y - 0.5f}, theme::hairlineStrong);
+    p.strokeRounded(sheet, radius, theme::sheetEdge);
 }
 
 void LibraryView::paintOver(Painter& p) {
     const Impl& d = *impl_;
-    if (d.framed) p.strokeRounded((d.list->visible() ? d.list->bounds() : d.mainArea()).inset(2, 2), 5, theme::dropActive, 2);
+    if (d.framed) p.strokeRounded(d.list->bounds().inset(3, 3), theme::rowRadius, theme::drop, 2);
 }
 
 void LibraryView::onTimer() {

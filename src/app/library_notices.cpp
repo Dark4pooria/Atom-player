@@ -1,5 +1,6 @@
 #include "app/library_notices.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace atom {
@@ -7,14 +8,25 @@ namespace {
 
 using namespace ui;
 
-constexpr float kSquare = 100, kTitleGap = 18, kTitle = 24, kButtonGap = 18, kButton = 23;
+constexpr float kSquare = 100, kSmallestSquare = 40, kTitleGap = 14, kTitle = 24, kButtonGap = 14, kButton = 28, kAround = 8;
 
 // Whole DIPs, so that the dashes and the button edges stay sharp.
 Rect block(Rect area, float w, float h) { return {std::floor(area.x + (area.w - w) / 2), std::floor(area.y + (area.h - h) / 2), w, h}; }
 
+// The square above the words shrinks in a low window, and goes in the end.
+float squareIn(Rect area) {
+    const float room = std::floor(area.h - 2 * kAround - kTitleGap - kTitle - kButtonGap - kButton);
+    return room < kSmallestSquare ? 0 : std::min(room, kSquare);
+}
+float heightIn(Rect area) { return squareIn(area) + kTitleGap + kTitle + kButtonGap + kButton; }
+
 }  // namespace
 
-DropArea::DropArea(std::function<void()> openMedia) : open_(emplace<PushButton>(L"Open media\u2026")) { open_->onClick = std::move(openMedia); }
+DropArea::DropArea(std::function<void()> openMedia) : open_(emplace<PushButton>(L"Open media\u2026")) {
+    open_->isDefault = true;
+    open_->setTooltip(L"Open files (Ctrl+O)");
+    open_->onClick = std::move(openMedia);
+}
 
 void DropArea::setActive(bool active) {
     if (active == active_) return;
@@ -23,19 +35,21 @@ void DropArea::setActive(bool active) {
 }
 
 void DropArea::layout() {
-    const float w = open_->preferredWidth(), h = kSquare + kTitleGap + kTitle + kButtonGap + kButton;
-    const Rect b = block(bounds_, w, h);
+    const float w = open_->preferredWidth();
+    const Rect b = block(bounds_, w, heightIn(bounds_));
     open_->setBounds({b.x, b.bottom() - kButton, w, kButton});
 }
 
 void DropArea::paint(Painter& p) {
-    p.fill(bounds_, theme::list);
-    const Rect b = block(bounds_, kSquare, kSquare + kTitleGap + kTitle + kButtonGap + kButton), square{b.x, b.y, kSquare, kSquare};
-    const Color ink = active_ ? theme::dropActive : theme::dropOutline;
-    if (active_) p.fillRounded(square, 18, {1, 1, 1, 0.06f});
-    p.strokeRounded(square, 18, ink, 2.5f, true);
-    p.icon(Icon::ArrowDown, square.inset(16, 16), ink);
-    p.text(L"Drop media here", {bounds_.x, square.bottom() + kTitleGap, bounds_.w, kTitle}, TextStyle::Large, active_ ? theme::text : theme::textSecondary, Align::Center);
+    p.fill(bounds_, theme::sheet);
+    const float side = squareIn(bounds_);
+    const Rect b = block(bounds_, side, heightIn(bounds_)), square{b.x, b.y, side, side};
+    if (side > 0) {
+        if (active_) p.fillRounded(square, side * 0.18f, theme::tileVideo);
+        p.strokeRounded(square, side * 0.18f, theme::drop, 2, true);
+        p.icon(Icon::ArrowDown, square.centered(side * 0.4f, side * 0.4f), theme::drop);
+    }
+    p.text(L"Drop media here", {bounds_.x, square.bottom() + kTitleGap, bounds_.w, kTitle}, TextStyle::Large, theme::text, Align::Center);
 }
 
 void LibraryNotice::set(Content content) {
@@ -45,12 +59,13 @@ void LibraryNotice::set(Content content) {
 }
 
 void LibraryNotice::paint(Painter& p) {
-    p.fill(bounds_, theme::list);
+    p.fill(bounds_, theme::sheet);
     if (content_.title.empty()) return;
-    const Rect b = block(bounds_, 40, 92);
-    p.icon(content_.icon, {b.x, b.y, 40, 40}, rgb(0x5C5C5C));
-    p.text(content_.title, {bounds_.x + 12, b.y + 48, bounds_.w - 24, 24}, TextStyle::Large, theme::textSecondary, Align::Center);
-    p.text(content_.detail, {bounds_.x + 12, b.y + 74, bounds_.w - 24, 18}, TextStyle::Body, theme::textSecondary, Align::Center);
+    constexpr float kIcon = 40, kSide = 14;
+    const Rect b = block(bounds_, kIcon, content_.detail.empty() ? 74.0f : 96.0f);
+    p.icon(content_.icon, {b.x, b.y, kIcon, kIcon}, theme::textQuiet);
+    p.text(content_.title, {bounds_.x + kSide, b.y + 50, bounds_.w - 2 * kSide, 24}, TextStyle::Large, theme::text, Align::Center);
+    p.text(content_.detail, {bounds_.x + kSide, b.y + 78, bounds_.w - 2 * kSide, 18}, TextStyle::Body, theme::textQuiet, Align::Center);
 }
 
 }  // namespace atom
