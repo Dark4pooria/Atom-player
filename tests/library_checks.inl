@@ -806,7 +806,11 @@ TEST(a_hundred_thousand_files) {
     std::vector<std::wstring> files;
     for (int i = 0; i < 100'000; ++i) files.push_back(L"C:\\Films\\Holiday film number " + std::to_wstring(i) + (i % 3 ? L" in summer.mkv" : L" in winter.mkv"));
     Library lib({});
-    const double add = ms([&] { lib.app.openPaths(files, App::Open::Append); });
+    constexpr size_t kAtOnce = 10'000;                                          // no request takes more
+    const double add = ms([&] {
+        for (size_t i = 0; i < files.size(); i += kAtOnce) lib.app.openPaths({files.begin() + i, files.begin() + i + kAtOnce}, App::Open::Append);
+    });
+    REQUIRE(lib.app.playlist().size() == files.size());
     const double paint = ms([&] { lib.paintNow(); });
     lib.library->focusSearch();
     double slowest = 0;
@@ -815,6 +819,7 @@ TEST(a_hundred_thousand_files) {
     const double end = ms([&] { lib.key(VK_ESCAPE); lib.key(VK_END); lib.paintNow(); });
     const double all = ms([&] { lib.key('A', true); lib.paintNow(); });
     const double play = ms([&] { lib.app.playIndex(50'000); lib.paintNow(); });
+    CHECK_EQ(lib.playing(), std::string("Holiday film number 50000 in summer.mkv"));
     const double removed = ms([&] { lib.key(VK_DELETE); lib.paintNow(); });
     CHECK_EQ(lib.app.playlist().size(), size_t{0});
     std::printf("  add %.0f ms, first frame %.1f, slowest search key %.1f, End %.1f, select all %.1f, play %.1f, remove all %.1f\n", add, paint, slowest, end, all, play, removed);
