@@ -8,8 +8,10 @@
 #include <map>
 #include "capture.h"
 #include "check.h"
+#include "core/format.h"
 #include "core/hardening.h"
 #include "core/settings.h"
+#include "core/version.h"
 #include "setup/command_line.h"
 #include "setup/files.h"
 #include "setup/install_window.h"
@@ -18,7 +20,10 @@
 #include "setup/protection.h"
 #include "setup/remove_window.h"
 #include "setup/silent.h"
+#include "ui/controls.h"
 #include "ui/internal.h"
+#include "ui/theme.h"
+#include "window_shot.h"
 
 namespace fs = std::filesystem;
 using namespace atom;
@@ -114,11 +119,32 @@ public:
     }
     bool reaches(const std::wstring& headline) const { return waitFor([&] { return shows(headline); }); }
     void key(WPARAM vk, LPARAM flags = 0) const { SendMessageW(window.hwnd(), WM_KEYDOWN, vk, 1 | flags); }
-    void click(float x, float y) const {
-        const LPARAM at = MAKELPARAM(std::lround(x * window.scale()), std::lround(y * window.scale()));
+    // The window says where its parts are; what is not on show has no place.
+    std::map<std::string, ui::Rect> places() const {
+        std::map<std::string, ui::Rect> all;
+        window.places([&](std::string_view name, ui::Rect r) { all.emplace(name, r); });
+        return all;
+    }
+    ui::Rect place(const std::string& name) const {
+        const auto all = places();
+        const auto found = all.find(name);
+        if (found == all.end()) { test::fail(__FILE__, __LINE__, "not on show: " + name); return {}; }
+        return found->second;
+    }
+    LPARAM middleOf(const std::string& name) const {
+        const ui::Rect r = place(name);
+        return MAKELPARAM(std::lround((r.x + r.w / 2) * window.scale()), std::lround((r.y + r.h / 2) * window.scale()));
+    }
+    void click(const std::string& name) const {
+        const LPARAM at = middleOf(name);
         for (const UINT message : {WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP}) SendMessageW(window.hwnd(), message, 0, at);
     }
-    void point(float x, float y) const { SendMessageW(window.hwnd(), WM_MOUSEMOVE, 0, MAKELPARAM(std::lround(x * window.scale()), std::lround(y * window.scale()))); }
+    void point(const std::string& name) const { SendMessageW(window.hwnd(), WM_MOUSEMOVE, 0, middleOf(name)); }
+    LRESULT partAt(float x, float y) const {
+        POINT at{std::lround(x * window.scale()), std::lround(y * window.scale())};
+        ClientToScreen(window.hwnd(), &at);
+        return SendMessageW(window.hwnd(), WM_NCHITTEST, 0, MAKELPARAM(at.x, at.y));
+    }
     bool isClosed() const { return !window.hwnd(); }
     SetupWindow& window;
 };
@@ -127,6 +153,62 @@ const std::wstring kAsk = L"Atom Player", kInstalling = L"Installing Atom Player
 
 void installFirst(const CommandLine& line = {}) {
     CHECK_EQ(installSilently(line, samplePayload()), 0);
+}
+
+std::wstring driveWithoutPermissions() {
+    for (wchar_t letter = L'C'; letter <= L'Z'; ++letter) {
+        const std::wstring drive{letter, L':', L'\\'};
+        if (GetDriveTypeW(drive.c_str()) == DRIVE_FIXED && !driveHasPermissions(drive)) return drive;
+    }
+    return {};
+}
+
+// Pages that are hard to reach by themselves.
+struct AnyInstall : InstallWindow {
+    using InstallWindow::InstallWindow, InstallWindow::onFailed, InstallWindow::onSucceeded;
+};
+struct AnyRemoval : RemoveWindow {
+    using RemoveWindow::RemoveWindow, RemoveWindow::onFailed, RemoveWindow::onSucceeded;
+};
+
+// The longest reason there is, and a folder whose names are long as well.
+const std::wstring kLongFolder = L"C:\\Users\\Sam\\AppData\\Local\\A folder with a name as long as nobody would ever choose for his programs\\" + std::wstring(90, L'W');
+
+std::wstring longestReason() {
+    std::wstring reason;
+    for (const DWORD code : {ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_DISK_FULL, ERROR_NOT_SUPPORTED, ERROR_INVALID_OWNER, ERROR_WRITE_PROTECT})
+        if (const std::wstring sentence = systemMessage(code); sentence.size() > reason.size()) reason = sentence;
+    return L"Windows did not let Atom Player protect the folder " + kLongFolder + L". " + reason;
+}
+
+// Every text has the room it needs, lies in the card or in its button, and touches nothing.
+void checkTexts(const Visitor& v) {
+    const auto places = v.places();
+    const ui::Rect card = places.at("card");
+    const auto within = [](ui::Rect inner, ui::Rect outer) {
+        return inner.x >= outer.x && inner.y >= outer.y && inner.right() <= outer.right() + 0.01f && inner.bottom() <= outer.bottom() + 0.01f;
+    };
+    for (const auto& [name, r] : places) {
+        const bool inCard = name != "card" && name != "minimize" && name != "close" && name != "primary" && name != "secondary";
+        if (inCard && !within(r, card.inset(8, 8))) test::fail(__FILE__, __LINE__, name + " leaves the card");
+        if (!within(r, {0, 0, v.window.size().w, v.window.size().h})) test::fail(__FILE__, __LINE__, name + " leaves the window");
+        for (const auto& [other, o] : places)
+            if (name < other && name != "card" && other != "card" && r.w > 0 && r.h > 0 && o.w > 0 && o.h > 0 &&
+                r.x < o.right() && o.x < r.right() && r.y < o.bottom() && o.y < r.bottom())
+                test::fail(__FILE__, __LINE__, name + " lies on " + other);
+    }
+    for (const Words& words : v.window.texts()) {
+        if (words.text.empty()) continue;
+        const std::string text = toUtf8(words.text.substr(0, 60));
+        if (words.wrap) {
+            const auto layout = ui::textLayout(words.text, words.style, true, {words.box.w, 1000}, ui::Align::Center);
+            DWRITE_TEXT_METRICS m{};
+            REQUIRE(layout && SUCCEEDED(layout->GetMetrics(&m)));
+            if (m.height > words.box.h + 0.5f || m.width > words.box.w) test::fail(__FILE__, __LINE__, "cut off: " + text);
+        } else if (ui::measureText(words.text, words.style) > words.box.w) {
+            test::fail(__FILE__, __LINE__, "cut off: " + text);
+        }
+    }
 }
 
 }  // namespace
@@ -149,6 +231,96 @@ TEST(long_paths_are_shortened_in_the_middle) {
     CHECK_EQ(shortPath(path, 1000), path);
     CHECK_EQ(shortPath(path, ui::measureText(path, ui::TextStyle::Body) - 5), std::wstring(L"C:\\\u2026\\Sam\\AppData\\Local\\Programs\\Atom Player"));
     CHECK_EQ(shortPath(path, 1), std::wstring(L"C:\\\u2026\\Atom Player"));
+    const std::wstring shorter = shortPath(kLongFolder, 200);                        // a name that is too long by itself
+    CHECK(shorter.starts_with(L"C:\\\u2026\\WWW") && shorter.ends_with(L"W\u2026"));
+    CHECK(ui::measureText(shorter, ui::TextStyle::Body) > 150);
+    CHECK_EQ(shortPath(L"", 1), std::wstring());
+}
+
+TEST(the_card_holds_every_text) {
+    const Sandbox box;
+    const std::wstring open = driveWithoutPermissions();
+    for (const float scale : {1.0f, 1.5f, 2.0f, 3.0f}) {
+        ui::forceScale(scale);
+        for (const std::wstring& folder : {box.app().wstring(), kLongFolder, L"C:\\Windows" + kLongFolder.substr(2), open.empty() ? open : open + kLongFolder.substr(3)}) {
+            if (folder.empty()) continue;
+            AnyInstall window({.folder = folder}, samplePayload());
+            const Visitor v(window);
+            CHECK_EQ(window.scale(), scale);
+            checkTexts(v);
+            window.onFailed(longestReason());
+            checkTexts(v);
+            window.onSucceeded(longestReason());
+            checkTexts(v);
+            window.onSucceeded({});
+            checkTexts(v);
+        }
+        AnyRemoval window(box.app().wstring());
+        const Visitor v(window);
+        checkTexts(v);
+        window.onFailed(longestReason());
+        checkTexts(v);
+        window.onSucceeded(longestReason());
+        checkTexts(v);
+    }
+    installFirst();
+    box.pretendVersion(L"999.888.777");
+    for (const float scale : {1.0f, 1.5f, 2.0f, 3.0f}) {
+        ui::forceScale(scale);
+        InstallWindow window({}, samplePayload());
+        checkTexts(Visitor(window));
+    }
+    ui::forceScale(0);
+}
+
+TEST(the_card_holds_the_progress) {
+    const Sandbox box;
+    InstallWindow window({}, samplePayload());
+    const Visitor v(window);
+    v.key(VK_RETURN);
+    test::pump(300);
+    CHECK(v.shows(kInstalling));
+    checkTexts(v);
+    CHECK_EQ(v.place("progress").h, 6.0f);
+    CHECK(!v.places().contains("folder") && !v.places().contains("primary"));
+    CHECK(v.reaches(kReady));
+    CHECK(!v.places().contains("progress") && !v.places().contains("status"));
+}
+
+TEST(setup_has_inter_and_glows) {
+    ui::initGraphics();
+    const float inter = ui::measureText(L"Atom Player", ui::TextStyle::Display);
+    ui::useSystemFontOnly(true);
+    const float other = ui::measureText(L"Atom Player", ui::TextStyle::Display);
+    ui::useSystemFontOnly(false);
+    CHECK(std::abs(inter - other) > 1);
+    for (const wchar_t* name : {L"AtomPlayerSetup.exe", L"Uninstall.exe"}) {         // where they have been built as well
+        const HMODULE program = LoadLibraryExW((parentFolder(ownPath()) + L"\\" + name).c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE);
+        if (!program) continue;
+        CHECK(SizeofResource(program, FindResourceW(program, L"INTER", RT_RCDATA)) > 100'000);
+        FreeLibrary(program);
+    }
+
+    const Sandbox box;
+    InstallWindow window({}, samplePayload());
+    const Visitor v(window);
+    window.paintNow();
+    const test::Shot shot = test::shoot(window.hwnd());
+    const auto at = [&](float x, float y) {
+        const uint32_t p = shot.pixels[static_cast<size_t>(std::lround(y * window.scale())) * shot.width() + std::lround(x * window.scale())];
+        return ui::Color{(p >> 16 & 255) / 255.0f, (p >> 8 & 255) / 255.0f, (p & 255) / 255.0f, 1};
+    };
+    const ui::Size size = window.size();
+    const ui::Rect card = v.place("card"), primary = v.place("primary");
+    const ui::Color red = at(8, 8), blue = at(8, size.h * 0.65f), plain = at(size.w - 8, size.h / 2), glass = at(card.right() - 12, size.h / 2);
+    CHECK(red.r > red.b + 0.1f);
+    CHECK(blue.b > blue.r + 0.1f);
+    CHECK_NEAR(plain.r, ui::theme::window.r, 0.01);
+    CHECK_NEAR(plain.b, ui::theme::window.b, 0.01);
+    CHECK(glass.r > plain.r + 0.02f);
+    const ui::Color button = at(primary.x + 6, primary.y + primary.h / 2);
+    CHECK_NEAR(button.r, ui::theme::accent.r, 0.02);
+    CHECK_NEAR(button.b, ui::theme::accent.b, 0.02);
 }
 
 TEST(enter_installs_and_escape_closes) {
@@ -231,13 +403,21 @@ TEST(closing_while_working_cancels_and_closes) {
     CHECK(!fs::exists(box.app()) && !findExisting().found);
 }
 
-TEST(red_button_closes) {
+TEST(buttons_at_the_right_minimise_and_close) {
     const Sandbox box;
     InstallWindow window({}, samplePayload());
     const Visitor v(window);
-    v.click(56, 14);                                       // the grey one does nothing
-    CHECK(!v.isClosed() && !IsZoomed(window.hwnd()));
-    v.click(16, 14);
+    const ui::Rect minimize = v.place("minimize"), close = v.place("close"), card = v.place("card");
+    CHECK(close.right() <= window.size().w && close.x > window.size().w - 60 && minimize.right() <= close.x);
+    CHECK(!(GetWindowLongW(window.hwnd(), GWL_STYLE) & WS_MAXIMIZEBOX));
+    CHECK_EQ(v.partAt(30, 20), LRESULT{HTCAPTION});        // the strip moves the window
+    CHECK_EQ(v.partAt(minimize.x - 20, 36), LRESULT{HTCAPTION});
+    for (const ui::Rect r : {minimize, close, card}) CHECK_EQ(v.partAt(r.x + r.w / 2, r.y + r.h / 2), LRESULT{HTCLIENT});
+    v.click("minimize");
+    CHECK(IsIconic(window.hwnd()) && !v.isClosed());
+    ShowWindow(window.hwnd(), SW_SHOWNOACTIVATE);
+    CHECK(!IsZoomed(window.hwnd()));
+    v.click("close");
     CHECK(v.isClosed());
 }
 
@@ -249,7 +429,7 @@ TEST(follows_the_scale_of_the_monitor) {
     SendMessageW(window.hwnd(), WM_DPICHANGED, MAKEWPARAM(192, 192), reinterpret_cast<LPARAM>(&larger));
     CHECK_EQ(window.scale(), 2.0f);
     CHECK_EQ(window.size().w, 560.0f);
-    v.click(512, 378);                                     // Install, at its new place
+    v.click("primary");                                    // Install, at its new place
     CHECK(v.shows(kInstalling));
     CHECK(v.reaches(kReady));
 }
@@ -338,15 +518,18 @@ TEST(update_and_reinstall) {
 TEST(newer_version_is_left_alone) {
     const Sandbox box;
     installFirst();
-    box.pretendVersion(L"999.0.0");
-    InstallWindow window({}, samplePayload());
-    const Visitor v(window);
-    CHECK(v.shows(L"A newer version is installed."));
-    v.key(VK_RETURN);
-    CHECK(v.isClosed());
-    CHECK_EQ(installSilently({}, samplePayload()), 1);
-    CHECK_EQ(installSilently({.update = true}, samplePayload()), 1);
-    CHECK(findExisting().version == Version(999, 0, 0));
+    const Version own = appVersion();
+    for (const Version newer : {Version(own.major, own.minor, own.patch + 1), Version(own.major, own.minor + 1, 0), Version(own.major + 1, 0, 0), Version(999, 0, 0)}) {
+        box.pretendVersion(fromUtf8(toString(newer)).c_str());
+        InstallWindow window({}, samplePayload());
+        const Visitor v(window);
+        CHECK(v.shows(L"A newer version is installed."));
+        v.key(VK_RETURN);
+        CHECK(v.isClosed());
+        CHECK_EQ(installSilently({}, samplePayload()), 1);
+        CHECK_EQ(installSilently({.update = true}, samplePayload()), 1);
+        CHECK(findExisting().version == newer);
+    }
 }
 
 TEST(update_switch_asks_nothing_and_relaunch_starts_the_player) {
@@ -464,14 +647,6 @@ private:
     std::wstring suffix_;
 };
 
-std::wstring driveWithoutPermissions() {
-    for (wchar_t letter = L'C'; letter <= L'Z'; ++letter) {
-        const std::wstring drive{letter, L':', L'\\'};
-        if (GetDriveTypeW(drive.c_str()) == DRIVE_FIXED && !driveHasPermissions(drive)) return drive;
-    }
-    return {};
-}
-
 void takePictures(const Album& album) {
     const std::span<const uint8_t> payload = samplePayload();
     {
@@ -483,10 +658,10 @@ void takePictures(const Album& album) {
         v.key(VK_TAB);
         v.key(VK_TAB);
         album.add(v, L"start-keyboard");
-        v.point(16, 14);
+        v.point("close");
         album.addAtOnce(v, L"start-pointer");
         SendMessageW(window.hwnd(), WM_NCACTIVATE, FALSE, 0);
-        v.point(300, 100);
+        v.point("icon");
         album.add(v, L"start-inactive");
     }
     {
@@ -517,6 +692,13 @@ void takePictures(const Album& album) {
         const Visitor v(window);
         v.key(VK_RETURN);
         if (v.reaches(L"Atom Player could not be installed.")) album.add(v, L"failed");
+    }
+    {
+        const Sandbox box;
+        AnyInstall window({.folder = kLongFolder}, payload);
+        const Visitor v(window);
+        window.onFailed(longestReason());
+        album.add(v, L"failed-longest");
     }
     const Sandbox box;
     {
@@ -552,9 +734,11 @@ void takePictures(const Album& album) {
         InstallWindow window({}, payload);
         album.add(Visitor(window), L"newer");
     }
-    RemoveWindow window(box.app().wstring());
+    AnyRemoval window(box.app().wstring());
     const Visitor v(window);
     album.add(v, L"remove");
+    window.onFailed(longestReason());
+    album.add(v, L"remove-failed");
     v.key(VK_RETURN);
     if (v.reaches(L"Atom Player was removed.")) album.add(v, L"removed");
 }

@@ -22,6 +22,7 @@
 #include "core/hardening.h"
 #include "core/media_types.h"
 #include "core/settings.h"
+#include "core/version.h"
 #include "setup/files.h"
 #include "setup/install_steps.h"
 #include "setup/locations.h"
@@ -752,14 +753,79 @@ TEST(an_update_never_goes_back_a_version) {
     Sandbox box;
     const Bytes payload = pack(box, programFiles("1"));
     CHECK(installDefault(payload));
-    box.setText(L"Software\\AtomPlayer", L"Version", L"999.0.0");
     InstallOptions options = defaultOptions();
-    options.update = true;
     std::wstring error;
-    CHECK(!install(options, payload, kNoProgress, error));
-    CHECK(error.find(L"newer") != error.npos);
+    const Version own = appVersion();
+    for (const Version newer : {Version(own.major, own.minor, own.patch + 1), Version(own.major, own.minor + 1, 0), Version(own.major + 1, 0, 0), Version(999, 0, 0)}) {
+        box.setText(L"Software\\AtomPlayer", L"Version", fromUtf8(toString(newer)));
+        options.update = true;
+        CHECK(!install(options, pack(box, programFiles("2")), kNoProgress, error));
+        CHECK(error.find(L"newer") != error.npos);
+        CHECK(get(box.app() / L"AtomPlayer.exe") == bytesOf("player 1") && findExisting().version == newer);
+    }
     options.update = false;                                // by hand it is the user's decision
     CHECK(install(options, payload, kNoProgress, error));
+}
+
+// tests/data/v1: files.txt names what the setup of 1.0.0 brought, settings.ini was written by 1.0.0 itself.
+const fs::path kFirstVersion = fs::path(ATOM_ROOT) / L"tests" / L"data" / L"v1";
+
+TEST(an_update_from_1_0_0_brings_the_new_files) {
+    Sandbox box;
+    const Snapshot registry = box.registryEntries();
+    std::map<std::wstring, Bytes> first, second;
+    std::ifstream list(kFirstVersion / L"files.txt");
+    for (std::string name; std::getline(list, name);) first[fromUtf8(name)] = bytesOf("1.0.0 " + name);
+    CHECK_EQ(first.size(), size_t{11});
+    // As scripts/package.ps1 puts them together
+    for (const wchar_t* name : {L"AtomPlayer.exe", L"Uninstall.exe", L"atom-file.ico", L"engine\\libmpv-2.dll", L"engine\\version.txt",
+                                L"licenses\\THIRD-PARTY-NOTICES.txt", L"licenses\\ENGINE.txt"})
+        second[name] = bytesOf("new " + toUtf8(name));
+    for (const auto& entry : fs::directory_iterator(fs::path(ATOM_ROOT) / L"licenses")) second[L"licenses\\" + entry.path().filename().wstring()] = get(entry.path());
+    CHECK(second.contains(L"licenses\\OFL-Inter.txt") && !first.contains(L"licenses\\OFL-Inter.txt"));
+
+    InstallOptions options = defaultOptions();
+    options.openWith = false;
+    std::wstring error;
+    CHECK(install(options, pack(box, first), kNoProgress, error));
+    for (const auto& [name, content] : first) CHECK(get(box.app() / name) == content);
+    box.setText(L"Software\\AtomPlayer", L"Version", L"1.0.0");
+    fs::remove(box.desktopLink());                         // the user did not want it after all
+    const Bytes settings = get(kFirstVersion / L"settings.ini");
+    put(settingsFile(), settings);
+
+    InstallOptions update = defaultOptions();
+    update.update = true;
+    CHECK(install(update, pack(box, second), kNoProgress, error));
+    CHECK(error.empty());
+    std::map<std::wstring, Bytes> there;
+    for (const auto& entry : fs::recursive_directory_iterator(box.app()))
+        if (!entry.is_directory()) there[fs::relative(entry.path(), box.app()).wstring()] = get(entry.path());
+    CHECK_EQ(there.erase(L"install.ini"), size_t{1});       // the list for removing it
+    CHECK(there == second);                                // all of the new, nothing of the old
+    CHECK(!fs::exists(box.desktopLink()) && fs::exists(box.startLink()));
+    const ExistingInstall existing = findExisting();
+    CHECK(existing.version == appVersion() && !existing.options.desktopShortcut && existing.options.startMenuShortcut && !existing.options.openWith);
+    CHECK_EQ(box.text(L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\AtomPlayer", L"DisplayVersion"), fromUtf8(toString(appVersion())));
+    CHECK(get(settingsFile()) == settings);
+
+    CHECK(uninstall(box.app().wstring(), true, kNoProgress, error));
+    CHECK(!fs::exists(box.app()) && !fs::exists(box.startLink()) && !fs::exists(settingsFile()));
+    Snapshot after = box.registryEntries();
+    after.erase(L"Software");
+    CHECK(after == registry);
+}
+
+TEST(settings_of_1_0_0_are_read) {
+    const Settings s = loadSettings((kFirstVersion / L"settings.ini").wstring());
+    CHECK_EQ(s.audio.volume, 55);
+    CHECK(s.audio.eqEnabled);
+    CHECK_EQ(s.audio.preampDb, -3.5);
+    const std::array<double, kEqBands> bands{6, 4.5, 3, 1.5, 0, 0, -1.5, -3, 4.5, 6};
+    CHECK(s.audio.bandsDb == bands);
+    CHECK(s.windowX == 140 && s.windowY == 90 && s.windowW == 1100 && s.windowH == 700 && !s.maximized);
+    CHECK(!s.autoUpdate);
+    CHECK(bytesOf(writeSettings(s)) == get(kFirstVersion / L"settings.ini"));          // and written the same way
 }
 
 TEST(only_one_setup_at_a_time_and_only_with_a_player_inside) {
