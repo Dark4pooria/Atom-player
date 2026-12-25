@@ -23,6 +23,7 @@ EXTENDED_KEYS = {VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN, 0x21, 0x22, 0x23, 0x24, 0x2D
 
 SWP_NOACTIVATE, SWP_ASYNCWINDOWPOS, HWND_BOTTOM, HWND_TOPMOST = 0x0010, 0x4000, 1, -1
 PW_RENDERFULLCONTENT = 2
+SRCCOPY = 0x00CC0020
 CWP_SKIPINVISIBLE, CWP_SKIPDISABLED, CWP_SKIPTRANSPARENT = 1, 2, 4
 MONITOR_DEFAULTTONEAREST = 2
 SMTO_ABORTIFHUNG = 2
@@ -73,6 +74,7 @@ for declaration in [
     (user32, "SetProcessDpiAwarenessContext", w.BOOL, ctypes.c_void_p),
     (gdi32, "CreateCompatibleDC", w.HDC, w.HDC), (gdi32, "SelectObject", w.HGDIOBJ, w.HDC, w.HGDIOBJ), (gdi32, "DeleteObject", w.BOOL, w.HGDIOBJ),
     (gdi32, "DeleteDC", w.BOOL, w.HDC),
+    (gdi32, "BitBlt", w.BOOL, w.HDC, *[ctypes.c_int] * 4, w.HDC, ctypes.c_int, ctypes.c_int, w.DWORD),
     (gdi32, "CreateDIBSection", w.HBITMAP, w.HDC, ctypes.POINTER(BitmapInfo), w.UINT, ctypes.POINTER(ctypes.c_void_p), w.HANDLE, w.DWORD),
     (kernel32, "GlobalAlloc", w.HGLOBAL, w.UINT, ctypes.c_size_t), (kernel32, "GlobalLock", ctypes.c_void_p, w.HGLOBAL), (kernel32, "GlobalUnlock", w.BOOL, w.HGLOBAL),
     (kernel32, "GetProcessTimes", w.BOOL, w.HANDLE, *[ctypes.POINTER(w.FILETIME)] * 4), (kernel32, "GetCurrentThreadId", w.DWORD),
@@ -198,6 +200,19 @@ def let_finish(hwnd: int, timeout: float = 2) -> None:
 def capture(hwnd: int) -> Image:
     """The client area of a window, even when others cover it."""
     left, top, width, height = window_rect(hwnd)
+    whole = _drawn(width, height, lambda dc, _: user32.PrintWindow(hwnd, dc, PW_RENDERFULLCONTENT))
+    x, y, client_width, client_height = client_rect(hwnd)
+    if (client_width, client_height) == (width, height):
+        return whole
+    return whole.crop(x - left, y - top, client_width, client_height)
+
+
+def capture_screen(x: int, y: int, width: int, height: int) -> Image:
+    """What a person sees there, whoever it belongs to."""
+    return _drawn(width, height, lambda dc, screen: gdi32.BitBlt(dc, 0, 0, width, height, screen, x, y, SRCCOPY))
+
+
+def _drawn(width: int, height: int, draw) -> Image:
     screen = user32.GetDC(None)
     dc = gdi32.CreateCompatibleDC(screen)
     header = BitmapInfo(size=ctypes.sizeof(BitmapInfo), width=width, height=-height, planes=1, bits=32)
@@ -207,18 +222,15 @@ def capture(hwnd: int) -> Image:
         if not bitmap:
             raise OSError(f"cannot capture a window of {width} x {height}")
         previous = gdi32.SelectObject(dc, bitmap)
-        if not user32.PrintWindow(hwnd, dc, PW_RENDERFULLCONTENT):
+        if not draw(dc, screen):
             raise ctypes.WinError(ctypes.get_last_error())
-        whole = Image(width, height, ctypes.string_at(bits, width * height * 4))
+        picture = Image(width, height, ctypes.string_at(bits, width * height * 4))
         gdi32.SelectObject(dc, previous)
+        return picture
     finally:
         gdi32.DeleteObject(bitmap)
         gdi32.DeleteDC(dc)
         user32.ReleaseDC(None, screen)
-    x, y, client_width, client_height = client_rect(hwnd)
-    if (client_width, client_height) == (width, height):
-        return whole
-    return whole.crop(x - left, y - top, client_width, client_height)
 
 
 # ---------------------------------------------------------------------------------------------------- input

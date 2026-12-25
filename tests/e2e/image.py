@@ -37,6 +37,14 @@ class Image:
         rows = (self.data[(r * self.width + x) * 4:(r * self.width + x + w) * 4] for r in range(y, y + h))
         return Image(w, h, b"".join(rows))
 
+    def paste(self, other: "Image", x: int, y: int) -> "Image":
+        """This picture with another one laid over it."""
+        rows = [self.data[r * self.width * 4:(r + 1) * self.width * 4] for r in range(self.height)]
+        for r in range(other.height):
+            row = rows[y + r]
+            rows[y + r] = row[:x * 4] + other.data[r * other.width * 4:(r + 1) * other.width * 4] + row[(x + other.width) * 4:]
+        return Image(self.width, self.height, b"".join(rows))
+
     def difference(self, other: "Image") -> float:
         """Share of pixels that differ visibly, 0..1. Pictures of different size differ completely."""
         if (self.width, self.height) != (other.width, other.height):

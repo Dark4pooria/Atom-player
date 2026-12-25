@@ -5,7 +5,7 @@
 
 Parts: start, skips, clock, load, film, growth; without any, all of them (about 35 minutes with 1.0.0 beside it, 20 alone).
 Both programs run in turn, so whatever else the PC does meets them alike. Each run is written to the file at once; called again with
-the same file, it goes on where it stopped. The end prints the tables of docs/performance.md. The windows of "load" and "film" lie
+the same file, it goes on where it stopped and repeats the runs in which the PC was not quiet. The end prints the tables of docs/performance.md. The windows of "load" and "film" lie
 on top, on the second screen if there is one: do not cover them, and leave the PC alone meanwhile.
 """
 import argparse
@@ -96,12 +96,12 @@ def skips_in_a_row(env: Env, switches: tuple[str, ...] = ()) -> Values:
     return {"exact": exact[:half], "exact late": exact[half:]}
 
 
-def on_top(player: Player) -> None:
+def on_top(player: Player, size: tuple[int, int] = WINDOW) -> None:
     """In sight, so that Windows really puts it together with the desktop, but without the keyboard."""
     factor = win32.scale(player.main)
     screens = win32.monitors()
     x, y, _, _ = next((s for s in screens if s[:2] != (0, 0)), screens[0])
-    win32.show_on_top(player.main, x + 40, y + 40, round(WINDOW[0] * factor), round(WINDOW[1] * factor))
+    win32.show_on_top(player.main, x + 40, y + 40, round(size[0] * factor), round(size[1] * factor))
     win32.let_finish(player.main)
 
 
@@ -277,7 +277,7 @@ def fingerprint(exe: Path) -> str:
 def run_all(programs: dict[str, tuple[Path, type[Player]]], media: Path, parts: list[str], rounds: int, out: Path) -> None:
     """Round by round, and in every other round the second program first."""
     marks = {who: fingerprint(exe) for who, (exe, _) in programs.items()}
-    done = {(r["part"], r["state"], r["who"], r["round"]) for r in measure_report.read(out) if r["program"] == marks.get(r["who"])}
+    done = {(r["part"], r["state"], r["who"], r["round"]) for r in measure_report.read(out) if r["program"] == marks.get(r["who"]) and r["quiet"]}
     plan = [(task, who, turn) for turn in range(1, rounds + 1) for task in TASKS for who in (programs if turn % 2 else [*programs][::-1])
             if (not parts or task.part in parts) and (task.old_too or who == NEW) and (turn == 1 or not task.once)]
     plan = [(task, who, turn) for task, who, turn in plan if (task.part, task.state, who, turn) not in done]

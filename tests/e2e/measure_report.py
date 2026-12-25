@@ -28,6 +28,7 @@ class Row:
     allowed: Callable[[float], float] | None = slower
     base: str = ""
     digits: int = 0
+    total: bool = False         # all rounds together count, not the one in the middle
 
 
 ROWS = (
@@ -53,10 +54,10 @@ ROWS = (
     Row("Memory, 1080p with the controls on show", "load", "1080p playing, controls", "memory", " MB", allowed=plus(25), base="1080p playing"),
     Row("Memory, 4K60 playing", "load", "4K60 playing", "memory", " MB", allowed=plus(25)),
     Row("Memory, 4K60 with the controls on show", "load", "4K60 playing, controls", "memory", " MB", allowed=plus(25), base="4K60 playing"),
-    Row("4K60, one minute: pictures lost", "film", "4K60", "lost", "", allowed=plus(0)),
-    Row("4K60, one minute: pictures late", "film", "4K60", "late", "", allowed=None),
-    Row("The same with the controls on show: lost", "film", "4K60, controls", "lost", "", allowed=plus(0)),
-    Row("The same with the controls on show: late", "film", "4K60, controls", "late", "", allowed=None),
+    Row("4K60, full screen, a minute per round: pictures lost", "film", "4K60", "lost", "", allowed=plus(0), total=True),
+    Row("Pictures late", "film", "4K60", "late", "", allowed=None, total=True),
+    Row("The same with the controls on show: lost", "film", "4K60, controls", "lost", "", allowed=plus(0), total=True),
+    Row("Pictures late", "film", "4K60, controls", "late", "", allowed=None, total=True),
 )
 LOAD = (("CPU of the PC", "cpu", "{:.2f} %"), ("GPU 3D", "3d", "{:.1f} %"), ("GPU decoder", "decoder", "{:.1f} %"), ("Memory", "memory", "{:.0f} MB"),
         ("GPU memory", "card memory", "{:.0f} MB"), ("Wake-ups per second", "wakes", "{:.0f}"), ("Threads", "threads", "{:.0f}"),
@@ -65,14 +66,15 @@ GROWTH = (("Memory", "memory", " MB"), ("GPU memory", "card memory", " MB"), ("H
 
 
 def read(file: Path) -> list[dict]:
-    """A line that a crash has cut off is left out."""
-    runs = []
+    """The last try of every run. A line that a crash has cut off is left out."""
+    runs = {}
     for line in file.read_text(encoding="utf-8").splitlines() if file.exists() else ():
         try:
-            runs.append(json.loads(line))
+            run = json.loads(line)
         except ValueError:
             continue
-    return runs
+        runs[run["part"], run["state"], run["who"], run["round"], run["program"]] = run
+    return [*runs.values()]
 
 
 def samples(runs: list[dict], part: str, state: str, who: str, measure: str) -> list[float]:
@@ -84,19 +86,23 @@ def samples(runs: list[dict], part: str, state: str, who: str, measure: str) -> 
     return found
 
 
-def cell(values: list[float], unit: str, digits: int) -> str:
+def judged_value(row: Row, values: list[float]) -> float:
+    return sum(values) if row.total else statistics.median(values)
+
+
+def cell(row: Row, values: list[float]) -> str:
     if not values:
         return "-"
-    middle, worst = f"{statistics.median(values):.{digits}f}", f"{max(values):.{digits}f}"
-    return f"{middle}{unit}" + (f", worst {worst}" if worst != middle else "")
+    value, worst = f"{judged_value(row, values):.{row.digits}f}", f"{max(values):.{row.digits}f}"
+    return f"{value}{row.unit}" + (f", worst {worst}" if worst != value and not row.total else "")
 
 
 def verdict(row: Row, old: list[float], new: list[float]) -> tuple[str, str]:
     """The highest median that is all right, and whether 2.0 keeps it."""
-    bounds = [b for b in (row.limit, row.allowed(statistics.median(old)) if old and row.allowed else None) if b is not None]
+    bounds = [b for b in (row.limit, row.allowed(judged_value(row, old)) if old and row.allowed else None) if b is not None]
     if not bounds or not new:
         return "-", "-"
-    return f"{min(bounds):.{row.digits}f}{row.unit}", "met" if statistics.median(new) <= min(bounds) else "NOT MET"
+    return f"{min(bounds):.{row.digits}f}{row.unit}", "met" if judged_value(row, new) <= min(bounds) else "NOT MET"
 
 
 def judged(runs: list[dict]) -> str:
@@ -104,7 +110,7 @@ def judged(runs: list[dict]) -> str:
     for row in ROWS:
         old, new = samples(runs, row.part, row.base or row.state, OLD, row.measure), samples(runs, row.part, row.state, NEW, row.measure)
         if new:
-            lines.append(f"| {row.title} | {cell(old, row.unit, row.digits)} | {cell(new, row.unit, row.digits)} | {' | '.join(verdict(row, old, new))} |")
+            lines.append(f"| {row.title} | {cell(row, old)} | {cell(row, new)} | {' | '.join(verdict(row, old, new))} |")
     return "\n".join(lines) if len(lines) > 2 else ""
 
 
@@ -145,5 +151,5 @@ def film(runs: list[dict]) -> str:
 
 def tables(runs: list[dict]) -> str:
     busy = [f"{run['part']} {run['state']}, {run['who']}, round {run['round']}" for run in runs if not run["quiet"]]
-    warning = f"THE PC WAS NOT QUIET in {len(busy)} of {len(runs)} runs, repeat them: " + "; ".join(busy) if busy else ""
+    warning = f"THE PC WAS NOT QUIET in {len(busy)} of {len(runs)} runs, call the script again with the same file: " + "; ".join(busy) if busy else ""
     return "\n\n".join(filter(None, (warning, judged(runs), load(runs), growth(runs), film(runs)))) + "\n"

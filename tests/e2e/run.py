@@ -18,6 +18,7 @@ from support import Env, Skip  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 WAYS = ("engine-window", "solid")
+RUNS_AGAIN = 3
 
 
 def collect(env: Env, wanted: str):
@@ -44,14 +45,17 @@ def run(test, env: Env) -> tuple[str, str]:
 
 
 def run_undisturbed(test, title: str, env_for) -> tuple[str, str, Env]:
-    """A test that failed while somebody was using the keyboard of this PC proves nothing, so it gets a second run."""
-    env = env_for(title)
-    result, reason = run(test, env)
-    key = env.last_player.foreign_modifier() if result == "FAIL" and env.last_player else None
-    if key:
-        env = env_for(title + " again")
+    """A test that failed while somebody was using the keyboard of this PC proves nothing, so it is run again."""
+    disturbed = []
+    while True:
+        env = env_for(" ".join([title, *["again"] * len(disturbed)]))
         result, reason = run(test, env)
-        env.note(f"second run: during the first somebody held a key on this PC ({key})")
+        key = env.last_player.foreign_modifier() if result == "FAIL" and env.last_player else None
+        if not key or len(disturbed) == RUNS_AGAIN:
+            break
+        disturbed.append(str(key))
+    if disturbed:
+        env.note(f"run {len(disturbed) + 1}: before that somebody held a key on this PC ({', '.join(disturbed)})")
     return result, reason, env
 
 
