@@ -1,4 +1,5 @@
-"""Loading, encodings, styles, tracks and timing. The video is black and nothing lies over it, so every lit pixel is a subtitle.
+"""Loading, encodings, styles, tracks and timing. The video is black and nothing lies over it, so every lit pixel is a subtitle,
+also in the black bars, where the lowest line may stand.
 Cues last from 10 to 15 s and from 28 to 33 s."""
 import time
 
@@ -26,11 +27,11 @@ def at_10_seconds(player: Player) -> Image:
 
 def after_restart(player: Player) -> Image:
     player.wait_quiet("restart", quiet=0.3)
-    return player.picture()
+    return player.video_area()
 
 
 def subtitle_shown(player: Player, wanted: bool) -> None:
-    seen = wait_until(lambda: (lit_pixels(player.picture()) > 40) == wanted, 2)
+    seen = wait_until(lambda: (lit_pixels(player.video_area()) > 40) == wanted, 2)
     check(seen, "no subtitle on screen" if wanted else "a subtitle is on screen although none is due")
 
 
@@ -82,7 +83,7 @@ def v_goes_through_the_tracks(env: Env):
             player.press("V")
             track = player.wait("subtitle").number("id")
             time.sleep(0.5)
-            seen[track] = lit_pixels(player.picture())
+            seen[track] = lit_pixels(player.video_area())
         check(sorted(seen) == [0, 1, 2, 3], f"tracks offered: {sorted(seen)}")
         check(seen[0] <= 40 and all(seen[t] > 40 for t in (1, 2, 3)), f"lit pixels per track: {seen}")
 
