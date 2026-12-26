@@ -27,7 +27,8 @@ public:
     void previewAlways();                           // for this file: an exact seek may take long, whatever the last ones took
 
     // Latest engine position. Ignored for display while a seek is pending.
-    void setPosition(double seconds);
+    // lag: so many seconds the report may be behind. Where an exact seek went then stays the position, or the error would add up.
+    void setPosition(double seconds, double lag = 0);
 
     struct Result {
         std::optional<SeekCommand> command;         // send this now
@@ -61,6 +62,7 @@ private:
     std::optional<SeekCommand> next(double nowMs);      // sends the next command if one is due
 
     double position_ = 0;
+    bool landed_ = false;                               // position_ is where the last exact seek went, not a report
     std::optional<double> target_;
     std::optional<SeekCommand> inFlight_;               // only while target_ is set
     double sentAtMs_ = 0;

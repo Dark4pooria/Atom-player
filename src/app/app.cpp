@@ -186,7 +186,7 @@ void App::Impl::ended() {
 }
 
 void App::Impl::moved() {
-    seeker.setPosition(state().position);
+    seeker.setPosition(state().position, lag());
     if (const double now = log::nowMs(); log::enabled() && now - positionLoggedMs >= 1000) {
         positionLoggedMs = now;
         log::write("position", "pos=" + seconds(state().position));

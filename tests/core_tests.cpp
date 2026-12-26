@@ -320,6 +320,35 @@ TEST(seek_target_survives_stale_position_reports) {
     CHECK_EQ(c.displayPosition(), 62.6);
 }
 
+TEST(seek_a_report_a_little_behind_does_not_move_a_landed_position) {
+    constexpr double kLag = 0.25;
+    auto c = at(42.5);
+    for (int i = 1; i <= 6; ++i) {                      // paused: what the silent output reports would add up
+        const double target = i % 2 ? 52.5 : 42.5, now = i * 500;
+        CHECK(is(c.skip(i % 2 ? 10 : -10, kFile, now).command, target, true));
+        c.onPlaybackRestart(now + 40);
+        c.setPosition(target - 0.18, kLag);
+        c.setPosition(target - 0.17, kLag);
+        CHECK_EQ(c.displayPosition(), target);
+    }
+    c.setPosition(42.6, kLag);                          // ahead: it has played on
+    CHECK_EQ(c.displayPosition(), 42.6);
+    c.setPosition(42.5, kLag);                          // and is no longer where the skip went
+    CHECK_EQ(c.displayPosition(), 42.5);
+
+    c.skip(10, kFile, 9000);
+    c.onPlaybackRestart(9040);
+    c.setPosition(52.2, kLag);                          // too far for that
+    CHECK_EQ(c.displayPosition(), 52.2);
+
+    c.skip(10, kFile, 10000);
+    c.onPlaybackRestart(10040);
+    c.setPosition(62.1);                                // playing: every report counts
+    CHECK_EQ(c.displayPosition(), 62.1);
+    c.setPosition(62.0, kLag);
+    CHECK_EQ(c.displayPosition(), 62.0);
+}
+
 TEST(seek_held_key) {
     constexpr int kTaps = 61;                           // every 33 ms for 2 s
     for (const double exactMs : {120.0, 1100.0}) {

@@ -9,8 +9,10 @@ namespace atom {
 void SeekController::reset() { *this = SeekController{}; }
 void SeekController::previewAlways() { previewAlways_ = true; }
 
-void SeekController::setPosition(double seconds) {
-    if (!target_) position_ = seconds;
+void SeekController::setPosition(double seconds, double lag) {
+    if (target_ || (landed_ && seconds <= position_ && seconds >= position_ - lag)) return;
+    position_ = seconds;
+    landed_ = false;
 }
 
 bool SeekController::pending() const { return target_.has_value(); }
@@ -95,6 +97,7 @@ void SeekController::finishInFlight(double nowMs) {
     if (done.target != *target_) return;   // newer taps moved the target on
     if (done.exact) {
         position_ = done.target;
+        landed_ = true;
         target_.reset();
         settleAtMs_.reset();
     } else {

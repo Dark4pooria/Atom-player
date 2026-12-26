@@ -297,6 +297,28 @@ TEST(taps_count_while_a_chosen_folder_is_looked_up) {
     }
 }
 
+// Without a sound device the engine plays into nothing. In pause it then reports a moment before the place it has jumped to.
+TEST(skips_in_a_paused_sound_file_add_up) {
+    Stage s;
+    for (const char* name : {"audio/pcm16.wav", "audio/pcm24-96k-71.wav", "audio/mp3.mp3"}) {
+        for (const double speed : {1.0, 0.25, 4.0}) {
+            REQUIRE(s.play({name}));
+            s.app.setSpeed(speed);
+            s.run(300);
+            s.app.togglePlay();
+            CHECK(s.settle());
+            const double from = s.app.displayPosition();
+            for (int i = 1; i <= 6; ++i) {
+                s.app.skip(i % 2 ? 10 : -10);
+                CHECK(s.settle());
+                CHECK_NEAR(s.app.displayPosition(), i % 2 ? from + 10 : from, 1e-6);
+            }
+            s.app.togglePlay();
+            CHECK(s.wait([&] { return s.app.displayPosition() > from + 0.3; }));       // and playing it moves again
+        }
+    }
+}
+
 TEST(a_file_of_unknown_length_can_be_skipped) {
     Stage s;
     for (const char* name : {"audio/truehd-51.thd"}) {          // with times; a_file_without_times_cannot_be_skipped has the other kind

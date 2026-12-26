@@ -41,6 +41,7 @@ struct App::Impl {
     void send(const std::optional<SeekCommand>&);
     void moveTo(double seconds, bool dragging = false);
     void skip(double seconds);
+    double lag() const;                         // so many seconds the engine may be behind with its position
     bool refusesJumps();                        // the file has no times: says so once
     bool atLastFrame() const;                   // and staying there
     bool jumpedToEnd() const;                   // the end came by a skip, not by playing

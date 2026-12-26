@@ -13,6 +13,7 @@ namespace {
 
 constexpr double kEndZone = 0.25;               // seconds: less than this is not playing up to the end
 constexpr double kLastFrame = 0.1;
+constexpr double kSilentBuffer = 0.25;          // seconds of sound: the engine's has 0.2
 constexpr double kRestartAfter = 3;             // "previous" first goes to the start of the file
 constexpr double kMinSpeed = 0.25, kMaxSpeed = 4, kSpeedStep = 0.1;
 constexpr wchar_t kNoJumps[] = L"This file cannot be skipped in";
@@ -33,6 +34,9 @@ void App::Impl::send(const std::optional<SeekCommand>& command) {
     log::write("seek", std::format("target={} exact={}", seconds(command->target), command->exact ? 1 : 0));
     player->seek(command->target, command->exact);
 }
+
+// Without a sound device, and without a picture to go by, the engine is behind by what its buffer holds once it has jumped in pause.
+double App::Impl::lag() const { return paused && !state().hasVideo ? kSilentBuffer * speed : 0; }
 
 // A bare stream of pictures has no times, so the engine cannot jump in it. Saying "+10 s" there would be a lie.
 bool App::Impl::refusesJumps() {
