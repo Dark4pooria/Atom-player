@@ -511,13 +511,13 @@ TEST(the_view_changes_without_a_black_frame) {
         const PlayerState& player = f.app.player();
         const float shape = static_cast<float>(player.videoWidth) / player.videoHeight;
         for (const std::string changes : {"L", "L", "F", "F", "L", "L", "LL", "FF", "LF", "LL", "F"}) {         // two: the second comes before the frame of the first
-            for (const char change : changes) {
-                f.key(change);
+            for (size_t n = 0; n < changes.size(); ++n) {
+                f.key(changes[n]);
                 const std::optional<ui::Rect> shown = f.find("picture");
                 REQUIRE(shown);
                 const float w = std::min(shown->w, shown->h * shape), h = w / shape, x = shown->x + shown->w / 2, y = shown->y + shown->h / 2;
                 const std::vector<ui::Point> points{{x - w * 0.1f, y}, {x + w * 0.1f, y}, {x - w * 0.47f, y - h * 0.2f}, {x + w * 0.47f, y - h * 0.2f}, {x - w * 0.3f, y + h * 0.2f}, {x + w * 0.3f, y - h * 0.3f}};
-                const bool quick = changes.size() == 2 && &change == &changes.front();
+                const bool quick = n + 1 < changes.size();
                 const double begin = log::nowMs();
                 while (log::nowMs() - begin < (quick ? 25 : late + 150)) {
                     f.lateFrame();

@@ -162,7 +162,7 @@ void MainWindow::Impl::showPicture() {
     const SIZE reported = app.pictureSize(), before = std::exchange(reportedPicture, reported);
     if (watch.running()) shownFrame = watch.frame();
     else if (!same(before, reported)) shownFrame.size = reported;
-    if (same(shownFrame.size, wantedPicture)) pictureLags = false;
+    if (same(shownFrame.size, wantedPicture) && same(askedPicture, wantedPicture)) pictureLags = false;       // else the engine still works for the last view
     filmPlace = {px, player.videoHeight > 0 ? static_cast<float>(player.videoWidth) / player.videoHeight : 0};
     const Fit lies = libraryShown || pictureLags ? filmPlace.of(shownFrame.size) : filmPlace.of(wantedPicture);
     if (const Fit now = any ? shownFrame.matrix.back().then(lies) : Fit{}; !alike(now, placed)) placed = now;
@@ -172,7 +172,7 @@ void MainWindow::Impl::showPicture() {
 void MainWindow::Impl::sizePicture() {
     const PlayerState& player = app.player();
     if (!libraryShown && !pictureLags) {                    // never scaled while the user drags the edge of the window
-        if (watch.running()) {
+        if (watch.running() && !same(askedPicture, wantedPicture)) {
             watch.end();
             shownFrame = watch.frame();
         }
