@@ -470,6 +470,7 @@ TEST(seek_random_against_model) {
     std::optional<SeekCommand> inFlight, last;
     SeekRange range = kFile;
     bool shown = false;                                  // a preview of the current target is on screen
+    bool landed = false;                                 // position is where an exact seek went
     size_t landings = 0, previews = 0, exacts = 0, edgeStays = 0, timeouts = 0;
     c.setPosition(position);
 
@@ -483,6 +484,7 @@ TEST(seek_random_against_model) {
         if (done.exact) {
             CHECK(last && last->exact && last->target == done.target);   // every burst ends exact, on the final target
             position = *target;
+            landed = true;
             target.reset();
             ++landings;
         }
@@ -532,7 +534,12 @@ TEST(seek_random_against_model) {
     };
     const auto restart = [&] { if (inFlight) finish(); take(c.onPlaybackRestart(now)); };
     const auto timer = [&] { expire(); take(c.onTimer(now)); };
-    const auto report = [&] { const double p = uniform(0, 120); if (!target) position = p; c.setPosition(p); };
+    const auto report = [&] {
+        const double p = chance(0.5) ? position + uniform(-0.4, 0.1) : uniform(0, 120), lag = chance(0.5) ? 0.25 : 0;
+        const bool behind = landed && p <= position && p >= position - lag;
+        if (!target && !behind) position = p, landed = false;
+        c.setPosition(p, lag);
+    };
 
     std::discrete_distribution<int> action{30, 8, 25, 20, 8, 5, 2, 1, 1};
     const int failuresBefore = test::failures;
