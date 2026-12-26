@@ -389,7 +389,7 @@ TEST(the_sign_is_there_within_a_frame) {
         times.push_back(now() - start);
         if (i > 0) continue;
         const Shot after = capture(stage.hwnd());                       // whole at once, it does not fade in
-        const Shot later = (pump(200), capture(stage.hwnd()));
+        const Shot later = (pump(200), settled(stage.hwnd()));
         const Rect box = stage.sign->bounds();
         CHECK(!samePixels(before, after, box, 1));
         CHECK(samePixels(after, later, box, 1));
