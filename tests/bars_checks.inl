@@ -110,6 +110,32 @@ TEST(the_right_controls_leave_first) {
     CHECK_EQ(mockup.at("volume").w, narrow.at("volume").w);
 }
 
+// A small window has no card with the picture: there the button is the only way back to the film that can be seen.
+TEST(the_way_back_to_the_film_leaves_last_in_a_small_window) {
+    Stage list({480, 320}, Form::List);
+    list.playFilm();
+    list.footer->keepWayToVideo(true);
+    for (const auto& [volume, seconds] : {std::pair{85, 754.0}, {120, 754.0}, {120, 9 * 3600.0}}) {
+        list.app.setVolume(volume);
+        list.length(seconds);
+        list.at(300);
+        for (float width = 640; width >= 416; width -= 8) {
+            const Rect bar{7, 200, width, theme::footer};
+            list.footer->setBounds(bar);
+            const Places places = placesOf(list.controls());
+            const std::string where = "small footer " + std::to_string(std::lround(width));
+            checkNothingOverlaps(places, bar, where);
+            checkOrder(places, {"previous", "ab", "sliders", "left", "stop", "time", "switch"}, where);
+            REQUIRE(places.contains("switch") && places.at("track").w >= 90);
+        }
+    }
+    list.app.setVolume(85);
+    list.length(754);
+    list.at(300);
+    list.footer->setBounds({7, 200, 416, theme::footer});
+    CHECK_EQ(joined(namesOf(placesOf(*list.footer))), "back forward full play speaker switch time track volume");
+}
+
 TEST(every_state_of_the_repeat_and_ab_buttons) {
     const Scaled large(3);
     const SolidGlass solid;

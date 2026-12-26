@@ -346,7 +346,8 @@ class Player:
         target, x, y = win32.window_at(window or self.main, round(x), round(y))
         at = win32.point(x, y)
         down, up, again, held = win32.BUTTON_MESSAGES[button]
-        win32.post(target, win32.WM_MOUSEMOVE, 0, at)
+        if button != "right":                                # after a move Windows says that the mouse is not there, and an open menu closes
+            win32.post(target, win32.WM_MOUSEMOVE, 0, at)
         win32.post(target, down, held, at)
         win32.post(target, up, 0, at)
         if double:

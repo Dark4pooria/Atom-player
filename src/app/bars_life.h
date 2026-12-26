@@ -10,6 +10,7 @@ class BarsLife {
 public:
     static constexpr UINT kRestMs = 2500;
     static constexpr int kComeMs = 140, kGoMs = 260;
+    static constexpr UINT kSeenMs = 150;
     static constexpr UINT_PTR kTimer = 2;           // of the window
 
     struct Stay {                                   // as long as one of these is true, the bars stay
@@ -32,6 +33,7 @@ public:
 
     bool shown() const { return awake_ && !bare_; }
     bool resting() const { return !awake_; }
+    bool justCame() const { return awake_ && GetTickCount64() - came_ < kSeenMs; }     // nobody can have seen them yet
     bool pointerInside() const { return inside_; }
     POINT pointer() const { return pointer_; }
 private:
@@ -41,6 +43,7 @@ private:
     HWND hwnd_ = nullptr;
     bool on_ = false, awake_ = false, waiting_ = false, kept_ = false, inside_ = false;     // waiting: the timer runs
     POINT pointer_{};
+    ULONGLONG came_ = 0;                            // out of the rest
     ULONGLONG since_ = 0;                           // the last move, or the end of what kept the bars
 };
 

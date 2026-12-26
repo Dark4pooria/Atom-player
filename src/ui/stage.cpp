@@ -17,7 +17,9 @@ void append(IDCompositionVisual2* parent, IDCompositionVisual2* child) {
 
 void place(IDCompositionVisual2* visual, const Sheet::Place& at) {
     visual->SetTransform(D2D1::Matrix3x2F(at.sx, 0, 0, at.sy, at.x, at.y));
-    if (at.w > 0) visual->SetClip(D2D1::RectF(0, 0, at.w / at.sx, at.h / at.sy));      // the clip is scaled with the visual
+    if (at.w <= 0) return;                        // the clip is scaled and moved with the visual
+    const float left = (at.left - at.x) / at.sx, top = (at.top - at.y) / at.sy;
+    visual->SetClip(D2D1::RectF(left, top, left + at.w / at.sx, top + at.h / at.sy));
 }
 
 bool replace(IDCompositionVisual2* visual, ComPtr<IDXGISwapChain1>& now, IDXGISwapChain1* wanted) {
@@ -255,13 +257,9 @@ bool Stage::show(const Scene& scene) {
     return changed;
 }
 
-bool Stage::setPicture(IDXGISwapChain* chain, RECT px, SIZE frame) {
+bool Stage::setPicture(IDXGISwapChain* chain, RECT px, const Fit& fit) {
     if (IsRectEmpty(&px)) chain = nullptr;
-    Sheet::Place at{static_cast<float>(px.left), static_cast<float>(px.top), 1, 1, static_cast<float>(px.right - px.left), static_cast<float>(px.bottom - px.top)};
-    if (chain && frame.cx > 0 && frame.cy > 0) {
-        at.sx = at.w / frame.cx;
-        at.sy = at.h / frame.cy;
-    }
+    const Sheet::Place cut = cover(px), at{fit.x, fit.y, fit.sx, fit.sy, cut.x, cut.y, cut.sx, cut.sy};
     if (chain == picture_.Get() && (!chain || at == picturePlace_)) return false;
     picture_ = chain;
     picturePlace_ = at;

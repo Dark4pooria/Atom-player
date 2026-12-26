@@ -40,6 +40,9 @@ bool MainWindow::Impl::onGlass(Point p) const {
     return (title->shown() && title->hitTest(p)) || (bar->shown() && bar->bounds().contains(p));
 }
 
+// A touch brings the bars and presses in one moment. What it hits in the title was not on show: it could close the window.
+bool MainWindow::Impl::tooEarly(POINT screen) const { return life.justCame() && title->shown() && title->hitTest(dips(screen)); }
+
 LRESULT MainWindow::Impl::hitTest(POINT screen) const {
     const Point at = dips(screen);
     if (frame.fullscreen() || (menus->shown() && menus->bounds().contains(at))) return HTCLIENT;
@@ -63,16 +66,18 @@ std::optional<LRESULT> MainWindow::Impl::frameMessage(UINT msg, WPARAM w, LPARAM
         TRACKMOUSEEVENT leave{sizeof leave, TME_LEAVE | TME_NONCLIENT, window.hwnd(), 0};
         TrackMouseEvent(&leave);
         if (captions) captions->maximizeHover(w == HTMAXBUTTON);
+        onFrame = true;
         life.pointerAt(pointIn(l));
         break;
     }
     case WM_NCMOUSELEAVE:
         if (captions) captions->maximizeHover(false);
-        life.pointerLeft();
+        if (onFrame) life.pointerLeft();                    // else it is in the window already
         break;
     case WM_NCLBUTTONDOWN: case WM_NCLBUTTONDBLCLK:
         if (menus->focused()) showMenuBar(false);
         if (w != HTMAXBUTTON) break;
+        if (tooEarly(pointIn(l))) return 0;
         if (captions) captions->maximizePress(true);
         return 0;
     case WM_NCLBUTTONUP:
@@ -102,6 +107,7 @@ std::optional<LRESULT> MainWindow::Impl::mouseMessage(UINT msg, WPARAM, LPARAM l
         [[fallthrough]];
     case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: {
         libraryAtPress = libraryShown;
+        if (msg != WM_RBUTTONDOWN && tooEarly(screen())) return 0;
         const Point at = dips(screen());
         const bool onMenus = menus->shown() && menus->bounds().contains(at);
         picked = libraryShown && !onMenus && !footer->bounds().contains(at);
@@ -113,10 +119,11 @@ std::optional<LRESULT> MainWindow::Impl::mouseMessage(UINT msg, WPARAM, LPARAM l
         contextMenu(screen());
         return 0;
     case WM_MOUSEMOVE:
+        onFrame = false;
         life.pointerAt(screen());
         break;
-    case WM_MOUSELEAVE:
-        life.pointerLeft();
+    case WM_MOUSELEAVE:                                     // on the way to the title it comes after the first word of the title
+        if (!onFrame) life.pointerLeft();
         break;
     case WM_CAPTURECHANGED:                                 // a drag has ended
         life.check();

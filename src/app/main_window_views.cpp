@@ -18,6 +18,10 @@ constexpr float kMenuRowLeft = 11, kMenuRowTop = 10;            // in the playli
 
 bool same(SIZE a, SIZE b) { return a.cx == b.cx && a.cy == b.cy; }
 
+bool alike(const Fit& a, const Fit& b) {                     // but for the rounding
+    return std::abs(a.sx / b.sx - 1) < 1e-5f && std::abs(a.x - b.x) < 0.01f && std::abs(a.y - b.y) < 0.01f;
+}
+
 RECT toPx(Rect r, float scale) {
     const auto px = [scale](float v) { return static_cast<LONG>(std::lround(v * scale)); };
     return {px(r.x), px(r.y), px(r.right()), px(r.bottom())};
@@ -29,37 +33,57 @@ RECT toPx(Rect r, float scale) {
 
 void MainWindow::Impl::showLibrary(bool on) {
     if (on == libraryShown || closing) return;
-    {
-        const Window::Batch together(window);               // one picture after the other, with nothing black between them
-        if (!on) library->stopTyping();
-        for (CaptionButtons* captions : {library->captions(), &title->captions()}) captions->maximizeHover(false);
-        libraryShown = on;
-        menus->focus(false);
-        menus->hide(0);
-        if (on && frame.fullscreen()) coverScreen(false);
-        log::write("view", std::format("library={}", on ? 1 : 0));
-        pictureLags = true;
-        if (on) life.end();
-        arrange(window.size());
-        if (on) library->refresh(kPosition);
-        else life.begin();
-        refreshControls(kAll);
-    }
+    if (frame.fullscreen()) closeCurtain();
+    changeView(on);
+    curtain.fall();
     sizePicture();
+}
+
+void MainWindow::Impl::changeView(bool toLibrary) {
+    const Window::Batch together(window);                   // one picture after the other, with nothing black between them
+    if (!toLibrary) library->stopTyping();
+    for (CaptionButtons* captions : {library->captions(), &title->captions()}) captions->maximizeHover(false);
+    libraryShown = toLibrary;
+    menus->focus(false);
+    menus->hide(0);
+    if (toLibrary && frame.fullscreen()) coverScreen(false);
+    log::write("view", std::format("library={}", toLibrary ? 1 : 0));
+    pictureLags = true;
+    if (toLibrary) life.end();
+    arrange(window.size());
+    if (toLibrary) {
+        library->revealCurrent();
+        library->refresh(kPosition);
+    } else {
+        life.begin();
+    }
+    refreshControls(kAll);
 }
 
 void MainWindow::Impl::setFullscreen(bool on) {
     if (on == frame.fullscreen()) return;
-    if (on) showLibrary(false);
+    closeCurtain();
     {
         const Window::Batch together(window);
+        if (libraryShown) changeView(false);
         showMenuBar(false);
         pictureLags = true;
         coverScreen(on);
         arrange(window.size());
         refreshControls(kAll);
     }
+    curtain.fall();
     sizePicture();
+}
+
+// With a film: before the window gets to full screen and before it leaves.
+void MainWindow::Impl::closeCurtain() {
+    MONITORINFO info{sizeof info};
+    if (!app.player().hasVideo || drawing() == Drawing::Window || !app.pictureChain() || !GetMonitorInfoW(MonitorFromWindow(window.hwnd(), MONITOR_DEFAULTTONEAREST), &info)) return;
+    const RECT& screen = info.rcMonitor;
+    if (watch.running()) shownFrame = watch.frame();
+    const FilmPlace whole{{0, 0, screen.right - screen.left, screen.bottom - screen.top}, filmPlace.aspect};
+    curtain.close(window.hwnd(), screen, app.pictureChain(), shownFrame.matrix.back().then(whole.of(shownFrame.size)));
 }
 
 void MainWindow::Impl::coverScreen(bool on) {
@@ -69,6 +93,7 @@ void MainWindow::Impl::coverScreen(bool on) {
 
 void MainWindow::Impl::showMenuBar(bool on) {
     menus->focus(on);
+    if (on) window.silenceTooltip();                        // it would cover titles of the row
     if (on == menus->shown()) return;
     on ? menus->show(BarsLife::kComeMs) : menus->hide(BarsLife::kGoMs);
     placeSign();
@@ -89,6 +114,7 @@ void MainWindow::Impl::arrange(Size size) {
         const Rect s = sheet();
         library->setMaximized(toTheCorner);
         library->setBounds(all);
+        footer->keepWayToVideo(libraryLayout(size, false).narrow);
         footer->setBounds(library->footerSlot());
         menus->setBounds({s.x + kMenuRowLeft, s.y + theme::toolbar + kMenuRowTop, s.w - 2 * kMenuRowLeft, MenuBar::kHeight});
     } else {
@@ -100,6 +126,7 @@ void MainWindow::Impl::arrange(Size size) {
     }
     placeSign();
     showPicture();
+    life.check();                                           // a bar may have gone from below the mouse, which has not moved
     logPlaces();
 }
 
@@ -113,7 +140,8 @@ void MainWindow::Impl::placeSign() {
 
 void MainWindow::Impl::showPicture() {
     if (!host.hwnd()) return;
-    const bool film = app.player().hasVideo;                // also while the next file opens: its last frame stays until then
+    const PlayerState& player = app.player();
+    const bool film = player.hasVideo;                      // also while the next file opens: its last frame stays until then
     const Rect place = libraryShown ? library->previewSlot() : video->bounds();
     const bool any = film && place.w > 0 && place.h > 0;
     const RECT px = any ? toPx(place, window.scale()) : RECT{};
@@ -127,25 +155,32 @@ void MainWindow::Impl::showPicture() {
     if (std::exchange(engineDraws, byEngine) != byEngine) window.setGround(!byEngine);
     window.showBase(baseShown = base);
     host.place(any && byEngine ? std::optional(px) : std::nullopt);
-    if (app.pictureChain() != watch.chain()) watch.end();
-    if (!same(std::exchange(reportedPicture, app.pictureSize()), app.pictureSize()) && !watch.running()) shownPicture = reportedPicture;
-    if (same(shownPicture, wantedPicture)) pictureLags = false;
-    window.setPicture(any && !byEngine ? app.pictureChain() : nullptr, px, libraryShown || pictureLags ? shownPicture : SIZE{});
+    if (app.pictureChain() != std::exchange(shownChain, app.pictureChain())) {
+        watch.end();
+        shownFrame = {app.pictureSize()};
+    }
+    const SIZE reported = app.pictureSize(), before = std::exchange(reportedPicture, reported);
+    if (watch.running()) shownFrame = watch.frame();
+    else if (!same(before, reported)) shownFrame.size = reported;
+    if (same(shownFrame.size, wantedPicture)) pictureLags = false;
+    filmPlace = {px, player.videoHeight > 0 ? static_cast<float>(player.videoWidth) / player.videoHeight : 0};
+    const Fit lies = libraryShown || pictureLags ? filmPlace.of(shownFrame.size) : filmPlace.of(wantedPicture);
+    if (const Fit now = any ? shownFrame.matrix.back().then(lies) : Fit{}; !alike(now, placed)) placed = now;
+    window.setPicture(any && !byEngine ? app.pictureChain() : nullptr, px, placed);
 }
 
 void MainWindow::Impl::sizePicture() {
     const PlayerState& player = app.player();
-    const bool scaled = libraryShown || pictureLags;        // never while the user drags the edge of the window
-    if (scaled && app.pictureChain() && !same(shownPicture, wantedPicture))
-        watch.begin(app.pictureChain(), wantedPicture, player.loaded && !player.paused && !player.atEnd, window.hwnd(), kFrameShown);
-    else watch.end();
-    app.setPictureSize(wantedPicture);
-}
-
-void MainWindow::Impl::frameShown(bool inNewSize) {
-    shownPicture = inNewSize ? watch.size() : app.pictureSize();
-    watch.end();
-    showPicture();
+    if (!libraryShown && !pictureLags) {                    // never scaled while the user drags the edge of the window
+        if (watch.running()) {
+            watch.end();
+            shownFrame = watch.frame();
+        }
+    } else if (app.pictureChain() && (!same(shownFrame.size, wantedPicture) || !same(askedPicture, wantedPicture))) {
+        if (watch.running() && !(watch.frame() == shownFrame)) showPicture();                    // a frame came since the tree was told
+        watch.begin(app.pictureChain(), wantedPicture, filmPlace, placed, shownFrame, player.loaded && !player.paused && !player.atEnd, window.hwnd(), kFrameShown);
+    }
+    app.setPictureSize(askedPicture = wantedPicture);
 }
 
 // ---- bars and sign over the video --------------------------------------------------------------------------------

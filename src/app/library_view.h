@@ -11,6 +11,7 @@ public:
     LibraryView(App&, CommandHost&);
     ~LibraryView() override;
     void refresh(uint32_t changes);
+    void revealCurrent();                                   // the running file, when the view comes on show
     void focusSearch();
     bool typing() const;                                    // the search field has the focus
     void stopTyping();                                      // before the view is hidden

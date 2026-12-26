@@ -71,6 +71,7 @@ struct ListView::Impl {
         else list.invalidate();
     }
     void reveal(size_t row) {
+        if (area().h <= 0) return;                              // not laid out yet: whoever shows the list asks again
         const double top = static_cast<double>(row) * kRow, bottom = top + kRow;
         if (top < target) scrollToOffset(top, false);
         else if (bottom > target + area().h) scrollToOffset(bottom - area().h, false);

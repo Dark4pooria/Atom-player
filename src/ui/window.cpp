@@ -375,8 +375,7 @@ void Window::Impl::mouseMove(Point pos) {
 
 void Window::Impl::mouseDown(MouseEvent e) {
     setHot(widgetAt(e.pos));
-    KillTimer(self.hwnd_, kTipTimer);                         // `tip` stays, so a click silences this tooltip
-    hideTooltip();
+    self.silenceTooltip();
     buttonDown = true;
     const unsigned menus = menusShown();
     for (Widget* w = hot; w; w = w->parent_) {
@@ -490,6 +489,11 @@ void Window::Impl::showTip() {
     if (!tip.empty()) showTooltip(tip, pointer, false);
 }
 
+void Window::silenceTooltip() {
+    KillTimer(hwnd_, kTipTimer);                              // `tip` stays: it does not come again for the same text
+    hideTooltip();
+}
+
 void Window::Impl::cancelTip() {
     if (tip.empty()) return;
     tip.clear();
@@ -566,7 +570,13 @@ void Window::showBase(bool on) {
 }
 
 void Window::setPicture(IDXGISwapChain* chain, RECT px, SIZE frame) {
-    if (impl_->stage.setPicture(chain, px, frame)) impl_->sync(true);
+    const bool fills = frame.cx > 0 && frame.cy > 0;
+    setPicture(chain, px, Fit{fills ? static_cast<float>(px.right - px.left) / frame.cx : 1, fills ? static_cast<float>(px.bottom - px.top) / frame.cy : 1,
+                              static_cast<float>(px.left), static_cast<float>(px.top)});
+}
+
+void Window::setPicture(IDXGISwapChain* chain, RECT px, const Fit& fit) {
+    if (impl_->stage.setPicture(chain, px, fit)) impl_->sync(true);
 }
 
 void Window::setGround(bool on) {

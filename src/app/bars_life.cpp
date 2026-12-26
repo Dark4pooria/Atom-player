@@ -24,6 +24,7 @@ void BarsLife::end() {
 
 void BarsLife::wake(int ms) {
     if (std::exchange(awake_, true)) return;
+    came_ = ms ? GetTickCount64() : 0;
     if (!bare_) onBars(true, ms);
     onPointer();
 }

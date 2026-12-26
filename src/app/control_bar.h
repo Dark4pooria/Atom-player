@@ -13,6 +13,7 @@ public:
     ControlBar(App&, CommandHost&, bool hud);           // hud: the floating form
     // Called from the owner's App subscription, and with 0 when an effects panel has opened or closed.
     void refresh(uint32_t changes, bool libraryShown, bool fullscreen);
+    void keepWayToVideo(bool);                          // the line form: nothing else that can be seen leads there, so that button leaves last
     bool interacting() const;                           // a drag is going on: a floating bar must not fade
     void places(const PlaceSink&) const;                // of the parts that have room, also while the glass below them is hidden
     std::wstring tooltipAt(ui::Point) const override;   // of the part at this point

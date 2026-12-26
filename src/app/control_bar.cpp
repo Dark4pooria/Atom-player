@@ -285,7 +285,9 @@ struct ControlBar::Impl {
         for (const Part p : {Repeat, Subtitles}) hide(p);          // in the playlist view they are above the list
         widths[Seek] = 0;
         const auto room = [&] { return b.w - 2 * kFooterPadding - widthOf(kRow, kFooterGap); };
-        makeRoom({Percent, Volume, Previous, View, Ab, Effects, Left, Stop, Time}, [&] { return room() >= kShortestTrack; });
+        const auto fits = [&] { return room() >= kShortestTrack; };
+        if (onlyWay) makeRoom({Percent, Volume, Previous, Ab, Effects, Left, Stop, Time, View}, fits);
+        else makeRoom({Percent, Volume, Previous, View, Ab, Effects, Left, Stop, Time}, fits);
         widths[Seek] = std::max(0.0f, room());
         put(kRow, b.x + kFooterPadding, b.y + std::floor(b.h / 2), kFooterGap);
     }
@@ -324,7 +326,7 @@ struct ControlBar::Impl {
     RemainingTime* remaining;
     Slider* volume;
     size_t timeSigns = 0;                        // the times have room for so many
-    bool boosted = false;
+    bool boosted = false, onlyWay = false;
     double shownAt = 0, shownPosition = 0;
 };
 
@@ -343,6 +345,8 @@ void ControlBar::refresh(uint32_t changes, bool libraryShown, bool fullscreen) {
     if (changes & kVolume) d.showVolume();
     if (changes & (kPosition | kPlayback | kCurrent)) d.showTimes();
 }
+
+void ControlBar::keepWayToVideo(bool on) { if (std::exchange(impl_->onlyWay, on) != on) layout(); }
 
 bool ControlBar::interacting() const { return window() && GetCapture() == window()->hwnd(); }
 

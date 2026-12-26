@@ -23,6 +23,14 @@ struct MouseEvent {
     float wheel = 0;                 // notches, positive = up
 };
 
+// How a picture lies in the window: its pixels scaled, then moved.
+struct Fit {
+    float sx = 1, sy = 1, x = 0, y = 0;
+    Fit then(const Fit& o) const { return {sx * o.sx, sy * o.sy, x * o.sx + o.x, y * o.sy + o.y}; }
+    Fit back() const { return {1 / sx, 1 / sy, -x / sx, -y / sy}; }
+    bool operator==(const Fit&) const = default;
+};
+
 class Widget {
 public:
     virtual ~Widget() = default;
@@ -115,8 +123,9 @@ public:
 
     // What lies below the layers (see stage.h). Each call reaches the screen at once, also in the glass of every popup.
     void showBase(bool);                         // false: the window's own pixels go and give their buffers back, only the layers stay
-    // Null or no room: none. `frame`: the size of what the chain shows now, if that is to fill the place.
+    // Null or no room: none. It is cut to its place. `frame`: the size of what the chain shows now, if that is to fill the place.
     void setPicture(IDXGISwapChain*, RECT px, SIZE frame = {});
+    void setPicture(IDXGISwapChain*, RECT px, const Fit&);
     void setGround(bool);                        // black below everything. false while a child window shows the picture: then glass is solid
     // Changes that reach the screen as one: when the outermost ends, the window is painted and everything is committed.
     class Batch {
@@ -129,6 +138,7 @@ public:
         Window& window_;
     };
     void releaseCapture();
+    void silenceTooltip();                       // until the pointer is on something else
     RECT toScreen(Rect) const;                   // DIPs -> screen px
 
 protected:

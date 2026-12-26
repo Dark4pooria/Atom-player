@@ -348,6 +348,7 @@ void LibraryView::refresh(uint32_t changes) {
     d.toolbar->refresh(changes);
 }
 
+void LibraryView::revealCurrent() { if (impl_->showsPlaylist()) impl_->revealCurrent(); }
 void LibraryView::focusSearch() { impl_->search->setFocused(true); }
 bool LibraryView::typing() const { return impl_->search->focused(); }
 void LibraryView::stopTyping() {

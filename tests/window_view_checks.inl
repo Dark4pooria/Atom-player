@@ -2,26 +2,46 @@
 
 constexpr uint32_t kFilm = 0x3070B0, kSolidGlass = 0x26272B;
 
+// What Windows says of the real mouse is lost meanwhile: it lies somewhere, and in full screen on our window. That of the checks is sent, not posted.
+struct OnlyOurMouse {
+    const HHOOK hook = SetWindowsHookExW(WH_GETMESSAGE, [](int code, WPARAM w, LPARAM l) -> LRESULT {
+        MSG& msg = *reinterpret_cast<MSG*>(l);
+        for (const UINT real : {WM_MOUSEMOVE, WM_MOUSELEAVE, WM_NCMOUSEMOVE, WM_NCMOUSELEAVE}) if (code == HC_ACTION && msg.message == real) msg.message = WM_NULL;
+        return CallNextHookEx(nullptr, code, w, l);
+    }, nullptr, GetCurrentThreadId());
+    ~OnlyOurMouse() { UnhookWindowsHookEx(hook); }
+};
+
 struct Film : Fixture {                                     // plays, video view, bars on show
+    OnlyOurMouse ours;
     explicit Film(SIZE dips = {960, 620}, Ways as = ways) : Fixture(dips, as) {
         app.openPaths(kFiles, App::Open::PlayNow);
         playAt(0, 42.5);
         pump(0);
     }
     bool bars() const { return shows("play") && shows("title"); }
-    uint32_t colorAt(ui::Point p) const {                   // on the screen
+    uint32_t colorAt(ui::Point p) const { return colorsAt({p}).front(); }
+    std::vector<uint32_t> colorsAt(const std::vector<ui::Point>& points) const {     // on the screen, all in one picture
         RECT window_;
-        POINT at{std::lround(p.x * window.scale()), std::lround(p.y * window.scale())};
         GetWindowRect(hwnd(), &window_);
-        ClientToScreen(hwnd(), &at);
-        return scene::capture(hwnd()).at(at.x - window_.left, at.y - window_.top);
+        const auto shot = scene::capture(hwnd());
+        std::vector<uint32_t> colors;
+        for (const ui::Point p : points) {
+            POINT at{std::lround(p.x * window.scale()), std::lround(p.y * window.scale())};
+            ClientToScreen(hwnd(), &at);
+            colors.push_back(shot.at(at.x - window_.left, at.y - window_.top));
+        }
+        return colors;
+    }
+    void resize(int w, int h) {
+        SetWindowPos(hwnd(), nullptr, 0, 0, std::lround(w * window.scale()), std::lround(h * window.scale()), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        pump(0);
     }
     // Until the bars are gone or the time is up. `rest`: where the mouse stays; Windows reports it again and again.
     double secondsWithBars(double limit, std::optional<ui::Point> rest = {}) {
         const double begin = log::nowMs();
         while (bars() && log::nowMs() - begin < limit * 1000) {
             if (rest) hover(*rest);
-            for (MSG left; PeekMessageW(&left, hwnd(), WM_MOUSELEAVE, WM_MOUSELEAVE, PM_REMOVE);) {}     // the real one is somewhere else
             pump(10);
         }
         return (log::nowMs() - begin) / 1000;
@@ -81,6 +101,41 @@ TEST(a_resting_mouse_does_not_keep_the_bars_but_one_on_them_does) {
     CHECK_NEAR(f.secondsWithBars(4), 2.5, 0.3);
 }
 
+// The bar goes away from below the mouse, and the mouse does not move.
+TEST(the_button_for_full_screen_does_not_keep_the_bars) {
+    for (const bool list : {false, true}) {
+        Film f;
+        if (list) f.key('L');
+        const ui::Point button = f.middle("full");
+        for (const double begin = log::nowMs(); log::nowMs() - begin < 2700; pump(10)) f.hover(button);
+        POINT at{std::lround(button.x * f.window.scale()), std::lround(button.y * f.window.scale())};
+        ClientToScreen(f.hwnd(), &at);
+        f.click(button);
+        REQUIRE(f.window.size().w > 1000 && f.bars());
+        ScreenToClient(f.hwnd(), &at);
+        const ui::Point rest{at.x / f.window.scale(), at.y / f.window.scale()};
+        CHECK(rest.y < f.place("track").y - 20);            // on the film now
+        CHECK_NEAR(f.secondsWithBars(4, rest), 2.5, 0.3);
+    }
+}
+
+// Between the film and the title Windows says "it has left" of the one after it has reported the other.
+TEST(the_mouse_on_the_title_keeps_the_bars_however_it_got_there) {
+    Film f;
+    const ui::Point title = f.middle("title");
+    POINT at{std::lround(title.x * f.window.scale()), std::lround(title.y * f.window.scale())};
+    ClientToScreen(f.hwnd(), &at);
+    f.hover({300, 200});
+    SendMessageW(f.hwnd(), WM_NCMOUSEMOVE, HTCAPTION, MAKELPARAM(at.x, at.y));
+    SendMessageW(f.hwnd(), WM_MOUSELEAVE, 0, 0);
+    CHECK(f.secondsWithBars(3.2) >= 3.2);
+    f.hover(f.bare());                                      // and the other way round
+    SendMessageW(f.hwnd(), WM_NCMOUSELEAVE, 0, 0);
+    CHECK(f.secondsWithBars(3.2) >= 3.2);
+    SendMessageW(f.hwnd(), WM_MOUSELEAVE, 0, 0);            // out of the window
+    CHECK_NEAR(f.secondsWithBars(4), 2.5, 0.3);
+}
+
 TEST(bars_stay_while_paused) {
     Film f;
     f.hover({300, 200});
@@ -126,6 +181,38 @@ TEST(a_hidden_bar_takes_no_click) {
     }
     pump(50);
     CHECK(!f.player().paused && IsWindow(f.hwnd()) && f.inVideoView());
+}
+
+// A touch on the hidden title: the move that calls the bars and the press arrive together, and nobody has seen the button.
+TEST(a_button_of_the_title_has_to_be_seen_before_it_is_pressed) {
+    Film f;
+    const ui::Point close = f.middle("close"), list = f.middle("switch"), maximize = f.middle("maximize"), forward = f.middle("forward");
+    const auto rest = [&f] {
+        f.hover({300, 200});
+        f.secondsWithBars(4);
+        pump(300);
+        return !f.bars();
+    };
+    for (const ui::Point p : {close, list}) {
+        REQUIRE(rest());
+        f.click(p);
+        CHECK(f.bars());
+        pump(50);
+        REQUIRE(IsWindow(f.hwnd()));
+        CHECK(f.inVideoView());
+    }
+    REQUIRE(rest());
+    POINT at{std::lround(maximize.x * f.window.scale()), std::lround(maximize.y * f.window.scale())};
+    ClientToScreen(f.hwnd(), &at);
+    for (const UINT msg : {WM_NCMOUSEMOVE, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP}) SendMessageW(f.hwnd(), msg, HTMAXBUTTON, MAKELPARAM(at.x, at.y));
+    pump(50);
+    CHECK(f.bars() && !IsZoomed(f.hwnd()));
+    REQUIRE(rest());
+    f.click(forward);                                       // skipping is always at once
+    CHECK_NEAR(f.at(), 52.5, 0.01);
+    pump(200);
+    f.click(list);
+    CHECK(!f.inVideoView());
 }
 
 TEST(without_bars_everything_else_works) {
@@ -243,7 +330,43 @@ TEST(a_double_click_on_the_small_picture_stays_in_the_window) {
     CHECK(f.window.size().w < 1000);
 }
 
-// The engine reports its new size at once and shows a frame in it a little later. Until then the old one fills the place.
+TEST(the_playlist_opens_where_the_film_is) {
+    std::vector<std::wstring> many;
+    for (int i = 1; i <= 30; ++i) many.push_back(std::format(L"C:\\Videos\\Part {}.mp4", i));
+    const auto seen = [](Fixture& f) {
+        const auto& list = f.first<ui::ListView>();
+        const ui::Rect row = list.rowBounds(f.app.playlist().current()), area = list.bounds();
+        return area.h > 0 && row.y >= area.y - 0.5f && row.bottom() <= area.bottom() + 0.5f;
+    };
+    for (const SIZE dips : {SIZE{680, 500}, {960, 620}, {480, 320}}) {
+        Fixture f(dips);
+        f.app.openPaths(many, App::Open::PlayNow);
+        pump(0);
+        REQUIRE(f.inVideoView());                           // the list has never been on show
+        f.key('L');
+        CHECK(seen(f));
+        CHECK(f.shows("row0"));
+    }
+    Film f;
+    f.app.openPaths(many, App::Open::PlayNow);
+    f.key('L');
+    f.key('L');
+    f.app.playIndex(18);
+    f.resize(680, 420);
+    f.key('L');
+    CHECK(seen(f));
+}
+
+TEST(the_menu_row_takes_the_tooltip_away) {
+    Film f({480, 320});
+    f.hover(f.middle("menu"));
+    for (const double begin = log::nowMs(); !ui::tooltipVisible() && log::nowMs() - begin < 1500;) pump(10);
+    REQUIRE(ui::tooltipVisible());
+    f.key(VK_MENU, nullptr, true);
+    CHECK(f.shows("menu6"));
+    CHECK(!ui::tooltipVisible());
+}
+
 // The engine's order: while the film plays one more old frame, the new size, and a frame in it when the film's next one is due. Paused:
 // the new size and at once the frame.
 TEST(the_watch_knows_the_first_frame_in_the_new_size) {
@@ -256,17 +379,31 @@ TEST(the_watch_knows_the_first_frame_in_the_new_size) {
             if (PeekMessageW(&m, ear, kThere, kThere, PM_REMOVE)) return true;
         return false;
     };
+    const auto liesAs = [](IDXGISwapChain1* chain, const ui::Fit& fit) {
+        ui::ComPtr<IDXGISwapChain2> two;
+        DXGI_MATRIX_3X2_F m{};
+        return SUCCEEDED(chain->QueryInterface(IID_PPV_ARGS(&two))) && SUCCEEDED(two->GetMatrixTransform(&m)) &&
+               std::abs(m._11 - fit.sx) < 1e-4f && std::abs(m._22 - fit.sy) < 1e-4f && std::abs(m._31 - fit.x) < 1e-2f && std::abs(m._32 - fit.y) < 1e-2f;
+    };
     for (int round = 0; round < 10; ++round) {
         for (const bool playing : {false, true}) {
             scene::Film film(200, 100);
             film.show(kFilm);
+            const FilmPlace place{{20, 30, 84, 66}, 2.0f};
+            const ui::Fit placed = place.of({200, 100}), then = place.of({64, 36}).then(placed.back());
+            const PictureWatch::Frame old{{200, 100}};
             PictureWatch watch;
-            watch.begin(film.chain(), {64, 36}, playing, ear, kThere);
+            watch.begin(film.chain(), {64, 36}, place, placed, old, playing, ear, kThere);
             if (playing) film.show(kFilm);
             film.resize(64, 36);
             if (playing) CHECK(!hears(50));
+            CHECK(watch.frame() == old || !playing);
+            CHECK(liesAs(film.chain(), then));              // before the frame is there: both reach the screen as one
             film.chain()->Present(0, 0);                    // nothing is drawn: both fall between two looks of the watch
             CHECK(hears(40));
+            CHECK(watch.frame() == (PictureWatch::Frame{{64, 36}, then}));
+            watch.end();
+            CHECK(liesAs(film.chain(), then));              // so do all the next ones
         }
     }
     DestroyWindow(ear);
@@ -284,24 +421,25 @@ TEST(the_view_changes_without_a_black_frame) {
         CHECK_EQ(f.app.player().paused, !late);
         pump(300);
         std::string wrong;
-        for (const char change : {'L', 'L', 'F', 'F', 'L', 'L'}) {
-            f.key(change);
-            const std::optional<ui::Rect> shown = f.find("picture");
-            REQUIRE(shown);
-            const double begin = log::nowMs();
-            double there = begin;                           // since when the new frame is on the screen
-            while (log::nowMs() - begin < late + 150) {
-                f.lateFrame();
-                const bool waits = f.frameAt != 0;
-                if (waits) there = log::nowMs();
-                pump(1);
-                const float y = shown->y + shown->h / 2;
-                const double at = log::nowMs();
-                const uint32_t left = f.colorAt({shown->x + shown->w * 0.4f, y}), right = f.colorAt({shown->x + shown->w * 0.6f, y});
-                if (difference(left, kFilm) <= 3 && difference(right, kRight) <= 3) continue;
-                // The frame and its new place come from two programs and may miss each other by one picture of the screen.
-                if (late && !waits && at - there < 40) continue;
-                wrong += std::format(" {}+{:.0f}ms:{:06x},{:06x}", change, at - begin, left, right);
+        const PlayerState& player = f.app.player();
+        const float shape = static_cast<float>(player.videoWidth) / player.videoHeight;
+        for (const std::string changes : {"L", "L", "F", "F", "L", "L", "LL", "FF", "LF", "LL", "F"}) {         // two: the second comes before the frame of the first
+            for (const char change : changes) {
+                f.key(change);
+                const std::optional<ui::Rect> shown = f.find("picture");
+                REQUIRE(shown);
+                const float w = std::min(shown->w, shown->h * shape), h = w / shape, x = shown->x + shown->w / 2, y = shown->y + shown->h / 2;
+                const std::vector<ui::Point> points{{x - w * 0.1f, y}, {x + w * 0.1f, y}, {x - w * 0.47f, y - h * 0.2f}, {x + w * 0.47f, y - h * 0.2f}, {x - w * 0.3f, y + h * 0.2f}, {x + w * 0.3f, y - h * 0.3f}};
+                const bool quick = changes.size() == 2 && &change == &changes.front();
+                const double begin = log::nowMs();
+                while (log::nowMs() - begin < (quick ? 25 : late + 150)) {
+                    f.lateFrame();
+                    pump(1);
+                    const double at = log::nowMs();
+                    const std::vector<uint32_t> colors = f.colorsAt(points);
+                    for (size_t i = 0; i < points.size(); ++i)
+                        if (difference(colors[i], i % 2 ? kRight : kFilm) > 3) { wrong += std::format(" {}+{:.0f}ms:{}:{:06x}", changes, at - begin, i, colors[i]); break; }
+                }
             }
         }
         std::printf("     frame after %d ms:%s\n", late, wrong.empty() ? " always right" : wrong.c_str());
@@ -311,6 +449,39 @@ TEST(the_view_changes_without_a_black_frame) {
 }
 
 // While the engine has not drawn the new size yet, its old picture fills the new place.
+// The place of a window and its pixels reach the screen on two ways. Between them the monitor is covered.
+TEST(full_screen_comes_and_goes_behind_a_curtain) {
+    if (ways.engineWindow) return;                          // the engine draws in no other window
+    static int moves, covered;
+    static const auto curtains = [](HWND main) {
+        const std::vector<HWND> above = floating(main);
+        return std::ranges::count_if(above, [main](HWND hwnd) {
+            MONITORINFO info{sizeof info};
+            RECT r;
+            GetMonitorInfoW(MonitorFromWindow(main, MONITOR_DEFAULTTONEAREST), &info);
+            GetWindowRect(hwnd, &r);
+            return EqualRect(&r, &info.rcMonitor) && !(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST);
+        });
+    };
+    const auto look = [](HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) -> LRESULT {
+        if (msg == WM_WINDOWPOSCHANGING && !(reinterpret_cast<WINDOWPOS*>(l)->flags & SWP_NOSIZE)) ++moves, covered += curtains(hwnd) == 1;
+        return DefSubclassProc(hwnd, msg, w, l);
+    };
+    Film f;
+    f.app.togglePlay();
+    SetWindowSubclass(f.hwnd(), look, 1, 0);
+    const HWND front = GetForegroundWindow();
+    for (const char* keys : {"F", "F", "F", "L", "F", "\x1B"}) {
+        moves = covered = 0;
+        f.key(static_cast<unsigned char>(*keys));
+        CHECK(moves > 0);
+        CHECK_EQ(covered, moves);
+        CHECK_EQ(curtains(f.hwnd()), 0);
+    }
+    CHECK(GetForegroundWindow() == front);
+    RemoveWindowSubclass(f.hwnd(), look, 1);
+}
+
 TEST(the_engine_gets_the_size_of_the_place) {
     Film f;
     const auto is = [&](std::string_view name) {

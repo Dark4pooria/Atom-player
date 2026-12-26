@@ -7,7 +7,8 @@ namespace ui {
 
 // Something that lies behind a glass, in px of the window it belongs to.
 struct Sheet {
-    struct Place { float x = 0, y = 0, sx = 1, sy = 1, w = 0, h = 0; bool operator==(const Place&) const = default; };   // w, h: cut to it, 0: not
+    // Scaled, then moved. The rest is the part of the window it is cut to, w = 0: not cut.
+    struct Place { float x = 0, y = 0, sx = 1, sy = 1, left = 0, top = 0, w = 0, h = 0; bool operator==(const Place&) const = default; };
     ComPtr<IUnknown> pixels;
     Place place;
     ComPtr<IDCompositionEffect> effect;           // the fade of its layer
@@ -65,7 +66,7 @@ public:
     void attach(HWND hwnd, bool overChildren) { hwnd_ = hwnd; overChildren_ = overChildren; }
     // All of these: true when something changed, and then somebody has to commit it.
     bool show(const Scene&);
-    bool setPicture(IDXGISwapChain*, RECT px, SIZE frame);
+    bool setPicture(IDXGISwapChain*, RECT px, const Fit&);
     bool hasPicture() const { return picture_ != nullptr; }
     bool fade(float opacity, int ms);
     bool fadeLayer(const void* layer, float opacity, int ms);    // of a layer that is in the scene

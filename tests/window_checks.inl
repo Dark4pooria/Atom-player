@@ -60,15 +60,16 @@ struct Fixture : Preview {
         ClientToScreen(hwnd(), &at);
         SendMessageW(hwnd(), WM_MOUSEWHEEL, MAKEWPARAM(0, notches * WHEEL_DELTA), MAKELPARAM(at.x, at.y));
     }
-    std::wstring searchText() {
+    template <class Kind> const Kind& first() {              // of the widgets of this kind
         struct Open : ui::Widget { static const auto& children(const ui::Widget& w) { return w.*&Open::children_; } };
-        const auto find = [](const auto& self, const ui::Widget& w) -> const ui::SearchField* {
-            if (const auto* field = dynamic_cast<const ui::SearchField*>(&w)) return field;
-            for (const auto& child : Open::children(w)) if (const auto* field = self(self, *child)) return field;
+        const auto find = [](const auto& self, const ui::Widget& w) -> const Kind* {
+            if (const auto* wanted = dynamic_cast<const Kind*>(&w)) return wanted;
+            for (const auto& child : Open::children(w)) if (const auto* wanted = self(self, *child)) return wanted;
             return nullptr;
         };
-        return find(find, window.root())->text();
+        return *find(find, window.root());
     }
+    std::wstring searchText() { return first<ui::SearchField>().text(); }
     void drop(const std::vector<std::wstring>& names) {   // as Explorer does with WM_DROPFILES
         std::wstring list;
         for (const std::wstring& name : names) list += name + L'\0';

@@ -5,6 +5,7 @@
 #include "app/about_panel.h"
 #include "app/bars_life.h"
 #include "app/control_bar.h"
+#include "app/curtain.h"
 #include "app/drop_target.h"
 #include "app/effects_panels.h"
 #include "app/glass_title.h"
@@ -39,14 +40,15 @@ struct MainWindow::Impl {
 
     // The two views, the picture and the bars over it (main_window_views.cpp)
     void showLibrary(bool);
+    void changeView(bool toLibrary);                         // without a word to the engine
     void showMenuBar(bool);
     void setFullscreen(bool);
     void coverScreen(bool);                                 // only the window itself
+    void closeCurtain();
     void arrange(ui::Size);
     void placeSign();
     void showPicture();                                     // where it belongs now, in the way it is drawn
     void sizePicture();                                     // tells the engine
-    void frameShown(bool inNewSize);                        // what `watch` has waited for, or it has given up
     void refreshControls(uint32_t changes);                 // of the bar on show
     void showBars(bool come, int ms);
     BarsLife::Stay whatKeepsBars();
@@ -61,6 +63,7 @@ struct MainWindow::Impl {
     // Input (main_window_input.cpp)
     std::optional<LRESULT> frameMessage(UINT, WPARAM, LPARAM);   // the parts of the window that Windows treats as its frame
     std::optional<LRESULT> mouseMessage(UINT, WPARAM, LPARAM);
+    bool tooEarly(POINT screen) const;
     LRESULT hitTest(POINT screen) const;
     void captionButton(ui::CaptionButtons::Button);
     ui::CaptionButtons* captionsOnShow() const;             // none while the bars are away
@@ -115,13 +118,19 @@ struct MainWindow::Impl {
     bool filesOver = false;                                 // dragged, not dropped yet
     int menusOpen = 0;
     bool libraryAtPress = true;                             // the view in which the left button went down
+    bool onFrame = false;                                   // the mouse was last reported on the title, not on the content
     std::vector<std::wstring> atStart, incoming;
     double lastBatch = -1e9;
     std::optional<double> timerAt;
-    // The size that the engine shall have, that it has last reported, and of the frame that is on the screen meanwhile.
-    SIZE wantedPicture{}, reportedPicture{}, shownPicture{};
+    // The size that the engine shall have, was last told to have, and has last reported.
+    SIZE wantedPicture{}, askedPicture{}, reportedPicture{};
+    PictureWatch::Frame shownFrame;                         // on the screen
     bool pictureLags = false;                               // that frame is still for the other view, or for the window before full screen
+    IDXGISwapChain* shownChain = nullptr;                   // only to be compared
+    FilmPlace filmPlace;
+    ui::Fit placed;                                         // the scale of our own tree. With the matrix of the frame it makes what is seen
     PictureWatch watch;
+    Curtain curtain;
     bool sizeWaits = false;                                 // kSizePicture is on its way
     bool baseShown = true, engineDraws = false;             // the window's own pixels; the engine in its own window
     HMONITOR monitor = nullptr;
