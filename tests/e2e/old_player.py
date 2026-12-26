@@ -7,13 +7,16 @@ BAR_HEIGHT, TIME_LEFT, TIME_WIDTH = 36, 230, 45         # DIPs, in a window of 8
 
 
 class OldPlayer(Player):
-    def video_area(self) -> Image:
+    def film_window(self) -> int:
         """The engine has a window of its own there."""
         found = [h for h in win32.child_windows(self.main) if win32.class_name(h) == "mpv" and win32.user32.IsWindowVisible(h)]
         if not found:
             raise AssertionError("no visible video window")
+        return found[0]
+
+    def video_area(self) -> Image:
         left, top, _, _ = win32.client_rect(self.main)
-        x, y, width, height = win32.client_rect(found[0])
+        x, y, width, height = win32.client_rect(self.film_window())
         return self.screenshot().crop(x - left, y - top, width, height)
 
     def time_shown(self) -> Image:

@@ -177,7 +177,7 @@ void MainWindow::Impl::sizePicture() {
             watch.end();
             shownFrame = watch.frame();
         }
-    } else if (app.pictureChain() && (!same(shownFrame.size, wantedPicture) || !same(askedPicture, wantedPicture))) {
+    } else if (player.hasVideo && app.pictureChain() && (!same(shownFrame.size, wantedPicture) || !same(askedPicture, wantedPicture))) {
         if (watch.running() && !(watch.frame() == shownFrame)) showPicture();                    // a frame came since the tree was told
         watch.begin(app.pictureChain(), wantedPicture, filmPlace, placed, shownFrame, player.loaded && !player.paused && !player.atEnd, window.hwnd(), kFrameShown);
     }

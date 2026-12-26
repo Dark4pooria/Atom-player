@@ -78,7 +78,7 @@ def timed_skips(player: Player, aim: int, taps: list[tuple[int, int]], every: fl
     first, exact = [], []
     on_top(player)
     time.sleep(0.5)
-    with screen.Eye(player.main) as eye:
+    with screen.Eye(player.film_window()) as eye:
         for key, frames in taps:
             before, aim, begin = aim, aim + frames, time.perf_counter()
             player.press(key)
@@ -174,7 +174,7 @@ def film(env: Env, controls=False) -> Values:
         on_top(player)
         player.press("F")
         player.wait("fullscreen", on=1)
-        with controls_kept(player) if controls else nullcontext(), screen.Eye(player.main) as eye:
+        with controls_kept(player) if controls else nullcontext(), screen.Eye(player.film_window()) as eye:
             time.sleep(lengths.settle)
             seen = eye.watch(lengths.film)
     came = [s for before, s in zip([None, *seen], seen) if s.frame is not None and (before is None or before.frame != s.frame)]

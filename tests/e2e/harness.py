@@ -388,6 +388,10 @@ class Player:
         """The position in the control bar. Quick: for its place it asks the player only once."""
         return self.screenshot().crop(*(self._places.get("time") or self.place("time")))
 
+    def film_window(self) -> int:
+        """The one that the video fills."""
+        return self.main
+
     def video_area(self) -> Image:
         """The video with its black bars, and with whatever lies over it."""
         self.read_log()                 # without waiting for the player, for this is asked all the time
