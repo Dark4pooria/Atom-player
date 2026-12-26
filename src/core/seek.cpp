@@ -10,7 +10,7 @@ void SeekController::reset() { *this = SeekController{}; }
 void SeekController::previewAlways() { previewAlways_ = true; }
 
 void SeekController::setPosition(double seconds, double lag) {
-    if (target_ || (landed_ && seconds <= position_ && seconds >= position_ - lag)) return;
+    if (target_ || (landed_ && seconds <= position_ + kRounding && seconds >= position_ - lag)) return;
     position_ = seconds;
     landed_ = false;
 }

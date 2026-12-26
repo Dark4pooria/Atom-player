@@ -349,6 +349,20 @@ TEST(seek_a_report_a_little_behind_does_not_move_a_landed_position) {
     CHECK_EQ(c.displayPosition(), 62.0);
 }
 
+// The engine gets a target with six decimals, so what it reports may be up to half a microsecond ahead.
+TEST(seek_a_rounded_report_does_not_move_a_landed_position) {
+    constexpr double kLag = 0.25, kRounded = 0.0000005;
+    auto c = at(42.5);
+    for (int i = 1; i <= 6; ++i) {
+        const double target = i % 2 ? 52.5 : 42.5, now = i * 500;
+        CHECK(is(c.skip(i % 2 ? 10 : -10, kFile, now).command, target, true));
+        c.onPlaybackRestart(now + 40);
+        c.setPosition(target + kRounded, kLag);
+        c.setPosition(target - 0.18, kLag);
+        CHECK_EQ(c.displayPosition(), target);
+    }
+}
+
 TEST(seek_held_key) {
     constexpr int kTaps = 61;                           // every 33 ms for 2 s
     for (const double exactMs : {120.0, 1100.0}) {

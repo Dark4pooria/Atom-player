@@ -52,6 +52,7 @@ public:
 private:
     static constexpr double kRestartTimeoutMs = 3000;   // a missing restart must not block for ever
     static constexpr double kEndTolerance = 0.1;        // seconds: this close to the end a skip towards it does nothing
+    static constexpr double kRounding = 1e-6;           // the engine gets targets with six decimals, so a report may be this far ahead
 
     struct Landing { double seconds = 0; bool hitStart = false, hitEnd = false; };
     static Landing clampTo(SeekRange range, double seconds);
