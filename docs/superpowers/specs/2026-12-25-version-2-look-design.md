@@ -74,6 +74,9 @@ for files that want to open something else. New are only these:
 - **`ATOM_TEST`**, a variable of the environment, knows three words: `bare` (no bars and signs), `solid` (no blur), `engine-window` (the
   engine's own window). Each only chooses between ways that are built in and that Windows or the graphics card can choose as well. It takes no
   path, no address, no option of the engine and no number; every other word means nothing. Whoever can set it for the program gains nothing.
+- **`ATOM_AO`**, which 1.0.0 passed on to the engine as it was, knows two words now: `null` (silent) and `pcm` (the sound goes into a file, for
+  the test that listens to every format). `pcm` counts only in a program that was started with `--log`: the environment alone cannot make the
+  player write anything about opened files to disk.
 - **The display stays on** while something plays, with the ordinary request of every video player (`SetThreadExecutionState`), taken back on pause,
   at the end, on stop and when the program ends; Windows drops it by itself if the program dies. 1.0.0 did the same through the engine.
 

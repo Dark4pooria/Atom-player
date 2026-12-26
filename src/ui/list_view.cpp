@@ -63,6 +63,8 @@ struct ListView::Impl {
     }
     void glide() {                                              // one step per frame, paced by the display
         if (scroll == target) return;
+        // A frame may be painted in two parts, and the list lies at one place in both. The step in the first has asked for the next frame.
+        if (GetUpdateRect(list.window()->hwnd(), nullptr, FALSE)) return list.invalidate();
         const double now = nowMs(), dt = std::clamp(now - std::exchange(frameAt, now), 1.0, 50.0);
         scroll += (target - scroll) * (1 - std::exp(-dt / 45));
         if (std::abs(target - scroll) < 0.3) scroll = target;

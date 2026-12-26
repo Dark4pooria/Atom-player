@@ -441,6 +441,48 @@ TEST(list_scrolls) {
     CHECK_EQ(firstRow(), size_t{100000 - 10});
 }
 
+// A button below the list repaints while it glides: that frame is painted in two parts, and its shadow reaches into the list.
+TEST(a_gliding_list_stands_still_within_a_frame) {
+    struct Rows : ListView::Model {
+        std::vector<float> scrolls;               // where the list was, by every row that was painted
+        size_t count() const override { return 1000; }
+        void paintRow(Painter&, size_t row, Rect r, bool, bool) override { scrolls.push_back(row * theme::row - r.y); }
+    } rows;
+    struct Counting : Window { int parts = 0; void onPaint(Painter&, Size) override { ++parts; } } window;
+    REQUIRE(window.create({.exStyle = WS_EX_TOOLWINDOW, .bounds = {40, 40, 640, 640}, .activates = false}));
+    auto* list = window.root().emplace<ListView>();
+    list->setBounds({0, 0, 200, 150});
+    list->model = &rows;
+    list->modelChanged();
+    auto* button = window.root().emplace<Widget>();
+    button->setBounds({60, 143, 40, 60});
+    ShowWindow(window.hwnd(), SW_SHOWNOACTIVATE);
+    pump(80);
+    const RECT middle = window.toScreen({100, 75, 0, 0});
+    SendMessageW(window.hwnd(), WM_MOUSEWHEEL, MAKEWPARAM(0, -120), MAKELPARAM(middle.left, middle.top));
+    int moves = 0, inTwoParts = 0, torn = 0;
+    float at = 0;
+    for (int still = 0; still < 5 && moves < 500;) {
+        rows.scrolls.clear();
+        window.parts = 0;
+        button->invalidate();
+        UpdateWindow(window.hwnd());
+        REQUIRE(!rows.scrolls.empty());
+        const auto [least, most] = std::ranges::minmax(rows.scrolls);
+        torn += most - least > 0.01f;
+        still = most == at ? still + 1 : 0;
+        moves += most != at;
+        inTwoParts += window.parts == 2 && most != at;
+        at = most;
+        Sleep(5);
+    }
+    std::printf("  %d steps to %.1f, %d of them painted in two parts, %d torn\n", moves, at, inTwoParts, torn);
+    CHECK_EQ(torn, 0);
+    CHECK(moves >= 5 && inTwoParts >= 5);         // it still glides
+    CHECK_NEAR(list->rowBounds(0).y, -at, 0.5);
+    CHECK(at >= theme::row);
+}
+
 TEST(wheel_bubbles_to_parents) {
     struct Outer : Widget { int seen = 0; bool onWheel(const MouseEvent&) override { ++seen; return true; } };
     Pad pad;

@@ -12,6 +12,7 @@ namespace {
 
 enum class Pretended { Nothing, No, Yes };
 std::atomic<Pretended> pretended = Pretended::Nothing;
+std::atomic<HMONITOR> pretendedMonitor = nullptr;
 std::atomic<bool> pretendedLoss = false;
 
 std::vector<DISPLAYCONFIG_PATH_INFO> activePaths() {
@@ -45,16 +46,20 @@ bool runsInHdr(const DISPLAYCONFIG_PATH_INFO& path) {
 }  // namespace
 
 bool shownInHdr(HWND window) {
-    if (const Pretended answer = pretended; answer != Pretended::Nothing) return answer == Pretended::Yes;
+    const HMONITOR shows = MonitorFromWindow(GetAncestor(window, GA_ROOT), MONITOR_DEFAULTTONEAREST);
+    if (const Pretended answer = pretended; answer != Pretended::Nothing) return answer == Pretended::Yes && (!pretendedMonitor || pretendedMonitor == shows);
     MONITORINFOEXW monitor{};
     monitor.cbSize = sizeof monitor;
-    if (!GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor)) return false;
+    if (!GetMonitorInfoW(shows, &monitor)) return false;
     for (const DISPLAYCONFIG_PATH_INFO& path : activePaths())       // several, if monitors show the same
         if (leadsTo(path, monitor.szDevice) && runsInHdr(path)) return true;
     return false;
 }
 
-void pretendHdr(std::optional<bool> answer) { pretended = !answer ? Pretended::Nothing : *answer ? Pretended::Yes : Pretended::No; }
+void pretendHdr(std::optional<bool> answer, HMONITOR only) {
+    pretendedMonitor = only;
+    pretended = !answer ? Pretended::Nothing : *answer ? Pretended::Yes : Pretended::No;
+}
 
 bool deviceLost(ID3D11Device* device) { return pretendedLoss || device->GetDeviceRemovedReason() != S_OK; }
 void pretendDeviceLost(bool lost) { pretendedLoss = lost; }

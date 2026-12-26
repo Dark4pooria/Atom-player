@@ -57,7 +57,7 @@ ULONG wishesOfThisThread() {
 }
 
 struct Pretend {            // that the monitor runs in HDR, or that it does not
-    explicit Pretend(bool hdr) { pretendHdr(hdr); }
+    explicit Pretend(bool hdr, HMONITOR only = nullptr) { pretendHdr(hdr, only); }
     ~Pretend() { pretendHdr({}); }
 };
 
@@ -492,6 +492,38 @@ TEST(an_hdr_monitor_gets_the_engines_window) {
     REQUIRE(s.open(corners()));
     CHECK_EQ(s.player().drawing(), Drawing::Window);
     CHECK_EQ(s.corners("RGBW"), "RGBW");
+}
+
+// The player asks for the engine's place. In Composition that is one point in the upper left corner of the window, which may lie on another monitor.
+TEST(hdr_is_asked_for_the_monitor_of_the_whole_window) {
+    if (way == Drawing::Window) return;
+    std::vector<std::pair<HMONITOR, RECT>> monitors;
+    EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR monitor, HDC, RECT* place, LPARAM list) {
+        reinterpret_cast<decltype(monitors)*>(list)->push_back({monitor, *place});
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&monitors));
+    for (const auto& [most, place] : monitors) {
+        for (const POINT corner : {POINT{place.left - 100, place.top + 100}, POINT{place.left + 100, place.top - 100}}) {     // coming from the left, from above
+            const HMONITOR other = MonitorFromPoint(corner, MONITOR_DEFAULTTONULL);
+            if (!other || other == most) continue;
+            const HWND window = CreateWindowExW(WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP, corner.x, corner.y, 400, 400, nullptr, nullptr, nullptr, nullptr);     // never shown
+            const HWND host = CreateWindowExW(0, L"STATIC", L"", WS_CHILD, 0, 0, 1, 1, window, nullptr, nullptr, nullptr);
+            CHECK(MonitorFromWindow(window, MONITOR_DEFAULTTONULL) == most);
+            CHECK(MonitorFromWindow(host, MONITOR_DEFAULTTONULL) == other);
+            {
+                const Pretend hdr(true, most);
+                CHECK(shownInHdr(host));
+            }
+            {
+                const Pretend hdr(true, other);
+                CHECK(!shownInHdr(host));
+            }
+            DestroyWindow(window);
+            return;
+        }
+    }
+    std::printf("  needs two monitors side by side\n");
+    throw atom::test::Skip{};
 }
 
 // Measured with 1.0.0: display and PC stay on while a film or a sound file plays, and may sleep when it is paused, at its end and closed.
