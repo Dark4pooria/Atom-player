@@ -564,7 +564,6 @@ TEST(the_view_changes_without_a_black_frame) {
     }
 }
 
-// While the engine has not drawn the new size yet, its old picture fills the new place.
 // The place of a window and its pixels reach the screen on two ways. Between them the monitor is covered.
 TEST(full_screen_comes_and_goes_behind_a_curtain) {
     if (ways.engineWindow) return;                          // the engine draws in no other window
@@ -598,6 +597,7 @@ TEST(full_screen_comes_and_goes_behind_a_curtain) {
     RemoveWindowSubclass(f.hwnd(), look, 1);
 }
 
+// While the engine has not drawn the new size yet, its old picture fills the new place.
 TEST(the_engine_gets_the_size_of_the_place) {
     Film f;
     const auto is = [&](std::string_view name) {
@@ -616,6 +616,29 @@ TEST(the_engine_gets_the_size_of_the_place) {
     SetWindowPos(f.hwnd(), nullptr, 0, 0, 800, 500, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     pump(20);
     is("picture");
+}
+
+// An engine without a film draws nothing, so its picture never gets the new size. Nobody may wait for that.
+TEST(an_empty_window_waits_for_no_frame) {
+    if (ways.engineWindow) return;
+    const auto busyMs = [] {
+        FILETIME created, ended, kernel, user;
+        GetProcessTimes(GetCurrentProcess(), &created, &ended, &kernel, &user);
+        const auto ms = [](const FILETIME& t) { return (static_cast<uint64_t>(t.dwHighDateTime) << 32 | t.dwLowDateTime) / 1e4; };
+        return ms(kernel) + ms(user);
+    };
+    Fixture f;
+    pump(300);
+    fakeEngine.step = true;
+    SetWindowPos(f.hwnd(), nullptr, 0, 0, 800, 500, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    pump(60);                                               // the window draws itself
+    const double before = busyMs();
+    pump(150);
+    const double busy = busyMs() - before;
+    std::printf("     %.0f ms of work in 150 ms\n", busy);
+    CHECK(busy < 50);
+    fakeEngine.step = false;
+    fakeEngine.steps.clear();
 }
 
 TEST(the_base_is_given_back_in_the_video_view) {
