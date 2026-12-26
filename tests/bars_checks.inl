@@ -382,7 +382,7 @@ TEST(the_sign_is_there_within_a_frame) {
         stage.at(300);
         stage.paintNow();
         pump(20);
-        const Shot before = i == 0 ? capture(stage.hwnd()) : Shot{};
+        const Shot before = i == 0 ? settled(stage.hwnd()) : Shot{};
         const double start = now();
         SendMessageW(stage.hwnd(), WM_KEYDOWN, VK_RIGHT, 0);
         stage.paintNow();                                               // what the next message in the queue brings
@@ -448,7 +448,7 @@ TEST(the_menu_row_floats_and_walks) {
 
     const auto look = [&] {
         stage.paintNow();
-        return capture(stage.hwnd());
+        return settled(stage.hwnd());
     };
     const Shot quiet = look();
     stage.menus->focus(true);                                           // Alt: the first title waits
