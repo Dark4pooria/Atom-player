@@ -46,14 +46,15 @@ No administrator rights needed. Windows may show an "unknown publisher" warning,
 | Ctrl + O, Ctrl + Shift + O | Open files, open a folder |
 | Ctrl + U | Add a subtitle file |
 | Ctrl + F | Search |
+| Alt or F10 | Menus. The menu button and a right click on the film open the same ones |
 
 The play, stop, next and previous keys of a keyboard or headset work too.
 
 ## Glass
 
 The bars show the film behind them, blurred. If you prefer plain dark bars, switch off "Transparency effects" in the settings of Windows:
-Personalisation, Colours. The player also does without the blur while Windows saves energy, in a high contrast theme, over a remote connection, and on
-PCs whose graphics card cannot do it. All controls stay the same.
+Personalisation, Colours. The player also does without the blur while Windows saves energy, in a high contrast theme, over a remote connection, on a
+screen in HDR mode, and on PCs whose graphics card cannot do it. All controls stay the same.
 
 ## Security
 

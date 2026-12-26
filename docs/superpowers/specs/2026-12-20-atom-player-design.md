@@ -2,6 +2,9 @@
 
 Approved by the user on 2026-12-20 (approach, look and downloads), with one added priority: **the arrow keys must skip exactly 10 seconds**.
 
+**This is version 1.0.0.** Functions, keys, security, updates and speed still hold. The look, the window layout and the way the picture gets into the
+window are replaced by [the design of 2.0](2026-12-25-version-2-look-design.md).
+
 ## Why
 The user likes VLC's dark macOS skin but is on Windows. They want a VLC-class player that feels like that skin: light, very responsive, slick and professional, with an installer in the same visual language. References: `docs/reference/*.jpg`.
 

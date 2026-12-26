@@ -55,12 +55,12 @@ Sound, video and subtitle panels and all menus are glass too.
 
 The engine can draw into a swap chain that the program shows itself (`d3d11-output-mode=composition`, `d3d11-composition-size`,
 `display-swapchain`). Then video, blur and controls lie in one composition tree of one window, and Windows blurs on the graphics card.
-This is tried first in a throwaway program. If it costs smoothness, colour (HDR) or arrow-key speed, the engine keeps its own window and the
-glass bars become owned windows with the host backdrop, as the full-screen bar is today.
+This was tried first in a throwaway program, cost neither smoothness nor arrow-key speed, and is what was built. Where it cannot work, and on
+a screen in HDR mode, the engine keeps a window of its own. The same controls then lie above it, at the same places, on solid glass.
 
 - No glass is in the tree while the controls are away: playback then costs what it costs in 1.0.0.
 - Solid `#26272b` in place of the blur when Windows' transparency effects are off, in energy saver, in high contrast, in a remote session,
-  or when the blur cannot be made.
+  on a screen in HDR mode, or when the blur cannot be made.
 
 ## Security
 
