@@ -83,8 +83,7 @@ def plays_with_little_load(env: Env):
 
 def the_timeline_seeks_by_click_and_drag(env: Env):
     with env.paused(CLIP) as (player, _):
-        bar = player.control_bar()
-        x, y = bar.width * 0.55, win32.client_rect(player.main)[3] - bar.height / 2
+        x, y = player.point_in("track", across=0.55)
         player.click(x, y)
         clicked = player.wait_quiet("seek", 0.4)
         check(clicked.number("exact") == 1 and 5 < clicked.number("target") < 115, f"a click on the timeline gave: {clicked}")

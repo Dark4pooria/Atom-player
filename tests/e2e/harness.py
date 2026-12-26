@@ -13,6 +13,8 @@ Log lines the tests rely on (times in seconds, switches 0 or 1; values with spac
     repeat mode=off|one|all                     loop stage=off|a|active a=1.000 b=3.000
     rotate degrees=90                           mirror h=1 v=0                  subtitle id=1 | file=a.srt | delay=0.050
     fullscreen on=1                             view library=1                  exit code=0
+    places view=video scale=1.50 play=x,y,w,h ...                               where everything on show lies, in client pixels
+    bars shown=1                                sign text=+30 s                 drawing way=window why=...
 """
 import os
 import re
@@ -27,7 +29,6 @@ import oracle
 import win32
 from image import Image
 
-BAR_HEIGHT = 36         # DIPs, theme::controlBarHeight
 WINDOW_PROPERTY = "AtomPlayer.Main"
 NO_UPDATES = "--update-feed=http://127.0.0.1:9/latest"     # nobody answers there. Without it the player asks GitHub after 20 s.
 FIELD = re.compile(r'([\w-]+)=("[^"]*"|.*?)(?=\s+[\w-]+=|\s*$)')
@@ -75,6 +76,9 @@ class Event:
         return " ".join([f"{self.ms:.0f}", self.tag, *(f"{name}={value}" for name, value in self.fields.items())])
 
 
+Place = tuple[int, int, int, int]       # x, y, width, height
+
+
 @dataclass(frozen=True)
 class Usage:
     cpu_percent: float          # of the whole processor, as Task Manager shows it
@@ -86,20 +90,23 @@ class Player:
     """with Player(exe, [files], folder) as player: ...
 
     Waiting looks at log lines written since the last input (mark). Inputs set the mark themselves.
+    aside: gets a small place behind all other windows; otherwise it stays where it opens.
+    switches: words for ATOM_TEST, "bare" (no bars and signs over the picture), "solid" (no blur), "engine-window" (the engine's own window).
     """
 
-    def __init__(self, exe: Path, files=(), folder: Path = Path("."), arguments=(), new_window=True, size=(800, 520), sound="null"):
+    def __init__(self, exe: Path, files=(), folder: Path = Path("."), arguments=(), new_window=True, size=(800, 520), sound="null", switches=(), aside=True):
         folder.mkdir(parents=True, exist_ok=True)
-        self.folder, self.size = folder, size
+        self.folder, self.size, self.aside = folder, size, aside
         self.log_file = folder / "player.log"
         self.log_file.unlink(missing_ok=True)
         self.events: list[Event] = []
         self.mark = 0
         self._read_to = 0
+        self._places: dict[str, Place] = {}
         self._main = 0
         self._modifiers: set[str] = set()       # that the test has pressed
         self.command = [sys.executable, str(exe)] if exe.suffix == ".py" else [str(exe)]
-        self.environment = os.environ | {"ATOM_AO": sound}
+        self.environment = os.environ | {"ATOM_AO": sound, "ATOM_TEST": ",".join(switches)}
         self._work = folder if sound == "pcm" else None         # the engine writes audiodump.wav into the current folder
         self.process = self._start([*map(str, files), NO_UPDATES, *arguments, *(["--new-window"] if new_window else [])])
         self._job = win32.kill_with_me(int(self.process._handle))
@@ -113,7 +120,8 @@ class Player:
     def __enter__(self) -> "Player":
         try:
             self.wait("window-shown", timeout=10, since=0)
-            self._move_aside()
+            if self.aside:
+                self._move_aside()
         except BaseException:
             self.kill()
             raise
@@ -131,6 +139,7 @@ class Player:
         want = round(self.size[0] * factor), round(self.size[1] * factor)
         win32.place(self.main, 40, 40, *want)
         win32.wait_until(lambda: win32.window_rect(self.main)[2:] == want, 2)
+        win32.let_finish(self.main)
 
     # ------------------------------------------------------------------------------------------------ life and log
 
@@ -163,7 +172,10 @@ class Player:
                 complete = file.read().rpartition(b"\n")[0]
             if complete:
                 self._read_to += len(complete) + 1
-                self.events += filter(None, map(Event.parse, complete.decode("utf-8", "replace").splitlines()))
+                new = [*filter(None, map(Event.parse, complete.decode("utf-8", "replace").splitlines()))]
+                self.events += new
+                if shown := [event for event in new if event.tag == "places"]:
+                    self._places = {name: tuple(map(int, at.split(","))) for name, at in shown[-1].fields.items() if at.count(",") == 3}
         return self.events
 
     def set_mark(self) -> int:
@@ -229,20 +241,36 @@ class Player:
         return self._main
 
     def other_windows(self) -> list[int]:
-        """Panels, menus, the full-screen bar: everything but the main window, front to back."""
+        """Panels and menus: everything but the main window, front to back."""
         return [h for h in win32.process_windows(self.process.pid) if h != self.main]
 
     def wait_window(self, timeout=2) -> int:
-        """The front-most window besides the main window."""
+        """The front-most panel or menu."""
         if not win32.wait_until(self.other_windows, timeout):
             raise AssertionError("no panel or menu opened")
         return self.other_windows()[0]
 
-    def video_window(self) -> int:
-        found = [h for h in win32.child_windows(self.main) if win32.class_name(h) == "mpv" and win32.user32.IsWindowVisible(h)]
-        if not found:
-            raise AssertionError("no visible video window")
-        return found[0]
+    def places(self) -> dict[str, Place]:
+        """What is on show and where, by the names of src/app/places.h, once the player has finished what it is at."""
+        win32.let_finish(self.main)
+        self.read_log()
+        return self._places
+
+    def place(self, name: str, timeout: float = 2) -> Place:
+        if not win32.wait_until(lambda: name in self.places(), timeout):
+            raise AssertionError(f"'{name}' is not on show, only {', '.join(self._places) or 'nothing'}")
+        return self._places[name]
+
+    def point_in(self, name: str, across: float = 0.5, down: float = 0.5) -> tuple[float, float]:
+        x, y, width, height = self.place(name)
+        return x + width * across, y + height * down
+
+    def show_bars(self) -> None:
+        """Moves the mouse a little over the middle of the picture, as a person does who looks for the controls."""
+        _, _, width, height = win32.client_rect(self.main)
+        for step in range(2):
+            self.move(width / 2 + 10 * step, height / 2)
+        self.place("play")
 
     def dips(self, length: float) -> int:
         return round(length * win32.scale(self.main))
@@ -277,10 +305,14 @@ class Player:
         for letter in text.upper():
             self.press(letter)
 
-    def menu(self, keys: str, x: float | None = None, y: float | None = None) -> None:
-        """Opens the context menu and walks it by first letters. A new line is Enter: "V\nM\n" = Video, Mirror horizontally."""
-        _, _, width, height = win32.client_rect(self.main)
-        self.click(x or width / 2, y or height / 2, button="right")
+    def menu(self, keys: str, button: str = "") -> None:
+        """Opens the whole menu, with the right mouse button or with a button of the player, and walks it by first letters.
+        A new line is Enter: "V\nM\n" = Video, Mirror horizontally."""
+        if button:
+            self.click_on(button)
+        else:
+            _, _, width, height = win32.client_rect(self.main)
+            self.click(width / 2, height / 2, button="right")
         self.wait_window()
         for key in keys:
             time.sleep(0.05)
@@ -321,6 +353,9 @@ class Player:
             win32.post(target, again, held, at)
             win32.post(target, up, 0, at)
 
+    def click_on(self, name: str, across: float = 0.5, down: float = 0.5) -> None:
+        self.click(*self.point_in(name, across, down))
+
     def drag(self, start: tuple[float, float], end: tuple[float, float], steps=12, pause=0.02, window: int | None = None) -> None:
         self.set_mark()
         target = window or self.main
@@ -345,17 +380,27 @@ class Player:
     def screenshot(self, window: int | None = None) -> Image:
         return win32.capture(window or self.main)
 
-    def control_bar(self) -> Image:
-        whole = self.screenshot()
-        height = self.dips(BAR_HEIGHT)
-        return whole.crop(0, whole.height - height, whole.width, height)
+    def picture_of(self, name: str) -> Image:
+        return self.screenshot().crop(*self.place(name))
+
+    def time_shown(self) -> Image:
+        """The position in the control bar. Quick: for its place it asks the player only once."""
+        return self.screenshot().crop(*(self._places.get("time") or self.place("time")))
 
     def video_area(self) -> Image:
-        """What the video window shows, black bars included, cut out of the main window."""
-        whole = self.screenshot()
-        left, top, _, _ = win32.client_rect(self.main)
-        x, y, width, height = win32.client_rect(self.video_window())
-        return whole.crop(x - left, y - top, width, height)
+        """The video with its black bars, and with whatever lies over it."""
+        self.read_log()                 # without waiting for the player, for this is asked all the time
+        if "picture" not in self._places:
+            raise AssertionError("no picture on show")
+        return self.screenshot().crop(*self._places["picture"])
+
+    def uncovered(self) -> Image:
+        """The part of the video between the title and the control bar, or all of it while they are away."""
+        area, places = self.video_area(), self._places
+        x, y, width, height = places["picture"]
+        top = max([y, *(places[name][1] + places[name][3] + self.dips(12) for name in ("title", "menu0") if name in places)])
+        bottom = min([y + height, *(places[name][1] - self.dips(12) for name in ("time", "play") if name in places)])
+        return area.crop(0, top - y, width, bottom - top)
 
     def picture(self, aspect: float = 16 / 9) -> Image:
         """The video without the black bars, for a picture of the given shape on screen."""

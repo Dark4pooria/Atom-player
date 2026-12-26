@@ -12,7 +12,7 @@ gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 psapi = ctypes.WinDLL("psapi", use_last_error=True)
 
-WM_CLOSE, WM_DROPFILES = 0x0010, 0x0233
+WM_NULL, WM_CLOSE, WM_DROPFILES = 0x0000, 0x0010, 0x0233
 WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP = 0x0100, 0x0101, 0x0104, 0x0105
 WM_MOUSEMOVE, WM_MOUSEWHEEL = 0x0200, 0x020A
 BUTTON_MESSAGES = {"left": (0x0201, 0x0202, 0x0203, 1), "right": (0x0204, 0x0205, 0x0206, 2)}   # down, up, double click, held flag
@@ -21,10 +21,12 @@ VK_RETURN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_ESCAPE, VK_SPACE = 0x0D, 0x10, 0x11
 VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN, VK_F11 = 0x25, 0x26, 0x27, 0x28, 0x7A
 EXTENDED_KEYS = {VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN, 0x21, 0x22, 0x23, 0x24, 0x2D, 0x2E}
 
-SWP_NOACTIVATE, SWP_ASYNCWINDOWPOS, HWND_BOTTOM = 0x0010, 0x4000, 1
+SWP_NOACTIVATE, SWP_ASYNCWINDOWPOS, HWND_BOTTOM, HWND_TOPMOST = 0x0010, 0x4000, 1, -1
 PW_RENDERFULLCONTENT = 2
+SRCCOPY = 0x00CC0020
 CWP_SKIPINVISIBLE, CWP_SKIPDISABLED, CWP_SKIPTRANSPARENT = 1, 2, 4
 MONITOR_DEFAULTTONEAREST = 2
+SMTO_ABORTIFHUNG = 2
 
 
 class BitmapInfo(ctypes.Structure):
@@ -53,6 +55,7 @@ def _declare(library, name, result, *arguments):
 
 
 EnumProc = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+MonitorProc = ctypes.WINFUNCTYPE(w.BOOL, w.HMONITOR, w.HDC, ctypes.POINTER(w.RECT), w.LPARAM)
 for declaration in [
     (user32, "EnumWindows", w.BOOL, EnumProc, w.LPARAM), (user32, "EnumChildWindows", w.BOOL, w.HWND, EnumProc, w.LPARAM),
     (user32, "GetWindowThreadProcessId", w.DWORD, w.HWND, ctypes.POINTER(w.DWORD)), (user32, "IsWindowVisible", w.BOOL, w.HWND),
@@ -61,14 +64,17 @@ for declaration in [
     (user32, "GetWindowRect", w.BOOL, w.HWND, ctypes.POINTER(w.RECT)), (user32, "GetClientRect", w.BOOL, w.HWND, ctypes.POINTER(w.RECT)),
     (user32, "ClientToScreen", w.BOOL, w.HWND, ctypes.POINTER(w.POINT)), (user32, "GetDpiForWindow", w.UINT, w.HWND),
     (user32, "ChildWindowFromPointEx", w.HWND, w.HWND, w.POINT, w.UINT),
+    (user32, "SendMessageTimeoutW", ctypes.c_ssize_t, w.HWND, w.UINT, w.WPARAM, ctypes.c_void_p, w.UINT, w.UINT, ctypes.POINTER(ctypes.c_size_t)),
     (user32, "PostMessageW", w.BOOL, w.HWND, w.UINT, w.WPARAM, w.LPARAM), (user32, "MapVirtualKeyW", w.UINT, w.UINT, w.UINT),
     (user32, "SetWindowPos", w.BOOL, w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.UINT),
     (user32, "PrintWindow", w.BOOL, w.HWND, w.HDC, w.UINT), (user32, "GetDC", w.HDC, w.HWND), (user32, "ReleaseDC", ctypes.c_int, w.HWND, w.HDC),
     (user32, "AttachThreadInput", w.BOOL, w.DWORD, w.DWORD, w.BOOL), (user32, "SetKeyboardState", w.BOOL, ctypes.c_char_p),
     (user32, "MonitorFromWindow", w.HMONITOR, w.HWND, w.DWORD), (user32, "GetMonitorInfoW", w.BOOL, w.HMONITOR, ctypes.POINTER(MonitorInfo)),
+    (user32, "EnumDisplayMonitors", w.BOOL, w.HDC, ctypes.POINTER(w.RECT), MonitorProc, w.LPARAM),
     (user32, "SetProcessDpiAwarenessContext", w.BOOL, ctypes.c_void_p),
     (gdi32, "CreateCompatibleDC", w.HDC, w.HDC), (gdi32, "SelectObject", w.HGDIOBJ, w.HDC, w.HGDIOBJ), (gdi32, "DeleteObject", w.BOOL, w.HGDIOBJ),
     (gdi32, "DeleteDC", w.BOOL, w.HDC),
+    (gdi32, "BitBlt", w.BOOL, w.HDC, *[ctypes.c_int] * 4, w.HDC, ctypes.c_int, ctypes.c_int, w.DWORD),
     (gdi32, "CreateDIBSection", w.HBITMAP, w.HDC, ctypes.POINTER(BitmapInfo), w.UINT, ctypes.POINTER(ctypes.c_void_p), w.HANDLE, w.DWORD),
     (kernel32, "GlobalAlloc", w.HGLOBAL, w.UINT, ctypes.c_size_t), (kernel32, "GlobalLock", ctypes.c_void_p, w.HGLOBAL), (kernel32, "GlobalUnlock", w.BOOL, w.HGLOBAL),
     (kernel32, "GetProcessTimes", w.BOOL, w.HANDLE, *[ctypes.POINTER(w.FILETIME)] * 4), (kernel32, "GetCurrentThreadId", w.DWORD),
@@ -158,6 +164,18 @@ def monitor_rect(hwnd: int) -> tuple[int, int, int, int]:
     return m.left, m.top, m.right - m.left, m.bottom - m.top
 
 
+def monitors() -> list[tuple[int, int, int, int]]:
+    """Every screen: x, y, width, height. The main one begins at 0, 0."""
+    found = []
+
+    def visit(_monitor, _dc, area, _):
+        r = area.contents
+        found.append((r.left, r.top, r.right - r.left, r.bottom - r.top))
+        return True
+    user32.EnumDisplayMonitors(None, None, MonitorProc(visit), 0)
+    return found
+
+
 def scale(hwnd: int) -> float:
     return user32.GetDpiForWindow(hwnd) / 96
 
@@ -167,11 +185,34 @@ def place(hwnd: int, x: int, y: int, width: int, height: int) -> None:
     user32.SetWindowPos(hwnd, HWND_BOTTOM, x, y, width, height, SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS)
 
 
+def show_on_top(hwnd: int, x: int, y: int, width: int, height: int) -> None:
+    """Moves a window in front of all others without giving it the keyboard."""
+    user32.SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE)
+
+
+def let_finish(hwnd: int, timeout: float = 2) -> None:
+    """Returns when the window has done what it was at. Keys and clicks that still wait in its queue are not looked at."""
+    user32.SendMessageTimeoutW(hwnd, WM_NULL, 0, None, SMTO_ABORTIFHUNG, round(timeout * 1000), ctypes.byref(ctypes.c_size_t()))
+
+
 # ---------------------------------------------------------------------------------------------------- pictures
 
 def capture(hwnd: int) -> Image:
     """The client area of a window, even when others cover it."""
     left, top, width, height = window_rect(hwnd)
+    whole = _drawn(width, height, lambda dc, _: user32.PrintWindow(hwnd, dc, PW_RENDERFULLCONTENT))
+    x, y, client_width, client_height = client_rect(hwnd)
+    if (client_width, client_height) == (width, height):
+        return whole
+    return whole.crop(x - left, y - top, client_width, client_height)
+
+
+def capture_screen(x: int, y: int, width: int, height: int) -> Image:
+    """What a person sees there, whoever it belongs to."""
+    return _drawn(width, height, lambda dc, screen: gdi32.BitBlt(dc, 0, 0, width, height, screen, x, y, SRCCOPY))
+
+
+def _drawn(width: int, height: int, draw) -> Image:
     screen = user32.GetDC(None)
     dc = gdi32.CreateCompatibleDC(screen)
     header = BitmapInfo(size=ctypes.sizeof(BitmapInfo), width=width, height=-height, planes=1, bits=32)
@@ -181,18 +222,15 @@ def capture(hwnd: int) -> Image:
         if not bitmap:
             raise OSError(f"cannot capture a window of {width} x {height}")
         previous = gdi32.SelectObject(dc, bitmap)
-        if not user32.PrintWindow(hwnd, dc, PW_RENDERFULLCONTENT):
+        if not draw(dc, screen):
             raise ctypes.WinError(ctypes.get_last_error())
-        whole = Image(width, height, ctypes.string_at(bits, width * height * 4))
+        picture = Image(width, height, ctypes.string_at(bits, width * height * 4))
         gdi32.SelectObject(dc, previous)
+        return picture
     finally:
         gdi32.DeleteObject(bitmap)
         gdi32.DeleteDC(dc)
         user32.ReleaseDC(None, screen)
-    x, y, client_width, client_height = client_rect(hwnd)
-    if (client_width, client_height) == (width, height):
-        return whole
-    return whole.crop(x - left, y - top, client_width, client_height)
 
 
 # ---------------------------------------------------------------------------------------------------- input

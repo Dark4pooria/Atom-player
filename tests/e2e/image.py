@@ -1,4 +1,5 @@
 """A captured picture: BGRA bytes, top row first. Enough to sample colours, compare and write PNG files."""
+import operator
 import struct
 import zlib
 from dataclasses import dataclass
@@ -36,6 +37,14 @@ class Image:
         rows = (self.data[(r * self.width + x) * 4:(r * self.width + x + w) * 4] for r in range(y, y + h))
         return Image(w, h, b"".join(rows))
 
+    def paste(self, other: "Image", x: int, y: int) -> "Image":
+        """This picture with another one laid over it."""
+        rows = [self.data[r * self.width * 4:(r + 1) * self.width * 4] for r in range(self.height)]
+        for r in range(other.height):
+            row = rows[y + r]
+            rows[y + r] = row[:x * 4] + other.data[r * other.width * 4:(r + 1) * other.width * 4] + row[(x + other.width) * 4:]
+        return Image(self.width, self.height, b"".join(rows))
+
     def difference(self, other: "Image") -> float:
         """Share of pixels that differ visibly, 0..1. Pictures of different size differ completely."""
         if (self.width, self.height) != (other.width, other.height):
@@ -47,6 +56,10 @@ class Image:
             a, b = self.data[i:i + 3], other.data[i:i + 3]
             changed += a != b and max(abs(p - q) for p, q in zip(a, b)) > 12
         return changed / (self.width * self.height)
+
+    def other_words(self, other: "Image") -> bool:
+        """Whether the text on glass has changed. The blurred picture behind it may change as well, but never by so much."""
+        return max(map(abs, map(operator.sub, self.data[1::4], other.data[1::4])), default=0) > 110
 
     def save(self, path: Path) -> Path:
         rgb = bytearray(self.width * self.height * 3)

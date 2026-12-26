@@ -8,7 +8,7 @@ from pathlib import Path
 
 import win32
 from harness import Player
-from support import Env, check, near
+from support import BARE, Env, check, near
 
 TONE = 440          # Hz, in every clip with sound
 SKIP = 10
@@ -22,7 +22,7 @@ def tests(env: Env):
 
 
 def plays(env: Env, name: str, facts: dict) -> None:
-    with env.player(name) as player:
+    with env.player(name, switches=BARE) as player:
         loaded = player.wait_any("loaded", "failed", timeout=15, since=0)
         check(loaded.tag == "loaded", f"refused: {loaded}")
         player.wait("restart", timeout=10, since=0)

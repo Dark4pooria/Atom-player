@@ -1,7 +1,7 @@
 """Order, next and previous, the end of the list, dropping files, and that nothing about the files is ever stored."""
 import win32
 from harness import Player
-from support import Env, Skip, check
+from support import BARE, Env, Skip, check
 from win32 import VK_SPACE
 
 RED, GREEN, BLUE = "playlist/clip 1.mp4", "playlist/clip 2.mp4", "playlist/clip 10.mp4"     # 3 s each
@@ -11,12 +11,12 @@ COLOURS = {"red": (255, 0, 0), "green": (0, 128, 0), "blue": (0, 0, 255)}
 
 def shows_colour(player: Player, colour: str) -> None:
     def seen():
-        return all(abs(a - b) < 40 for a, b in zip(player.picture().average(), COLOURS[colour]))
-    check(win32.wait_until(seen, 2), f"the picture is not {colour} but {player.picture().average()}")
+        return all(abs(a - b) < 40 for a, b in zip(player.uncovered().average(), COLOURS[colour]))
+    check(win32.wait_until(seen, 2), f"the picture is not {colour} but {player.uncovered().average()}")
 
 
 def plays_in_order_then_stops_and_starts_again(env: Env):
-    with env.playing(RED, GREEN, BLUE) as player:
+    with env.playing(RED, GREEN, BLUE, switches=BARE) as player:
         player.wait("playlist", since=0, count=3)
         for index, colour in enumerate(COLOURS):
             player.wait("play-index", timeout=6, since=0, index=index)
@@ -67,7 +67,7 @@ def stop_shows_the_library(env: Env):
 
 
 def dropped_files_join_and_play(env: Env):
-    with env.playing(LONG) as player:
+    with env.playing(LONG, switches=BARE) as player:
         player.drop([env.path(GREEN), env.path(RED)], 300, 200)
         if not win32.wait_until(lambda: player.logged("playlist", count=3), 2) and win32.user32.GetPropW(player.main, "OleDropTargetInterface"):
             raise Skip("the window is an OLE drop target, which needs a real mouse: check by hand")

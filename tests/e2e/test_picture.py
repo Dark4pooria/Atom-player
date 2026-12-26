@@ -1,7 +1,7 @@
-"""Rotation and mirroring, judged by the pixels on screen."""
+"""Rotation and mirroring, judged by the pixels on screen. Without bars: they would lie over the frame number of a turned picture."""
 from harness import Player
 from oracle import Reading
-from support import Env, check
+from support import BARE, Env, check
 from win32 import wait_until
 
 CLIP = "oracle/360p 60s.mp4"
@@ -13,7 +13,7 @@ def shows(player: Player, frame: int, rotation: int, mirrored: bool) -> None:
 
 
 def rotates_in_quarter_turns(env: Env):
-    with env.paused(CLIP) as (player, frame):
+    with env.paused(CLIP, switches=BARE) as (player, frame):
         for degrees in (90, 180, 270, 0):
             player.press("R", ctrl=True)
             player.wait("rotate", degrees=degrees)
@@ -23,7 +23,7 @@ def rotates_in_quarter_turns(env: Env):
 
 def mirrors_both_ways_also_when_turned(env: Env):
     """Through the context menu: Video, then the two Mirror items, horizontal first."""
-    with env.paused(CLIP) as (player, frame):
+    with env.paused(CLIP, switches=BARE) as (player, frame):
         player.menu("V\nM\n")
         player.wait("mirror", h=1, v=0)
         shows(player, frame, 0, True)
@@ -37,7 +37,7 @@ def mirrors_both_ways_also_when_turned(env: Env):
 
 
 def effects_do_not_carry_over_to_the_next_file(env: Env):
-    with env.paused(CLIP, "oracle/h264 1080p 2min.mp4") as (player, _):
+    with env.paused(CLIP, "oracle/h264 1080p 2min.mp4", switches=BARE) as (player, _):
         player.press("R", ctrl=True)
         player.wait("rotate", degrees=90)
         player.press("N")

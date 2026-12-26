@@ -1,5 +1,5 @@
 # Releases a new version to everyone who has Atom Player:
-#   powershell -ExecutionPolicy Bypass -File scripts\publish.ps1 -Version 1.0.1 [-UpdateEngine]
+#   powershell -ExecutionPolicy Bypass -File scripts\publish.ps1 -Version 2.0.1 [-UpdateEngine]
 # Builds, tests and signs on this PC. After you confirm, it puts the source and the release on GitHub.
 param([Parameter(Mandatory)][ValidatePattern('^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$')][string]$Version, [switch]$UpdateEngine)
 $ErrorActionPreference = 'Stop'
