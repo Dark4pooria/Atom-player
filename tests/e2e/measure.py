@@ -60,9 +60,16 @@ lengths = LONG
 # ---------------------------------------------------------------------------------------------------- parts
 
 def first_picture(env: Env, clip: str = "") -> Values:
+    """And how long the program takes to end when its window is closed at once."""
     with env.player(*([clip] if clip else [])) as player:
         shown = {"window": player.wait("window-shown", since=0).ms}
-        return shown | ({"picture": player.wait("restart", timeout=15, since=0).ms} if clip else {})
+        if clip:
+            shown["picture"] = player.wait("restart", timeout=15, since=0).ms
+        else:
+            player.wait("engine-ready", since=0)
+        begin = time.perf_counter()
+        check(player.close() == 0, "the player did not end well")
+        return shown | {"closed": (time.perf_counter() - begin) * 1000}
 
 
 def skips(env: Env, clip: str, fps: int) -> Values:
@@ -91,7 +98,37 @@ def timed_skips(player: Player, aim: int, taps: list[tuple[int, int]], every: fl
     return first, exact
 
 
-def time_to_position(player: Player) -> float:
+def skips_while_playing(env: Env, clip: str, fps: int) -> Values:
+    """The controls have left before each key. Every key comes at the same place of the film for every program, because the way from the
+    last key frame to the exact picture takes as long as it is."""
+    rest, first, exact = 3 * fps, [], []
+    with env.playing(clip) as player:
+        on_top(player)
+        with screen.Eye(player.film_window()) as eye:
+            place = rest
+            for _ in range(lengths.taps):
+                last = next(reversed(eye.watch(20, until=lambda frame: place <= frame < place + fps)), None)
+                check(last and last.frame is not None and last.frame >= place, f"the film did not come to frame {place}")
+                begin = time.perf_counter()
+                player.press(VK_RIGHT)
+                seen = [s for s in eye.watch(1.2) if s.frame is not None and s.ms > last.ms]
+                target = player.wait("skip", delta=10).number("target") * fps
+                near = [s for s in seen if abs(s.frame - last.frame - (s.ms - last.ms) * fps / 1000) > fps / 2]
+                there = [s for s in near if s.frame >= target - 1]
+                check(there and there[0].frame < target + fps / 2, f"frame {target:.0f} did not come, only {[s.frame for s in seen]}")
+                first.append(near[0].ms - begin * 1000)
+                exact.append(there[0].ms - begin * 1000)
+                place = round(target) + rest
+    with env.playing(clip) as player, controls_kept(player):
+        time.sleep(0.5)
+        return {"first": first, "exact": exact, "position": [time_to_position(player, running=True) for _ in range(lengths.taps)]}
+
+
+def time_to_position(player: Player, running=False) -> float:
+    """running: the clock moves by itself once a second, so the key comes right after that."""
+    if running:
+        now = player.time_shown()
+        check(win32.wait_until(lambda: player.time_shown().other_words(now), 3, interval=0), "the film does not run")
     before, begin = player.time_shown(), time.perf_counter()
     player.press(VK_RIGHT)
     check(win32.wait_until(lambda: player.time_shown().other_words(before), 1, interval=0), "the position does not change")
@@ -238,6 +275,8 @@ TASKS = (
     Task("start", "4K60", partial(first_picture, clip=UHD)),
     Task("skips", "1080p", partial(skips, clip=CLIP, fps=FPS)),
     Task("skips", "4K60", partial(skips, clip=UHD, fps=60)),
+    Task("skips", "1080p playing", partial(skips_while_playing, clip=CLIP, fps=FPS)),
+    Task("skips", "4K60 playing", partial(skips_while_playing, clip=UHD, fps=60)),
     Task("clock", "1080p", skips_in_a_row),
     Task("clock", "1080p, bare", partial(skips_in_a_row, switches=BARE), old_too=False),
     Task("load", "empty", load),
@@ -297,8 +336,9 @@ def run_all(programs: dict[str, tuple[Path, type[Player]]], media: Path, parts: 
     plan = [(task, who, turn) for task, who, turn in plan if (task.part, task.state, who, turn) not in done]
     begin = time.perf_counter()
     for number, (task, who, turn) in enumerate(plan, 1):
-        quiet = probes.wait_quiet_pc()
+        quiet, hands = probes.wait_quiet_pc(), probes.last_input()
         values = one_run(task, *programs[who], media)
+        quiet = quiet and probes.last_input() == hands          # nobody has touched mouse or keyboard meanwhile
         with open(out, "a", encoding="utf-8") as file:
             file.write(json.dumps({"part": task.part, "state": task.state, "who": who, "round": turn, "program": marks[who], "quiet": quiet, "values": values}) + "\n")
             file.flush()

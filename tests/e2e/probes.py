@@ -10,6 +10,7 @@ from win32 import kernel32
 
 THREAD_QUERY_LIMITED_INFORMATION = 0x0800
 QUIET_CPU, QUIET_AFTER = 10, 60         # percent of the PC; seconds to wait for a quiet PC
+HANDS_OFF_MS = 5000                     # so long nobody has touched mouse or keyboard
 
 pdh = ctypes.WinDLL("pdh")
 ntdll = ctypes.WinDLL("ntdll")
@@ -141,10 +142,25 @@ def decoder_load() -> float:
         return 0
 
 
+class LastInput(ctypes.Structure):
+    _fields_ = [("size", w.UINT), ("ticks", w.DWORD)]
+
+
+def last_input() -> int:
+    """When somebody last touched the mouse or the keyboard, on the clock of GetTickCount. Posted messages do not count."""
+    found = LastInput(ctypes.sizeof(LastInput))
+    win32.user32.GetLastInputInfo(ctypes.byref(found))
+    return found.ticks
+
+
+def hands_off() -> bool:
+    return (kernel32.GetTickCount() - last_input()) & 0xFFFFFFFF >= HANDS_OFF_MS
+
+
 def wait_quiet_pc() -> bool:
-    """Whether nothing else uses the processor or the video decoder. Waits a while for that."""
+    """Whether nobody is at the PC and nothing else uses the processor or the video decoder. Waits a while for that."""
     end = time.perf_counter() + QUIET_AFTER
-    while decoder_load() > 0 or pc_load() > QUIET_CPU:
+    while not hands_off() or decoder_load() > 0 or pc_load() > QUIET_CPU:
         if time.perf_counter() > end:
             return False
         time.sleep(1)
