@@ -12,6 +12,7 @@
 #include <shlobj_core.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -20,6 +21,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 
 #include "app/command_line.h"
 #include "app/incoming_files.h"

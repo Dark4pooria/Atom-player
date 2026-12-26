@@ -591,7 +591,12 @@ Window::Batch::Batch(Window& window) : window_(window) {
 }
 
 Window::Batch::~Batch() {
-    if (--window_.impl_->batches == 0) window_.paintNow();
+    Impl& w = *window_.impl_;
+    if (--w.batches == 0) {
+        const bool baseComes = w.shown && w.baseOn && !w.surface.chain();
+        window_.paintNow();
+        if (baseComes) finishDrawing();
+    }
     releaseCommits();
 }
 

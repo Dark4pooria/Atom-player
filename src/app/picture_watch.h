@@ -33,7 +33,8 @@ public:
     ~PictureWatch() { end(); }
 
     // The next frames lie as `place` says below `placed`, the scale of our own tree, whatever size they have. `shown` is the last one.
-    // To be called before the engine is asked for `size`. The message comes with the first frame in that size, or when there is none for long.
+    // To be called before the engine is asked for `size`. The message comes with the first frame in that size, or when there is none for long:
+    // then frame() is still another one.
     // Goes on if it does all that already.
     void begin(IDXGISwapChain*, SIZE size, const FilmPlace&, const ui::Fit& placed, const Frame& shown, bool playing, HWND tell, UINT message);
     void end();                                             // lets go of the chain; the frames to come are like the last one. No message counts any more
@@ -42,8 +43,10 @@ public:
     WPARAM number() const { return number_; }
 private:
     struct Wish { SIZE size{}; FilmPlace place; ui::Fit placed; HWND tell = nullptr; UINT message = 0; };
+    void stop();
     void follow(const std::stop_token&, SIZE next, SIZE old, UINT before);
-    void prepare(SIZE frames);
+    ui::Fit matrixFor(SIZE frame) const;
+    void prepare(const ui::Fit& matrix);
     mutable std::mutex lock_;                               // for the next two
     Frame frame_;
     ui::Fit next_;                                          // the matrix that comes with the next frame

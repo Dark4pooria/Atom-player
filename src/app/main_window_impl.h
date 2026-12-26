@@ -48,6 +48,7 @@ struct MainWindow::Impl {
     void arrange(ui::Size);
     void placeSign();
     void showPicture();                                     // where it belongs now, in the way it is drawn
+    void frameShown();                                      // what `watch` has waited for, or it has given up
     void sizePicture();                                     // tells the engine
     void refreshControls(uint32_t changes);                 // of the bar on show
     void showBars(bool come, int ms);

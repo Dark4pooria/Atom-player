@@ -104,6 +104,19 @@ void releaseCommits() {
 
 unsigned compositionCommits() { return graphics().commits; }
 
+void finishDrawing() {
+    constexpr ULONGLONG kLongestMs = 50;
+    Devices* d = devices();
+    const D3D11_QUERY_DESC desc{D3D11_QUERY_EVENT, 0};
+    ComPtr<ID3D11Query> done;
+    ComPtr<ID3D11DeviceContext> context;
+    if (!d || FAILED(d->d3d->CreateQuery(&desc, &done))) return;
+    d->d3d->GetImmediateContext(&context);
+    context->End(done.Get());
+    for (const ULONGLONG begin = GetTickCount64(); context->GetData(done.Get(), nullptr, 0, 0) == S_FALSE && GetTickCount64() - begin < kLongestMs;)
+        if (!SwitchToThread()) YieldProcessor();
+}
+
 Devices* devices() {
     auto& d = graphics().devices;
     if (!d) d = createDevices();

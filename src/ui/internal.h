@@ -47,6 +47,7 @@ struct HoldCommits {
     HoldCommits& operator=(const HoldCommits&) = delete;
 };
 unsigned compositionCommits();                    // so many there were
+void finishDrawing();                             // waits for it. A new swap chain is empty until then, and a Commit would show it like that
 size_t bufferBytes();                             // so much memory the pixels of all windows and layers take
 
 // Glass. The box that a layer or a popup lies on: shadow around it, tint (or the solid colour where nothing is blurred), edge.

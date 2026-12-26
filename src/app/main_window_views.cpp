@@ -183,6 +183,14 @@ void MainWindow::Impl::sizePicture() {
     app.setPictureSize(askedPicture = wantedPicture);
 }
 
+void MainWindow::Impl::frameShown() {
+    showPicture();
+    if (same(shownFrame.size, wantedPicture)) return;
+    watch.end();                                            // now the engine's reports count
+    shownFrame.size = app.pictureSize();
+    showPicture();
+}
+
 // ---- bars and sign over the video --------------------------------------------------------------------------------
 
 void MainWindow::Impl::refreshControls(uint32_t changes) {

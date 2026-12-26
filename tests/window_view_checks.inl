@@ -409,6 +409,93 @@ TEST(the_watch_knows_the_first_frame_in_the_new_size) {
     DestroyWindow(ear);
 }
 
+// Paused in the wrong moment: the engine's one frame came before the watch had seen its size. Or the size never comes.
+TEST(the_watch_ends_with_the_truth) {
+    const HWND ear = CreateWindowExW(0, L"STATIC", nullptr, 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    REQUIRE(ear);
+    const auto hears = [ear](double ms) {
+        MSG m;
+        for (const double begin = log::nowMs(); log::nowMs() - begin < ms; Sleep(1))
+            if (PeekMessageW(&m, ear, WM_APP + 1, WM_APP + 1, PM_REMOVE)) return true;
+        return false;
+    };
+    const FilmPlace place{{20, 30, 84, 66}, 2.0f};
+    const ui::Fit placed = place.of({200, 100});
+    const PictureWatch::Frame old{{200, 100}};
+    for (const bool comes : {true, false}) {
+        scene::Film film(200, 100);
+        film.show(kFilm);
+        PictureWatch watch;
+        watch.begin(film.chain(), {64, 36}, place, placed, old, true, ear, WM_APP + 1);
+        if (comes) film.resize(64, 36);                     // and no frame after it
+        CHECK(hears(comes ? 700 : 2300));
+        const PictureWatch::Frame now = watch.frame();
+        CHECK_EQ(now.size.cx, comes ? 64l : 200l);
+        CHECK(now.matrix == ui::Fit{});
+    }
+    DestroyWindow(ear);
+}
+
+// The second of two quick changes comes while the engine draws for the first: no frame may meet the matrix of another size, however short.
+TEST(a_new_watch_leaves_no_gap) {
+    const HWND ear = CreateWindowExW(0, L"STATIC", nullptr, 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    REQUIRE(ear);
+    scene::Film film(200, 100);
+    film.show(kFilm);
+    const FilmPlace whole{{0, 0, 200, 100}, 2.0f}, card{{20, 30, 84, 66}, 2.0f};
+    const PictureWatch::Frame old{{200, 100}};
+    PictureWatch watch;
+    watch.begin(film.chain(), {64, 36}, card, card.of({200, 100}), old, true, ear, WM_APP + 1);
+    film.resize(64, 36);                                    // the engine is that far and shows its frame any moment
+    ui::ComPtr<IDXGISwapChain2> two;
+    REQUIRE(SUCCEEDED(film.chain()->QueryInterface(IID_PPV_ARGS(&two))));
+    const auto unscaled = [&two] {
+        DXGI_MATRIX_3X2_F m{};
+        return FAILED(two->GetMatrixTransform(&m)) || m._11 == 1;
+    };
+    for (const double begin = log::nowMs(); unscaled() && log::nowMs() - begin < 1000;) Sleep(1);
+    std::atomic<int> gaps = 0;
+    std::jthread eye([&](std::stop_token stop) {
+        while (!stop.stop_requested()) gaps += unscaled();
+    });
+    for (int i = 0; i < 200; ++i) {
+        const FilmPlace& place = i % 2 ? card : whole;
+        watch.begin(film.chain(), i % 2 ? SIZE{64, 36} : SIZE{200, 100}, place, place.of({200, 100}), old, true, ear, WM_APP + 1);
+        Sleep(1);
+    }
+    eye = {};
+    CHECK_EQ(gaps.load(), 0);
+    watch.end();
+    DestroyWindow(ear);
+}
+
+// The list in a small window and the film in a large one, again and again: each time the frames take a scale with them.
+TEST(the_scale_of_the_frames_stays_in_bounds) {
+    if (ways.engineWindow) return;
+    Film f({480, 320});
+    f.right = 0xB07030;
+    f.app.togglePlay();
+    for (int i = 0; i < 12; ++i) {
+        f.key('L');
+        f.resize(500, 330);
+        pump(20);
+        f.key('L');
+        f.resize(1300, 800);
+        pump(20);
+    }
+    f.key('L');
+    f.key('L');
+    pump(100);
+    ui::ComPtr<IDXGISwapChain2> two;
+    DXGI_MATRIX_3X2_F m{};
+    REQUIRE(SUCCEEDED(f.film->chain()->QueryInterface(IID_PPV_ARGS(&two))) && SUCCEEDED(two->GetMatrixTransform(&m)));
+    CHECK(m._11 > 0.01f && m._11 < 100);
+    const ui::Rect shown = f.place("picture");
+    const std::vector<uint32_t> colors = f.colorsAt({{shown.w * 0.49f, 300}, {shown.w * 0.51f, 300}});
+    CHECK_COLOR(colors[0], kFilm, 3);
+    CHECK_COLOR(colors[1], *f.right, 3);
+}
+
 TEST(the_view_changes_without_a_black_frame) {
     if (ways.engineWindow) return;                          // a window of the engine cannot do that
     constexpr uint32_t kRight = 0xB07030;

@@ -294,7 +294,7 @@ std::optional<LRESULT> MainWindow::onMessage(UINT msg, WPARAM w, LPARAM l) {
         d.sizePicture();
         return 0;
     case kFrameShown:
-        if (w == d.watch.number()) d.showPicture();
+        if (w == d.watch.number()) d.frameShown();
         return 0;
     case WM_CHAR:
         d.library->onChar(static_cast<wchar_t>(w));          // only the search field takes letters

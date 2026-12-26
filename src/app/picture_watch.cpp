@@ -11,10 +11,13 @@ namespace {
 using Microsoft::WRL::ComPtr;
 
 constexpr ULONGLONG kLongestMs = 2000;                      // until the size is there: the engine may be opening a file
-constexpr ULONGLONG kNextFrameMs = 150;                     // and then the frame. If none comes, it was there before we looked
+constexpr ULONGLONG kNextFrameMs = 500;                     // and then the frame. If none comes, it was there before we looked
+constexpr ULONGLONG kKeenMs = 250;
 constexpr ULONGLONG kSettledMs = 300;                       // since the beginning, also when the frame is there: an earlier wish may still be on its way
+constexpr float kFar = 100;
 
-// 1 ms. Between the new buffers and the first frame in them there is nearly all the time of one frame.
+// When the film leaves it the time, the engine shows a frame right after it has made the new buffers, as fast as it can draw one. So for
+// a moment we look all the time, and then every millisecond.
 class Step {
 public:
     Step() : timer_(CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS)) {}
@@ -22,12 +25,17 @@ public:
     Step(const Step&) = delete;
     Step& operator=(const Step&) = delete;
     void wait() const {
+        if (GetTickCount64() - begin_ < kKeenMs) {
+            if (!SwitchToThread()) for (int i = 0; i < 100; ++i) YieldProcessor();
+            return;
+        }
         const LARGE_INTEGER in{.QuadPart = -10'000};
         if (timer_ && SetWaitableTimer(timer_, &in, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(timer_, 100);
         else Sleep(1);
     }
 private:
-    HANDLE timer_;
+    const HANDLE timer_;
+    const ULONGLONG begin_ = GetTickCount64();
 };
 
 bool same(SIZE a, SIZE b) { return a.cx == b.cx && a.cy == b.cy; }
@@ -61,17 +69,23 @@ ui::Fit FilmPlace::of(SIZE frame) const {
     return {scale, scale, px.left + (room.cx - scale * frame.cx) / 2, px.top + (room.cy - scale * frame.cy) / 2};
 }
 
-// From the next Present on. Holds for every one after it.
-void PictureWatch::prepare(SIZE size) {
-    const ui::Fit fit = wish_.place.of(size).then(wish_.placed.back());
+// From the next Present on, and for every one after it.
+void PictureWatch::prepare(const ui::Fit& fit) {
     setMatrix(chain_.Get(), fit);
     const std::lock_guard hold(lock_);
     next_ = fit;
 }
 
+// Each change multiplies its scale into the matrix, mostly there and back. Before that gets inexact it starts again: then our own tree
+// has to follow the frame, a picture later.
+ui::Fit PictureWatch::matrixFor(SIZE size) const {
+    const ui::Fit fit = wish_.place.of(size).then(wish_.placed.back());
+    return fit.sx > 1 / kFar && fit.sx < kFar ? fit : ui::Fit{};
+}
+
 void PictureWatch::begin(IDXGISwapChain* chain, SIZE size, const FilmPlace& place, const ui::Fit& placed, const Frame& shown, bool playing, HWND tell, UINT message) {
     if (chain == chain_.Get() && same(size, wish_.size) && place == wish_.place && placed == wish_.placed) return;
-    end();
+    stop();                                                 // not end(): the matrix stays until the new one, for a frame may come any moment
     chain_ = chain;
     frame_ = shown;
     wish_ = {size, place, placed, tell, message};
@@ -79,7 +93,7 @@ void PictureWatch::begin(IDXGISwapChain* chain, SIZE size, const FilmPlace& plac
     // frame in the old one comes in between.
     const SIZE now = sizeOf(chain), next = playing ? now : size;
     const UINT before = frames(chain);
-    prepare(next);
+    prepare(matrixFor(next));
     thread_ = std::jthread([this, next, old = playing ? SIZE{} : now, before](std::stop_token stop) { follow(stop, next, old, before); });
 }
 
@@ -96,18 +110,26 @@ void PictureWatch::follow(const std::stop_token& stop, SIZE next, SIZE old, UINT
         const SIZE now = sizeOf(chain);
         if (!same(now, next) && !same(now, old)) {
             before = frames(chain);
-            prepare(now);
+            prepare(matrixFor(now));
             next = now;
             since = t;
         }
-        if (!same(now, next)) since = t;
-        if (!same(now, next) || (frames(chain) == before && t - since < kNextFrameMs)) continue;
+        if (!same(now, next)) {
+            since = t;
+            continue;
+        }
+        const bool came = frames(chain) != before;
+        if (!came && t - since < kNextFrameMs) continue;
+        if (!came && !(next_ == frame_.matrix)) prepare(frame_.matrix);         // it came with the old one, and stays if the film does not go on
         {
             const std::lock_guard hold(lock_);
             frame_ = {now, next_};
         }
         if (same(now, wanted) && !std::exchange(there, true)) PostMessageW(wish_.tell, wish_.message, number, 0);
     }
+    if (there || stop.stop_requested()) return;
+    prepare(frame_.matrix);
+    PostMessageW(wish_.tell, wish_.message, number, 0);
 }
 
 PictureWatch::Frame PictureWatch::frame() const {
@@ -115,11 +137,14 @@ PictureWatch::Frame PictureWatch::frame() const {
     return frame_;
 }
 
-void PictureWatch::end() {
+void PictureWatch::stop() {
     ++number_;
     thread_ = {};                                           // asks it to stop and waits: a millisecond
-    if (chain_ && !(next_ == frame_.matrix)) setMatrix(chain_.Get(), frame_.matrix);
-    next_ = frame_.matrix;
+}
+
+void PictureWatch::end() {
+    stop();
+    if (chain_ && !(next_ == frame_.matrix)) prepare(frame_.matrix);
     chain_ = nullptr;
     wish_ = {};
 }
