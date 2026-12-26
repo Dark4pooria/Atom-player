@@ -10,10 +10,12 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 
-constexpr ULONGLONG kLongestMs = 2000;                      // until the size is there: the engine may be opening a file
+constexpr ULONGLONG kLongestMs = 2000;                      // until the size is there: the engine may be opening a file. Later since the last new size
 constexpr ULONGLONG kNextFrameMs = 500;                     // and then the frame. If none comes, it was there before we looked
 constexpr ULONGLONG kKeenMs = 250;
-constexpr ULONGLONG kSettledMs = 300;                       // since the beginning, also when the frame is there: an earlier wish may still be on its way
+// An earlier wish may still be on its way when the frame is there. The engine looks for a new size after each frame.
+constexpr ULONGLONG kSettledMs = 300;
+constexpr UINT kSettledFrames = 2;
 constexpr float kFar = 100;
 
 // When the film leaves it the time, the engine shows a frame right after it has made the new buffers, as fast as it can draw one. So for
@@ -76,6 +78,11 @@ void PictureWatch::prepare(const ui::Fit& fit) {
     next_ = fit;
 }
 
+bool PictureWatch::show(const Frame& now) {
+    const std::lock_guard hold(lock_);
+    return !(std::exchange(frame_, now) == now);
+}
+
 // Each change multiplies its scale into the matrix, mostly there and back. Before that gets inexact it starts again: then our own tree
 // has to follow the frame, a picture later.
 ui::Fit PictureWatch::matrixFor(SIZE size) const {
@@ -106,7 +113,7 @@ void PictureWatch::follow(const std::stop_token& stop, SIZE next, SIZE old, UINT
     const ULONGLONG begin = GetTickCount64();
     ULONGLONG since = begin;
     bool there = false;
-    for (ULONGLONG t = begin; !stop.stop_requested() && t - begin < (there ? kSettledMs : kLongestMs); step.wait(), t = GetTickCount64()) {
+    for (ULONGLONG t = begin; !stop.stop_requested() && t - (there ? since : begin) < kLongestMs; step.wait(), t = GetTickCount64()) {
         const SIZE now = sizeOf(chain);
         if (!same(now, next) && !same(now, old)) {
             before = frames(chain);
@@ -121,13 +128,12 @@ void PictureWatch::follow(const std::stop_token& stop, SIZE next, SIZE old, UINT
         const bool came = frames(chain) != before;
         if (!came && t - since < kNextFrameMs) continue;
         if (!came && !(next_ == frame_.matrix)) prepare(frame_.matrix);         // it came with the old one, and stays if the film does not go on
-        {
-            const std::lock_guard hold(lock_);
-            frame_ = {now, next_};
-        }
-        if (same(now, wanted) && !std::exchange(there, true)) PostMessageW(wish_.tell, wish_.message, number, 0);
+        const bool other = show({now, next_});
+        if (!same(now, wanted)) continue;
+        if (!std::exchange(there, true) || other) PostMessageW(wish_.tell, wish_.message, number, 0);
+        if (t - begin >= kSettledMs && frames(chain) - before >= kSettledFrames) return;
     }
-    if (there || stop.stop_requested()) return;
+    if (stop.stop_requested() || same(frame_.size, wanted)) return;
     prepare(frame_.matrix);
     PostMessageW(wish_.tell, wish_.message, number, 0);
 }

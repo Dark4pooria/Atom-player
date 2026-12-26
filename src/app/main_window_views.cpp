@@ -164,7 +164,8 @@ void MainWindow::Impl::showPicture() {
     else if (!same(before, reported)) shownFrame.size = reported;
     if (same(shownFrame.size, wantedPicture) && same(askedPicture, wantedPicture)) pictureLags = false;       // else the engine still works for the last view
     filmPlace = {px, player.videoHeight > 0 ? static_cast<float>(player.videoWidth) / player.videoHeight : 0};
-    const Fit lies = libraryShown || pictureLags ? filmPlace.of(shownFrame.size) : filmPlace.of(wantedPicture);
+    const bool settling = watch.running() && same(askedPicture, wantedPicture);       // after two quick changes frames for the first one may follow
+    const Fit lies = libraryShown || pictureLags || settling ? filmPlace.of(shownFrame.size) : filmPlace.of(wantedPicture);
     if (const Fit now = any ? shownFrame.matrix.back().then(lies) : Fit{}; !alike(now, placed)) placed = now;
     window.setPicture(any && !byEngine ? app.pictureChain() : nullptr, px, placed);
 }

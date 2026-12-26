@@ -123,6 +123,13 @@ struct App::Impl {
     void moveTo(double seconds) { notify(place(seconds)); }
 
     void drawPicture() {
+        if (fakeEngine.step) {
+            if (fakeEngine.steps.empty()) return;
+            fakeEngine.size = fakeEngine.steps.front();
+            fakeEngine.steps.erase(fakeEngine.steps.begin());
+            fakeEngine.onSize(fakeEngine.size);
+            return;
+        }
         const bool here = fakeEngine.onSize && fakeEngine.drawing == Drawing::Composition;
         fakeEngine.chain = here ? fakeEngine.onSize(fakeEngine.asked) : nullptr;
         fakeEngine.size = fakeEngine.chain ? fakeEngine.asked : SIZE{};
@@ -318,6 +325,7 @@ SIZE App::pictureSize() const { return fakeEngine.size; }
 void App::setPictureSize(SIZE size) {
     if (size.cx == fakeEngine.asked.cx && size.cy == fakeEngine.asked.cy) return;
     fakeEngine.asked = size;
+    if (fakeEngine.step) return fakeEngine.steps.push_back(size);
     if (fakeEngine.chain) PostMessageW(impl_->window, impl_->news, 0, 0);     // the engine needs a moment, too
 }
 void App::screenChanged() { ++fakeEngine.screenChanges; }

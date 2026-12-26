@@ -436,6 +436,35 @@ TEST(the_watch_ends_with_the_truth) {
     DestroyWindow(ear);
 }
 
+// The engine has not begun with the first size when the second one follows. So the first frame has the right size already, and then come others.
+TEST(both_sizes_of_two_quick_changes_pass) {
+    if (ways.engineWindow) return;
+    for (const char* keys : {"LL", "FF"}) {
+        for (const int frameMs : {42, 180}) {
+            Film f;
+            f.right = 0xB07030;
+            f.showFrame();
+            f.frameMs = 1;                                  // drawFilm() then shows the last frame in the old size
+            pump(350);
+            fakeEngine.step = true;
+            for (const char* k = keys; *k; ++k) f.key(*k);
+            CHECK_EQ(fakeEngine.steps.size(), 2u);
+            std::string wrong;
+            for (int frame = 0; frame < 7; ++frame) {
+                if (fakeEngine.steps.empty()) f.showFrame();
+                f.app.onPlayerMessage();
+                pump(frameMs);
+                const ui::Rect shown = f.place("picture");
+                const std::vector<uint32_t> colors = f.colorsAt({{shown.w * 0.05f, shown.h / 2}, {shown.w * 0.49f, shown.h / 2}, {shown.w * 0.51f, shown.h / 2}, {shown.w * 0.95f, shown.h / 2}});
+                for (size_t i = 0; i < colors.size(); ++i)
+                    if (difference(colors[i], i > 1 ? *f.right : kFilm) > 3) { wrong += std::format(" frame {}:{}:{:06x}", frame, i, colors[i]); break; }
+            }
+            std::printf("     %s, a frame each %d ms:%s\n", keys, frameMs, wrong.empty() ? " always right" : wrong.c_str());
+            CHECK(wrong.empty());
+        }
+    }
+}
+
 // The second of two quick changes comes while the engine draws for the first: no frame may meet the matrix of another size, however short.
 TEST(a_new_watch_leaves_no_gap) {
     const HWND ear = CreateWindowExW(0, L"STATIC", nullptr, 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);

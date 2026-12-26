@@ -105,6 +105,33 @@ TEST(a_new_size_reaches_the_engine) {
     CHECK_EQ(s.player().drawing(), Drawing::Composition);
 }
 
+// Two quick changes of view: the second size comes while the engine deals with the first. Afterwards it has to draw in the last one.
+TEST(the_last_of_two_quick_sizes_counts) {
+    if (way == Drawing::Window) return;
+    constexpr SIZE kLarge{480, 270}, kSmall{96, 54};
+    Stage s(kLarge.cx, kLarge.cy);
+    REQUIRE(s.open(corners()));
+    const auto settled = [&] {
+        return same(s.player().pictureSize(), kLarge) && same(buffersOf(s.player().picture()), kLarge) && s.capture().at(.98, .95) == 'W';         // up to its edges
+    };
+    REQUIRE(s.wait(settled, 2000));
+    int stuck = 0;
+    for (int i = 0; i < 90; ++i) {
+        s.player().setPictureSize(kSmall);
+        s.wait([] { return false; }, i % 45);
+        s.player().setPictureSize(kLarge);
+        s.wait([] { return false; }, 60);
+        if (s.wait(settled, 600)) continue;
+        if (++stuck < 9) std::printf("  second size after %d ms: buffers %ld, drawn %ld, corner %c\n", i % 45, buffersOf(s.player().picture()).cx, s.player().pictureSize().cx, s.capture().at(.98, .95));
+        s.player().setPictureSize({kLarge.cx, kLarge.cy - 2});
+        s.wait([] { return false; }, 100);
+        s.player().setPictureSize(kLarge);
+        REQUIRE(s.wait(settled, 2000));
+    }
+    CHECK_EQ(stuck, 0);
+    CHECK_EQ(s.corners("RGBW"), "RGBW");
+}
+
 TEST(an_opened_file_does_not_lose_the_chain) {
     const std::wstring path = film(), other = corners();
     Stage s;
